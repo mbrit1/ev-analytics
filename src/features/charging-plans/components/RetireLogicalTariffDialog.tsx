@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { Slab } from '../../../shared/ui';
+import { isolateDialogBackground } from '../../../shared/ui/isolateDialogBackground';
 import { formatUtcDate } from '../model/logicalTariffs';
 
 interface RetireLogicalTariffDialogProps {
@@ -47,20 +48,7 @@ export function RetireLogicalTariffDialog({
   useEffect(() => {
     portalElement.setAttribute('data-retire-logical-tariff-dialog', 'true');
     document.body.appendChild(portalElement);
-    const bodyOverflow = document.body.style.overflow;
-    const priorSiblings = Array.from(document.body.children)
-      .filter((child): child is HTMLElement => child !== portalElement)
-      .map((element) => ({
-        element,
-        inert: element.inert,
-        hadInertAttribute: element.hasAttribute('inert'),
-        inertAttribute: element.getAttribute('inert'),
-      }));
-    priorSiblings.forEach(({ element }) => {
-      element.inert = true;
-      element.setAttribute('inert', '');
-    });
-    document.body.style.overflow = 'hidden';
+    const restoreBackground = isolateDialogBackground(portalElement);
 
     const previouslyFocused = restoreFocusElement ?? (
       document.activeElement instanceof HTMLElement
@@ -100,15 +88,7 @@ export function RetireLogicalTariffDialog({
       const restoreFocusTarget = resolvedFocusTarget?.isConnected
         ? resolvedFocusTarget
         : previouslyFocused;
-      document.body.style.overflow = bodyOverflow;
-      priorSiblings.forEach(({ element, inert, hadInertAttribute, inertAttribute }) => {
-        element.inert = inert;
-        if (hadInertAttribute) {
-          element.setAttribute('inert', inertAttribute ?? '');
-        } else {
-          element.removeAttribute('inert');
-        }
-      });
+      restoreBackground();
       portalElement.remove();
       if (!suppressFocusRestoreRef.current && restoreFocusTarget?.isConnected) restoreFocusTarget.focus();
     };
