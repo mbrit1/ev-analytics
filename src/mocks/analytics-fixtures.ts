@@ -1,10 +1,3 @@
-/** Development-only Overall Price scenarios used for deterministic browser QA. */
-export type OverallPriceMockScenario =
-  | 'ready'
-  | 'empty'
-  | 'missing-history'
-  | 'overlap'
-
 interface FixturePlan {
   id: string
   provider_id: string
