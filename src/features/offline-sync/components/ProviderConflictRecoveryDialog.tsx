@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Slab } from '../../../shared/ui';
+import { isolateDialogBackground } from '../../../shared/ui/isolateDialogBackground';
 import type {
   ProviderConflictBlockReason,
   ProviderConflictRecoverySummary,
@@ -60,20 +61,7 @@ export function ProviderConflictRecoveryDialog({
   useEffect(() => {
     portalElement.setAttribute('data-provider-conflict-recovery-dialog', 'true');
     document.body.appendChild(portalElement);
-    const bodyOverflow = document.body.style.overflow;
-    const priorSiblings = Array.from(document.body.children)
-      .filter((child): child is HTMLElement => child !== portalElement)
-      .map((element) => ({
-        element,
-        inert: element.inert,
-        hadInertAttribute: element.hasAttribute('inert'),
-        inertAttribute: element.getAttribute('inert'),
-      }));
-    priorSiblings.forEach(({ element }) => {
-      element.inert = true;
-      element.setAttribute('inert', '');
-    });
-    document.body.style.overflow = 'hidden';
+    const restoreBackground = isolateDialogBackground(portalElement);
 
     const previouslyFocused = document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -107,15 +95,7 @@ export function ProviderConflictRecoveryDialog({
 
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = bodyOverflow;
-      priorSiblings.forEach(({ element, inert, hadInertAttribute, inertAttribute }) => {
-        element.inert = inert;
-        if (hadInertAttribute) {
-          element.setAttribute('inert', inertAttribute ?? '');
-        } else {
-          element.removeAttribute('inert');
-        }
-      });
+      restoreBackground();
       portalElement.remove();
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
