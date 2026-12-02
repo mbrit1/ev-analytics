@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -6,11 +7,46 @@ import { visualizer } from 'rollup-plugin-visualizer'
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createSecurityHeaders } from './scripts/security-headers.mjs'
+import { findMissingStartupModules } from './scripts/startup-module-guard.ts'
+import { NAVIGATION_FALLBACK_DENYLIST } from './worker/path-policy.mjs'
+
+const startupSources = [
+  'src/features/charging-plans/components/TariffList.tsx',
+  'src/features/charging-plans/components/TariffForm.tsx',
+  'src/features/offline-sync/services/syncEngine.ts',
+]
+
+function protectStartupModules(): Plugin {
+  return {
+    name: 'protect-startup-modules',
+    apply: 'build',
+    applyToEnvironment: (environment) => environment.name === 'client',
+    generateBundle(_, bundle) {
+      const root = this.environment.config.root
+      const entryId = resolve(root, 'index.html').replaceAll('\\', '/')
+      const chunks = Object.values(bundle).filter((output) => output.type === 'chunk')
+      const entry = chunks.find((chunk) =>
+        chunk.isEntry && chunk.facadeModuleId?.replaceAll('\\', '/') === entryId
+      )
+      if (!entry) this.error('Cannot verify startup modules: browser entry index.html is missing.')
+
+      const missing = findMissingStartupModules(
+        chunks,
+        entry.fileName,
+        startupSources.map((source) => resolve(root, source)),
+      )
+      if (missing.length) {
+        this.error(`Missing from the browser startup graph: ${missing.map((source) => source.split(/[\\/]/).at(-1)).join(', ')}`)
+      }
+    },
+  }
+}
 
 function cloudflareStaticAssetSecurityHeaders(supabaseUrl: string): Plugin {
   return {
     name: 'cloudflare-static-asset-security-headers',
     apply: 'build',
+    applyToEnvironment: (environment) => environment.name === 'client',
     generateBundle() {
       this.emitFile({
         type: 'asset',
@@ -27,7 +63,7 @@ export default defineConfig(({ mode }) => {
   const shouldAnalyze = process.env.ANALYZE === 'true'
   const supabaseUrl = env.VITE_SUPABASE_URL
 
-  const plugins = [react(), tailwindcss(), VitePWA({
+  const pwaPlugins = VitePWA({
     registerType: 'autoUpdate',
     includeAssets: [
       'icons/favicon.ico',
@@ -41,6 +77,7 @@ export default defineConfig(({ mode }) => {
     workbox: {
       // The worker is served from public/ for local mock mode only.
       globIgnores: ['**/mockServiceWorker.js'],
+      navigateFallbackDenylist: [NAVIGATION_FALLBACK_DENYLIST],
     },
     manifest: {
       name: 'EV Analytics',
@@ -66,11 +103,23 @@ export default defineConfig(({ mode }) => {
         }
       ]
     }
-  }), cloudflareStaticAssetSecurityHeaders(supabaseUrl), cloudflare({
-    // DevTools inspector is optional for this SPA and prevents local dev
-    // startup in restricted environments that cannot bind the default port.
-    inspectorPort: false,
-  })]
+  })
+
+  const plugins = [
+    react(),
+    tailwindcss(),
+    protectStartupModules(),
+    ...pwaPlugins.map((plugin) => ({
+      ...plugin,
+      applyToEnvironment: (environment) => environment.name === 'client',
+    } satisfies Plugin)),
+    cloudflareStaticAssetSecurityHeaders(supabaseUrl),
+    cloudflare({
+      // DevTools inspector is optional for this SPA and prevents local dev
+      // startup in restricted environments that cannot bind the default port.
+      inspectorPort: false,
+    }),
+  ]
 
   if (shouldAnalyze) {
     plugins.push(

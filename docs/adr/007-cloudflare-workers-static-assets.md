@@ -24,7 +24,7 @@ Deploy EV Analytics to Cloudflare Workers with Static Assets through Wrangler.
 
 - Use `@cloudflare/vite-plugin` in `vite.config.ts` for the Cloudflare build integration.
 - Keep deployment configuration in `wrangler.jsonc`.
-- Configure `assets.not_found_handling` as `single-page-application` so client-side routes fall back to the SPA entry point.
+- Keep existing files on asset-first routing. On an asset miss, a small Worker serves `index.html` through the assets binding for browser GET navigations to extensionless page paths outside `/assets` and `/icons`. Other misses return HTTP 404. The PWA navigation fallback follows the same path rules.
 - Use `npm run preview` for a built local Wrangler preview and `npm run deploy` for production deployment.
 - Provide `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the Vite build environment because Vite embeds these public client settings at build time.
 - Keep Supabase as the authenticated remote data service and preserve Dexie as the offline-first local data store.
@@ -33,7 +33,7 @@ Deploy EV Analytics to Cloudflare Workers with Static Assets through Wrangler.
 
 - **Configuration as code:** Hosting behavior and compatibility settings are reviewed with the application instead of being defined only in a provider dashboard.
 - **Deployment parity:** Local preview and production deployment use the same Wrangler configuration and Cloudflare integration.
-- **SPA routing:** The static-assets configuration explicitly supports direct navigation to client-side routes.
+- **SPA routing:** Direct page navigation still resolves to the app shell. A missing versioned script returns HTTP 404 instead of HTML, so the browser and release checks can distinguish a missing asset from a page response. The startup bundle guard keeps the tariff list, tariff form, and sync engine off late-loading paths.
 - **Operational simplicity:** The existing npm scripts provide one repeatable build-and-deploy path for this private application.
 - **Platform continuity:** The application retains Cloudflare's edge delivery and security capabilities without maintaining a separate Pages configuration.
 

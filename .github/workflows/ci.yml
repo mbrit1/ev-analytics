@@ -65,3 +65,5 @@ jobs:
         env:
           VITE_SUPABASE_URL: "https://placeholder.supabase.co"
           VITE_SUPABASE_PUBLISHABLE_KEY: "placeholder-key"
+      - name: Check Worker asset routing over HTTP
+        run: node scripts/check-worker-assets.mjs
