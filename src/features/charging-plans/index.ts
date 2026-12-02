@@ -15,3 +15,4 @@ export type {
   UpdateCurrentTariffVersionInput,
   UpdateLogicalTariffDetailsInput,
 } from './services/planService'
+export { TariffList } from './components/TariffList'
