@@ -17,7 +17,7 @@ let mockedCreatePlanOverrides: Partial<ChargingPlan> = {};
 let mockedStagedProvider: { id: string; name: string } | undefined;
 let replaceSubmitDuringAsyncOpen = false;
 let useInitialValuesForCreateSubmission = false;
-let latestTariffFormLoaderProps: {
+let latestTariffFormProps: {
   mode?: 'create' | 'edit';
   initialValues?: Partial<ChargingPlan>;
 } | null = null;
@@ -26,15 +26,15 @@ vi.mock('../hooks/useChargingPlans');
 vi.mock('../hooks/useProviders');
 vi.mock('../hooks/useUtcToday');
 vi.mock('../../auth');
-vi.mock('./TariffFormLoader', () => ({
-  TariffFormLoader: (props: unknown) => {
+vi.mock('./TariffForm', () => ({
+  TariffForm: (props: unknown) => {
     const resolved = props as {
       mode?: 'create' | 'edit';
       initialValues?: Partial<ChargingPlan>;
       onCancel?: () => void;
       onSubmit?: (submission: unknown) => Promise<void>;
     };
-    latestTariffFormLoaderProps = {
+    latestTariffFormProps = {
       mode: resolved.mode,
       initialValues: resolved.initialValues,
     };
@@ -304,7 +304,7 @@ describe('TariffList', () => {
     mockedStagedProvider = undefined;
     replaceSubmitDuringAsyncOpen = false;
     useInitialValuesForCreateSubmission = false;
-    latestTariffFormLoaderProps = null;
+    latestTariffFormProps = null;
     vi.mocked(useUtcToday).mockReturnValue(utc('2026-08-16'));
     vi.stubGlobal('scrollTo', vi.fn());
     vi.mocked(useProviders).mockReturnValue({
@@ -694,7 +694,7 @@ describe('TariffList', () => {
   });
 
   it('dispatches updateCurrentVersion when edit submit keeps valid from unchanged', async () => {
-    // Arrange: Render edit mode with a mocked TariffFormLoader submission intent "update_current".
+    // Arrange: Render edit mode with a mocked TariffForm submission intent "update_current".
     const updateCurrentVersion = vi.fn();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ updateCurrentVersion }));
     renderTariffList({
@@ -727,7 +727,7 @@ describe('TariffList', () => {
   });
 
   it('dispatches createSuccessorVersion when edit submit changes valid from', async () => {
-    // Arrange: Render edit mode with a mocked TariffFormLoader submission intent "create_successor".
+    // Arrange: Render edit mode with a mocked TariffForm submission intent "create_successor".
     mockedTariffEditIntent = 'create_successor';
     const createSuccessorVersion = vi.fn();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ createSuccessorVersion }));
@@ -1293,7 +1293,7 @@ describe('TariffList', () => {
     await user.click(screen.getByRole('button', { name: /create new from retired/i }));
 
     // Assert: Only safe display and pricing fields are passed to the ordinary create form.
-    expect(latestTariffFormLoaderProps).toEqual({
+    expect(latestTariffFormProps).toEqual({
       mode: 'create',
       initialValues: {
         provider_id: 'p1',
@@ -1334,14 +1334,14 @@ describe('TariffList', () => {
     expect(screen.getByRole('region', { name: /retired tariffs/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /create new from retired/i })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: /add tariff/i }));
-    expect(latestTariffFormLoaderProps).toEqual({ mode: 'create', initialValues: undefined });
+    expect(latestTariffFormProps).toEqual({ mode: 'create', initialValues: undefined });
 
     // Act: Simulate an externally opened mobile create state after leaving the clone workflow.
     unmount();
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
     // Assert: Shell-owned creation is clean too.
-    expect(latestTariffFormLoaderProps).toEqual({ mode: 'create', initialValues: undefined });
+    expect(latestTariffFormProps).toEqual({ mode: 'create', initialValues: undefined });
   });
 
   it('keeps cloned paid-tariff saves on the ordinary create and forward-switch paths', async () => {
@@ -1394,7 +1394,7 @@ describe('TariffList', () => {
     render(<TariffListCreateHarness />);
     await user.click(screen.getByRole('button', { name: /retired tariffs \(1\)/i }));
     await user.click(screen.getByRole('button', { name: /create new from retired/i }));
-    expect(latestTariffFormLoaderProps?.initialValues).toEqual(expect.objectContaining({
+    expect(latestTariffFormProps?.initialValues).toEqual(expect.objectContaining({
       provider_id: 'p1', name: 'Retired Tariff', ac_price_per_kwh: 47, monthly_base_fee: 499,
     }));
     await user.click(screen.getByRole('button', { name: 'Submit' }));

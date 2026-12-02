@@ -13,8 +13,7 @@ import {
   type LogicalTariff,
 } from '../model/logicalTariffs';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
-import type { TariffFormSubmit } from './TariffForm';
-import { TariffFormLoader } from './TariffFormLoader';
+import { TariffForm, type TariffFormSubmit } from './TariffForm';
 import { TariffVersionActionMenu } from './TariffVersionActionMenu';
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
@@ -575,7 +574,7 @@ export function TariffList({
 
       {isCreateOpen && (
         <div ref={createTariffFormRef}>
-          <TariffFormLoader
+          <TariffForm
             mode="create"
             onSubmit={handleCreateSubmit}
             onCancel={() => {
@@ -628,7 +627,7 @@ export function TariffList({
       )}
 
       {!isCreateOpen && activeEditLogicalTariff && isEditableTarget && (
-        <TariffFormLoader
+        <TariffForm
           mode="edit"
           onSubmit={handleEditSubmit}
           onCancel={onCloseForm}

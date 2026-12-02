@@ -3,6 +3,7 @@ import type {
   InitialSyncResult,
   SyncRuntimeHydrationSnapshot,
 } from '../model/types';
+import { initialSync, processOutbox } from './syncEngine';
 import { runWithSyncExclusion, SyncExclusionUnavailableError } from './syncExclusion';
 
 export interface SyncEngineModule {
@@ -19,7 +20,7 @@ export type DisposeSyncRuntime = () => Promise<void>;
  * Exported for focused unit tests without browser or Dexie side effects.
  */
 export interface SyncRuntimeDeps {
-  /** Lazy loader for syncEngine functions used on authenticated runtime startup. */
+  /** Supplies the sync engine functions on authenticated runtime startup. */
   loadSyncEngine: () => Promise<SyncEngineModule>;
   /** Registers a callback for browser online events and returns cleanup. */
   addOnlineListener: (listener: () => void) => () => void;
@@ -30,7 +31,7 @@ export interface SyncRuntimeDeps {
 }
 
 const defaultDeps: SyncRuntimeDeps = {
-  loadSyncEngine: () => import('./syncEngine'),
+  loadSyncEngine: async () => ({ initialSync, processOutbox }),
   addOnlineListener: (listener: () => void) => {
     window.addEventListener('online', listener);
     return () => window.removeEventListener('online', listener);
