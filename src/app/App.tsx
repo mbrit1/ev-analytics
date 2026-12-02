@@ -1,6 +1,7 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
-import { useState, useEffect, lazy, Suspense, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth, LoginForm } from '../features/auth'
+import { TariffList } from '../features/charging-plans'
 import {
   ChargingHistory,
   SessionForm,
@@ -31,11 +32,6 @@ import {
   withTariffHistoryMarker,
   withoutTariffHistoryMarker,
 } from './tariffNavigation'
-
-const TariffList = lazy(async () => {
-  const module = await import('../features/charging-plans/components/TariffList')
-  return { default: module.TariffList }
-})
 
 type SessionFormState =
   | { mode: 'closed' }
@@ -248,24 +244,6 @@ function App() {
       void disposeSyncRuntime();
     };
   }, [user]);
-
-  useEffect(() => {
-    if (!user) {
-      return
-    }
-
-    const prefetchTariffs = () => {
-      void import('../features/charging-plans/components/TariffList')
-    }
-
-    if ('requestIdleCallback' in window) {
-      const idleCallbackId = window.requestIdleCallback(prefetchTariffs, { timeout: 1500 })
-      return () => window.cancelIdleCallback(idleCallbackId)
-    }
-
-    const timeoutId = setTimeout(prefetchTariffs, 800)
-    return () => clearTimeout(timeoutId)
-  }, [user])
 
   const handleTabChange = (tab: NavigationTab) => {
     if (tab === activeTab) return
@@ -569,36 +547,28 @@ function App() {
                   onReviewTariffs={handleReviewTariffsFromAnalytics}
                 />
               ) : activeTab === 'tariffs' ? (
-                <Suspense
-                  fallback={(
-                    <div className="min-h-[200px] flex items-center justify-center">
-                      <Loader2 className="w-6 h-6 text-accent animate-spin motion-reduce:animate-none" />
-                    </div>
-                  )}
-                >
-                  <TariffList
-                    key={userId}
-                    tariffFormState={tariffFormState}
-                    restorationRequest={tariffRestoreRequest ?? undefined}
-                    onCreateTariff={handleOpenCreateTariff}
-                    getTariffEditHref={tariffEditHref}
-                    onEditTariff={(logicalTariffKey, event) => {
-                      if (!isOrdinaryTariffActivation(event)) return
-                      event?.preventDefault()
-                      handleOpenEditTariff(logicalTariffKey)
-                    }}
-                    tariffLocationHydration={{
-                      providers: syncStatus.hydration.providers,
-                      chargingPlans: syncStatus.hydration.charging_plans,
-                      onRetry: retryActiveSyncRuntime,
-                    }}
-                    onCloseForm={handleCloseTariffForm}
-                    onSaveComplete={handleTariffSaveComplete}
-                    onRestorationComplete={() => setTariffRestoreRequest(null)}
-                    recoveryExclusion={recoveryExclusion}
-                    onModalStateChange={setTariffModalState}
-                  />
-                </Suspense>
+                <TariffList
+                  key={userId}
+                  tariffFormState={tariffFormState}
+                  restorationRequest={tariffRestoreRequest ?? undefined}
+                  onCreateTariff={handleOpenCreateTariff}
+                  getTariffEditHref={tariffEditHref}
+                  onEditTariff={(logicalTariffKey, event) => {
+                    if (!isOrdinaryTariffActivation(event)) return
+                    event?.preventDefault()
+                    handleOpenEditTariff(logicalTariffKey)
+                  }}
+                  tariffLocationHydration={{
+                    providers: syncStatus.hydration.providers,
+                    chargingPlans: syncStatus.hydration.charging_plans,
+                    onRetry: retryActiveSyncRuntime,
+                  }}
+                  onCloseForm={handleCloseTariffForm}
+                  onSaveComplete={handleTariffSaveComplete}
+                  onRestorationComplete={() => setTariffRestoreRequest(null)}
+                  recoveryExclusion={recoveryExclusion}
+                  onModalStateChange={setTariffModalState}
+                />
               ) : (
                 <div className="space-y-6">
                   {isSessionFormOpen ? (
