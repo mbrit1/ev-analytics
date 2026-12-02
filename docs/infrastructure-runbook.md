@@ -601,6 +601,54 @@ The application is deployed with Wrangler using the configuration in `wrangler.j
    - an offline local write remains available after reload; and
    - the queued write synchronizes after connectivity returns.
 
+### Asset routing and version-skew smoke check
+
+Existing files are served directly by Cloudflare. The Worker serves the app
+shell for a missing extensionless page path only on browser GET navigation,
+excluding `/assets` and `/icons`. Other misses return 404. Workbox applies
+the same exclusions to its offline navigation fallback. The build job checks
+that the tariff list, tariff form, and sync engine belong to the static startup
+graph and probes the generated deployment with local Wrangler. To run the HTTP
+probe after a local build, use `node scripts/check-worker-assets.mjs`.
+
+Run the browser checks below on an isolated HTTPS test origin using two
+production builds and one disposable backend and owner account. Production
+builds do not enable developer mock mode. Use a fresh browser profile with
+service workers enabled. Do not clear storage on a production origin.
+Use a previously supported, forward-compatible build for A and the candidate
+for B. If their entry hashes match, set `document.documentElement.dataset.releaseSmoke`
+to `A` or `B` in the corresponding disposable checkout’s browser entry and
+rebuild. This marker is observable in the inspector and changes the entry hash.
+Keep these markers out of release source. Record both entry asset URLs and the
+service worker revisions before beginning.
+
+1. Serve A and sign in. Confirm the page is controlled by its service worker
+   and record the loaded entry URL. Disconnect the client and save one local
+   test change with a unique marker. Verify it appears locally and is queued.
+   On desktop, use the existing browser's network request blocking for the
+   service worker script URL before reconnecting if needed to keep A open.
+   Leave the worker registered and allow ordinary asset and backend requests.
+2. Replace A with B at the same origin. Fetch the shell with a command-line
+   HTTP client and verify it now references the B entry.
+   Reconnect the original client, open Tariffs, start an edit, and verify that
+   there is no script-loading error. Confirm the queue drains and exactly one
+   remote record for the marked change exists in the disposable backend. Verify
+   the original document still has the A entry URL and did not navigate or
+   reload during these checks. If it moved to B early, repeat the A-client test.
+3. Remove any desktop request block. Allow the normal service worker update
+   and reopen or reload the app to verify that B is now controlling a B
+   document. Open a direct link copied from a seeded tariff and verify it
+   reaches the expected tariff. Confirm the app shell opens while offline.
+4. On the physical installed iPhone PWA, start from A on the same isolated
+   origin and repeat the normal update and offline/reconnect flow with a
+   different unique marker. Record the device, OS, builds, confirmed update,
+   offline shell result, queue outcome, and remote record count separately.
+   Mark the physical check **pending** if it is not performed.
+
+Record the desktop A-on-B result separately from normal update results. A
+fresh B launch or a result from a browser with the service worker disabled
+does not establish the A-on-B behavior.
+
 ### Recovery rollback constraint
 
 Provider-conflict recovery relies on the Dexie v6 database, cross-runtime
@@ -616,8 +664,9 @@ database and safety guards. See [ADR 010 recovery and rollback decision](./adr/0
 The Vite build emits a Cloudflare Workers Static Assets `_headers` file from
 [`scripts/security-headers.mjs`](../scripts/security-headers.mjs). This is the
 Workers-supported static-asset mechanism, so the policy applies to the root
-document, static PWA assets, and SPA fallback responses without adding a custom
-Worker request handler. It sets a restrictive Content Security Policy with the
+document and static PWA assets. The Worker returns the shell response from the
+asset binding on a page navigation to preserve those headers. The policy sets
+a restrictive Content Security Policy with the
 build's exact `VITE_SUPABASE_URL` origin in `connect-src`, plus anti-framing,
 MIME-sniffing, referrer, and permissions protections. The build requires an
 absolute HTTPS Supabase URL for this policy.

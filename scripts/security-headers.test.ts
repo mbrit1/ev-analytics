@@ -67,15 +67,16 @@ describe('security headers', () => {
       env,
       stdio: 'pipe',
     })
-    const headers = readFileSync(`${repositoryRoot}/dist/_headers`, 'utf8')
+    const clientOutput = `${repositoryRoot}/dist/client`
+    const headers = readFileSync(`${clientOutput}/_headers`, 'utf8')
 
     // Assert
     expect(headers).toMatch(/^\/\*\n/)
     expect(headers).toContain("connect-src 'self' https://project.supabase.co")
     expect(headers).toContain("manifest-src 'self'")
     expect(headers).toContain("worker-src 'self'")
-    expect(existsSync(`${repositoryRoot}/dist/manifest.webmanifest`)).toBe(true)
-    expect(existsSync(`${repositoryRoot}/dist/sw.js`)).toBe(true)
+    expect(existsSync(`${clientOutput}/manifest.webmanifest`)).toBe(true)
+    expect(existsSync(`${clientOutput}/sw.js`)).toBe(true)
   }, 15_000)
 })
 
