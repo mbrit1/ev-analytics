@@ -38,7 +38,7 @@ function ObservedProviderRate({ group, className = '', unavailableLabel = 'Unava
   )
 }
 
-const providerRateExplanation = 'Observed provider rate divides recorded session spend by billed energy. It excludes subscription fees and describes recorded sessions, not a future tariff. Rates are unavailable when recorded cost or billed energy is incomplete.'
+const providerRateExplanation = 'Observed session rate is recorded session spend divided by billed energy. It describes past sessions and excludes fixed subscription fees. Every session in the group needs a valid recorded cost and positive billed energy.'
 
 const mobileProviderColumns = 'flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1'
 
@@ -200,7 +200,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
           <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">Billing providers</h2>
           <AnalyticsInfoDisclosure
             layoutMode={layoutMode}
-            heading="How provider rates are calculated"
+            heading="About billing providers"
             explanation={providerRateExplanation}
             additionalContent={layoutMode === 'bottom-dock' && othersGroup && (
               <div className="mt-2 space-y-1">
@@ -210,8 +210,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                 </p>
               </div>
             )}
-            closeLabel="Close provider rate information"
-            dismissLabel="Dismiss provider rate information"
+            closeLabel="Close billing provider information"
+            dismissLabel="Dismiss billing provider information"
             triggerKey="provider-rates"
           />
           </div>
@@ -225,7 +225,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
             >
               <option value="energy" aria-label={layoutMode === 'bottom-dock' ? 'Billed energy, highest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Most energy' : 'Billed energy, highest first'}</option>
               <option value="spending" aria-label={layoutMode === 'bottom-dock' ? 'Session spend, highest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Most spend' : 'Session spend, highest first'}</option>
-              <option value="price" aria-label={layoutMode === 'bottom-dock' ? 'Observed rate, lowest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Lowest rate' : 'Observed rate, lowest first'}</option>
+              <option value="price" aria-label={layoutMode === 'bottom-dock' ? 'Observed session rate, lowest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Lowest rate' : 'Observed session rate, lowest first'}</option>
             </select>
           </label>}
         </div>

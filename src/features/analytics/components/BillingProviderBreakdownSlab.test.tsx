@@ -92,7 +92,7 @@ describe('BillingProviderBreakdownSlab', () => {
     ])
     expect(within(sort).getByRole('option', { name: 'Billed energy, highest first' })).toBeInTheDocument()
     expect(within(sort).getByRole('option', { name: 'Session spend, highest first' })).toBeInTheDocument()
-    expect(within(sort).getByRole('option', { name: 'Observed rate, lowest first' })).toBeInTheDocument()
+    expect(within(sort).getByRole('option', { name: 'Observed session rate, lowest first' })).toBeInTheDocument()
     const assertOrder = (order: string[]) => {
       const rows = within(list).getAllByRole('listitem')
       rows.forEach((row, index) => expect(row).toHaveTextContent(order[index]))
@@ -139,13 +139,14 @@ describe('BillingProviderBreakdownSlab', () => {
 
     // Assert
     expect(screen.getByRole('combobox', { name: 'Sort providers' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Observed session rate, lowest first' })).toHaveTextContent('Observed session rate, lowest first')
     expect(screen.getAllByText('Observed session rate').length).toBeGreaterThan(0)
-    const methodologyTrigger = screen.getByRole('button', { name: 'How provider rates are calculated' })
-    expect(screen.queryByText(/Observed provider rate divides/)).not.toBeInTheDocument()
+    const methodologyTrigger = screen.getByRole('button', { name: 'About billing providers' })
+    expect(screen.queryByText(/Observed session rate is/)).not.toBeInTheDocument()
     await user.click(methodologyTrigger)
-    const methodology = screen.getByRole('region', { name: 'How provider rates are calculated' })
-    expect(methodology).toHaveTextContent('Observed provider rate divides recorded session spend by billed energy')
-    expect(methodology).toHaveTextContent('Rates are unavailable when recorded cost or billed energy is incomplete.')
+    const methodology = screen.getByRole('region', { name: 'About billing providers' })
+    expect(methodology).toHaveTextContent('Observed session rate is recorded session spend divided by billed energy')
+    expect(methodology).toHaveTextContent('Every session in the group needs a valid recorded cost and positive billed energy.')
     await user.keyboard('{Escape}')
     expect(screen.getByRole('list', { name: 'Provider totals' })).toHaveTextContent('3,25 €/kWh')
     expect(screen.getByRole('list', { name: 'Provider totals' })).toHaveTextContent('0,00 €/kWh')
@@ -262,19 +263,23 @@ describe('BillingProviderBreakdownSlab', () => {
     // Arrange: Render a populated provider breakdown in the requested layout.
     const user = userEvent.setup()
     render(<BillingProviderBreakdownSlab breakdown={breakdownFor(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'])} isLoading={false} layoutMode={layoutMode} />)
-    const trigger = screen.getByRole('button', { name: 'How provider rates are calculated' })
+    const trigger = screen.getByRole('button', { name: 'About billing providers' })
 
     // Act: Open the methodology from the stable slab heading.
-    expect(screen.queryByText(/Observed provider rate divides/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Observed session rate is/)).not.toBeInTheDocument()
     await user.click(trigger)
 
     // Assert: The adaptive surface explains the historical formula and restores heading focus.
-    const surface = screen.getByRole(surfaceRole, { name: 'How provider rates are calculated' })
-    expect(surface).toHaveTextContent('Observed provider rate divides recorded session spend by billed energy')
-    expect(surface).toHaveTextContent('It excludes subscription fees and describes recorded sessions, not a future tariff.')
-    expect(surface).toHaveTextContent('Rates are unavailable when recorded cost or billed energy is incomplete.')
+    const surface = screen.getByRole(surfaceRole, { name: 'About billing providers' })
+    expect(surface).toHaveTextContent('Observed session rate is recorded session spend divided by billed energy')
+    expect(surface).toHaveTextContent('It describes past sessions and excludes fixed subscription fees.')
+    expect(surface).toHaveTextContent('Every session in the group needs a valid recorded cost and positive billed energy.')
+    const close = within(surface).getByRole('button', { name: 'Close billing provider information' })
     if (layoutMode === 'sidebar') {
       expect(surface.querySelectorAll('p')).toHaveLength(1)
+    } else {
+      expect(close).toHaveFocus()
+      expect(screen.getByRole('button', { name: 'Dismiss billing provider information' })).toBeInTheDocument()
     }
     await user.keyboard('{Escape}')
     expect(trigger).toHaveFocus()
@@ -293,10 +298,10 @@ describe('BillingProviderBreakdownSlab', () => {
     expect(screen.queryByText(/Changing the sort order rearranges/)).not.toBeInTheDocument()
 
     // Act
-    await user.click(screen.getByRole('button', { name: 'How provider rates are calculated' }))
+    await user.click(screen.getByRole('button', { name: 'About billing providers' }))
 
     // Assert
-    const sheet = within(screen.getByRole('dialog', { name: 'How provider rates are calculated' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'About billing providers' }))
     expect(sheet.getByRole('heading', { name: 'Sorting and grouping' })).toBeVisible()
     expect(sheet.getByText('The top providers are selected by billed energy. Changing the sort order rearranges these providers but does not change which providers are shown. Others contains the remaining providers.')).toBeVisible()
   })
