@@ -96,7 +96,7 @@ Data-entry workflows must remain practical one-handed and in poor connectivity. 
 
 Do not commit directly to `main`. Automated coding agents must not commit, push, open pull requests, or merge without explicit human authorization.
 
-Dependabot is an existing exception for non-draft development-dependency updates classified as semver-patch: configured automation may approve and auto-merge these updates, subject to the repository's configured GitHub merge requirements. This exception does not authorize agents to publish or merge their own changes.
+Dependabot automation may approve and enable squash auto-merge only for non-draft grouped npm development patch pull requests targeting `main` that change existing root `package.json` or `package-lock.json` files. GitHub's configured merge requirements, including signed-commit checks, still apply. This exception does not authorize agents to publish or merge their own changes.
 
 ### GitHub publication privacy
 

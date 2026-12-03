@@ -13,20 +13,84 @@ jobs:
     runs-on: ubuntu-latest
     if: >
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.draft == false
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == 'main'
     steps:
       - name: Dependabot metadata
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
-      - name: Enable auto-merge for low-risk Dependabot PRs
-        if: >
-          steps.metadata.outputs['update-type'] == 'version-update:semver-patch' &&
-          contains(steps.metadata.outputs['dependency-type'], 'development')
+      - name: Validate low-risk Dependabot patch metadata and file scope
         run: |
-          gh pr review --approve "$PR_URL"
-          gh pr merge --auto --merge "$PR_URL"
+          set -euo pipefail
+
+          if ! jq -e \
+            --arg expected_dependency_type "direct:development" \
+            --arg expected_update_type "version-update:semver-patch" \
+            --arg expected_package_ecosystem "npm_and_yarn" \
+            --arg expected_directory "/" \
+            --arg expected_dependency_group "dev-dependency-patches" \
+            '
+              type == "array" and length > 0 and
+              all(.[];
+                type == "object" and
+                .dependencyType == $expected_dependency_type and
+                .updateType == $expected_update_type and
+                .packageEcosystem == $expected_package_ecosystem and
+                .directory == $expected_directory and
+                .dependencyGroup == $expected_dependency_group
+              )
+            ' <<< "$UPDATED_DEPENDENCIES_JSON" >/dev/null
+          then
+            echo "Dependabot metadata is outside the auto-merge policy; skipping."
+            exit 0
+          fi
+
+          verify_live_pull_request() {
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+              jq -e \
+                --arg expected_head "$EXPECTED_HEAD_SHA" \
+                '
+                  .state == "open" and
+                  .user.login == "dependabot[bot]" and
+                  .base.ref == "main" and
+                  .head.sha == $expected_head and
+                  .draft == false and
+                  .commits == 1
+                ' >/dev/null
+          }
+
+          verify_live_pull_request
+          commit_json="$(gh api \
+            "repos/$GITHUB_REPOSITORY/commits/$EXPECTED_HEAD_SHA?per_page=100")"
+          jq -e \
+            --arg expected_head "$EXPECTED_HEAD_SHA" \
+            '
+              .sha == $expected_head and
+              .author.login == "dependabot[bot]" and
+              .commit.verification.verified == true and
+              (.files | type == "array" and length > 0 and length <= 2) and
+              all(.files[];
+                .status == "modified" and
+                (.filename == "package.json" or .filename == "package-lock.json") and
+                (.previous_filename == null)
+              )
+            ' <<< "$commit_json" >/dev/null
+
+          # The commit response supplies immutable changed-file and signature
+          # evidence; recheck the mutable pull request before acting on it.
+          verify_live_pull_request
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            -f event=APPROVE \
+            -f "commit_id=$EXPECTED_HEAD_SHA" >/dev/null
+          gh pr merge "$PR_URL" \
+            --auto \
+            --squash \
+            --match-head-commit "$EXPECTED_HEAD_SHA"
         env:
           PR_URL: ${{github.event.pull_request.html_url}}
+          PR_NUMBER: ${{github.event.pull_request.number}}
+          EXPECTED_HEAD_SHA: ${{github.event.pull_request.head.sha}}
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+          UPDATED_DEPENDENCIES_JSON: ${{steps.metadata.outputs['updated-dependencies-json']}}
