@@ -133,6 +133,19 @@ Run focused tests while developing. Before proposing a push or pull request, run
 npm run lint && npm run test -- --run && npm run build
 ```
 
+For faster local feedback after a full test run, use Vitest's saved results:
+
+```bash
+npm run test -- --run --last-failed
+npm run test -- --run --since-last-run
+```
+
+Use `--last-failed` to rerun previously failing tests. Use `--since-last-run`
+to include previous failures and tests affected by changes to their recorded
+dependencies. Vitest also includes tests with no saved result when using
+`--since-last-run`. Run the full verification gate above before proposing a
+push or pull request.
+
 Vitest and `@vitest/ui` must use matching versions. To open the test UI, run
 `npm run test -- --ui` and open the authenticated URL printed by Vitest. Vitest 5
 requires the token in that URL for the UI page and API access.
