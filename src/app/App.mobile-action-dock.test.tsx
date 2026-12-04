@@ -361,7 +361,7 @@ describe('App mobile action dock', () => {
     expect(screen.queryByText('Analytics is planned and will be available in a future update.')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Selected-period analytics' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toBeInTheDocument();
     expect(screen.getByText(/No charging sessions recorded for this month yet/)).toBeInTheDocument();
     expect(document.querySelector('main')).toHaveClass(
       'pb-[var(--mobile-content-clearance-dock-only)]',
@@ -417,7 +417,7 @@ describe('App mobile action dock', () => {
     // Assert: A fresh Analytics entry shows both sections and the current month.
     expect(screen.getByRole('button', { name: 'Next month' })).toBeDisabled();
     expect(screen.getByRole('region', { name: 'Selected-period analytics' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
 

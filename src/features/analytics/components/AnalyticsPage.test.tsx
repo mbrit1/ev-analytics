@@ -134,7 +134,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useAnalyticsLayoutMode).mockReturnValue('bottom-dock')
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<AnalyticsPage onAddSession={vi.fn()} />)
-    const lifetime = within(screen.getByRole('region', { name: 'Lifetime Overall Price' }))
+    const lifetime = within(screen.getByRole('region', { name: 'Lifetime overall price' }))
     const lifetimeValues = () => [
       lifetime.getByText(/euros per kilowatt-hour/).textContent,
       lifetime.getByLabelText(/^Billed energy:/).textContent,
@@ -233,7 +233,7 @@ describe('AnalyticsPage', () => {
     // Assert: July is initially selected, and provider totals follow its period.
     const initialProviderHeading = screen.getByRole('heading', { name: 'Billing providers' })
     const initialProviderTotals = screen.getByRole('list', { name: 'Provider totals' })
-    const lifetime = screen.getByRole('region', { name: 'Lifetime Overall Price' })
+    const lifetime = screen.getByRole('region', { name: 'Lifetime overall price' })
     const lifetimeSnapshot = lifetime.textContent
     expect(within(initialProviderTotals).getAllByText('12,00 €').length).toBeGreaterThan(0)
     expect(initialProviderHeading.compareDocumentPosition(lifetime)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
@@ -354,7 +354,7 @@ describe('AnalyticsPage', () => {
     render(<AnalyticsPage onAddSession={vi.fn()} />)
 
     // Assert: Capture July's selection, summary values, bounds and selected Spending value before the mode switch.
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     expect(vi.mocked(useOverallChargingPrice).mock.calls.every(([date]) => date === '2026-07-15')).toBe(true)
     const julyHeading = screen.getByRole('heading', { name: /July 2026 summary/ })
     const julySummaryName = julyHeading.getAttribute('aria-label')
@@ -387,7 +387,7 @@ describe('AnalyticsPage', () => {
       selection: { kind: 'month', month: { year: 2026, month: 6 } },
       startUtc: julyPeriod?.startUtc, endUtc: julyPeriod?.endUtc,
     })
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     expect(vi.mocked(useOverallChargingPrice).mock.calls.every(([date]) => date === '2026-07-15')).toBe(true)
 
     // Act: Select Price/kWh while the same current calendar month stays selected.
@@ -425,7 +425,7 @@ describe('AnalyticsPage', () => {
     expect(vi.mocked(useMonthlySessionSpend).mock.calls.at(-1)?.[0]).toMatchObject({
       startUtc: new Date(2026, 3, 16), endUtc: new Date(2026, 6, 16),
     })
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     expect(vi.mocked(useOverallChargingPrice).mock.calls.every(([date]) => date === '2026-07-15')).toBe(true)
 
     // Act: Check the Energy marks remain available across the same 3 Months range.
@@ -451,7 +451,7 @@ describe('AnalyticsPage', () => {
       selection: { kind: 'preset', preset: 'year' },
       startUtc: new Date(2025, 6, 16), endUtc: new Date(2026, 6, 16),
     })
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     expect(vi.mocked(useOverallChargingPrice).mock.calls.every(([date]) => date === '2026-07-15')).toBe(true)
 
     // Act: Return to Calendar Month and select historical June.
@@ -467,7 +467,7 @@ describe('AnalyticsPage', () => {
       selection: { kind: 'month', month: { year: 2026, month: 5 } },
       startUtc: new Date(2026, 5, 1), endUtc: new Date(2026, 6, 1),
     })
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     expect(vi.mocked(useOverallChargingPrice).mock.calls.every(([date]) => date === '2026-07-15')).toBe(true)
   })
 
@@ -607,7 +607,7 @@ describe('AnalyticsPage', () => {
     expect(screen.getByRole('heading', { name: 'Period comparison' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Period comparison' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Overall price' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     await user.click(screen.getByRole('button', { name: 'Add Session' }))
     expect(onAddSession).toHaveBeenCalledOnce()
     expect(vi.mocked(useMonthlySessionSpend).mock.calls.at(-1)?.[0].selection)
@@ -621,10 +621,10 @@ describe('AnalyticsPage', () => {
     render(<AnalyticsPage onAddSession={vi.fn()} />)
 
     // Act: Open the Overall Price calculation explanation.
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
 
     // Assert: Page composition retains the bottom-sheet interaction contract.
-    expect(screen.getByRole('dialog', { name: 'How Overall Price is calculated' }))
+    expect(screen.getByRole('dialog', { name: 'How overall price is calculated' }))
       .toHaveAttribute('aria-modal', 'true')
   })
 
@@ -633,8 +633,8 @@ describe('AnalyticsPage', () => {
     vi.mocked(useAnalyticsLayoutMode).mockReturnValue('bottom-dock')
     const user = userEvent.setup()
     const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
-    expect(screen.getByRole('dialog', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
+    expect(screen.getByRole('dialog', { name: 'How overall price is calculated' }))
       .toBeInTheDocument()
 
     // Act: Cross to the sidebar disclosure mode while retaining the Overall Price slab.
@@ -643,7 +643,7 @@ describe('AnalyticsPage', () => {
 
     // Assert: Modal cleanup completes before focus reaches the live trigger.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+      expect(screen.getByRole('button', { name: 'How overall price is calculated' }))
         .toHaveFocus()
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -691,7 +691,7 @@ describe('AnalyticsPage', () => {
     render(<AnalyticsPage onAddSession={vi.fn()} />)
 
     // Assert: The monthly section remains usable and the KPI reserves busy geometry.
-    const loadingCopy = screen.getByText('Loading Overall Price')
+    const loadingCopy = screen.getByText('Loading overall price')
     expect(loadingCopy).toBeInTheDocument()
     expect(loadingCopy.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryByText('60,0 ct/kWh')).not.toBeInTheDocument()
@@ -707,7 +707,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useOverallChargingPrice).mockImplementation(() => overallState)
     const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Unable to calculate Overall Price right now. Please try again.',
+      'Unable to calculate overall price right now. Please try again.',
     )
 
     // Act: Recover the query without changing the selected month.
@@ -823,7 +823,7 @@ describe('AnalyticsPage', () => {
     // Act / Assert
     expect(screen.getByText('Unable to load the summary.')).toHaveAttribute('role', 'alert')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Lifetime Overall Price' })).toHaveTextContent('0,60')
+    expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     vi.mocked(useMonthlySessionSpend).mockReturnValue(emptyMonthlyQuery)
     rerender(<AnalyticsPage onAddSession={vi.fn()} />)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()

@@ -50,12 +50,13 @@ export function OverallPriceSlab({
 }: OverallPriceSlabProps) {
   const isReady = !isLoading && result.status === 'ready'
   const compact = isReady && layoutMode === 'bottom-dock'
+  const nonReadyMobile = !isReady && layoutMode === 'bottom-dock'
   const slabClasses = 'mx-auto w-full @container space-y-4 p-5 md:space-y-5 md:p-8 @min-[48rem]:p-6 motion-reduce:transition-none'
   const heading = (
     <div className={compact ? 'flex items-center justify-between gap-1' : 'flex items-center gap-1'}>
       <h2 className={compact
         ? 'text-xs font-bold uppercase tracking-wider text-slab-secondary wrap-anywhere'
-        : 'whitespace-nowrap text-xs font-bold uppercase tracking-wider text-slab-secondary md:text-sm md:normal-case md:tracking-normal'}>
+        : `text-xs font-bold uppercase tracking-wider text-slab-secondary md:text-sm md:normal-case md:tracking-normal ${nonReadyMobile ? 'min-w-0 whitespace-normal wrap-anywhere' : 'whitespace-nowrap'}`}>
         Overall price
       </h2>
       <OverallPriceInfoDisclosure
@@ -75,7 +76,7 @@ export function OverallPriceSlab({
         {heading}
         {isLoading ? (
           <div role="status" className="h-12 w-40 animate-pulse rounded-xl bg-secondary/10 motion-reduce:animate-none">
-            <span className="sr-only">Loading Overall Price</span>
+            <span className="sr-only">Loading overall price</span>
           </div>
         ) : result.status === 'ready' ? (
           <div className={compact ? 'space-y-3' : 'space-y-6 @min-[48rem]:contents @min-[48rem]:space-y-0'}>
@@ -130,9 +131,9 @@ export function OverallPriceSlab({
         ) : result.status === 'empty' ? (
           <div className="space-y-4">
             <div className="space-y-1">
-              <p className="text-lg font-semibold text-primary">No price available</p>
+              <p className="text-lg font-semibold text-primary">No charging sessions yet</p>
               <p className="text-sm leading-5 text-slab-secondary">
-                Add a charging session to calculate your overall energy price.
+                Add a charging session to calculate your overall price.
               </p>
             </div>
             <button
@@ -156,7 +157,7 @@ export function OverallPriceSlab({
                 </p>
               )}
               <p className="text-sm leading-5 text-slab-secondary">
-                Update their active dates to calculate Overall Price.
+                Update their active dates to calculate overall price.
               </p>
             </div>
             <button
