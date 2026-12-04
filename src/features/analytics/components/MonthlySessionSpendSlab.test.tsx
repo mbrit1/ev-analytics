@@ -70,8 +70,8 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     expect(screen.getByText(/24,6/)).toBeInTheDocument()
     expect(screen.getByText(/5,02/)).toBeInTheDocument()
     expect(screen.getByText('Average session price')).toBeInTheDocument()
-    const summaryHeading = screen.getByRole('heading', { name: /July 2026 summary, 1 Jul – 31 Jul 2026, Month to date, in progress/ })
-    expect(summaryHeading).toHaveTextContent('Summary')
+    const summaryHeading = screen.getByRole('heading', { name: (layoutMode === 'bottom-dock' ? 'Charging summary · ' : '') + 'July 2026 summary, 1 Jul – 31 Jul 2026, Month to date, in progress' })
+    expect(summaryHeading).toHaveTextContent(layoutMode === 'bottom-dock' ? /^Charging summary$/ : /^Summary$/)
     expect(summaryHeading).not.toHaveTextContent('1 Jul')
     expect(screen.queryByText(/1 Jul|In progress|Month to date/)).not.toBeInTheDocument()
   })
@@ -80,8 +80,8 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     // Arrange
     const user = userEvent.setup()
     renderSummary()
-    const heading = 'How Charging Summary is calculated'
-    const methodology = /divided by valid billed energy.*excluding fixed subscription fees.*vehicle battery/
+    const heading = 'Summary calculations'
+    const methodology = 'Average session price is recorded session spend divided by billed energy. Every session in the period needs a valid recorded cost and positive billed energy. Session spend excludes fixed subscription fees. Billed energy is the energy providers bill for, not the energy added to the vehicle battery.'
     const surfaceRole = layoutMode === 'sidebar' ? 'region' : 'dialog'
     const metrics = ['Session spend', 'Billed energy', 'Average session price']
 
@@ -95,22 +95,21 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
 
     // Act
     if (layoutMode === 'bottom-dock') {
-      expect(screen.queryByRole('button', { name: /How .*calculated/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: heading })).not.toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Compare periods' }))
       expect(screen.getByRole('region', { name: 'Previous period' })).toHaveTextContent('No sessions')
       expect(screen.getByRole('region', { name: 'Selected period' }).querySelector('[aria-hidden="true"]')).toBeNull()
-      expect(screen.getByRole('button', { name: 'How these metrics are calculated' })).toBeVisible()
-      expect(screen.queryByRole('button', { name: heading })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Summary calculations' })).toBeVisible()
     }
     const trigger = layoutMode === 'sidebar'
       ? screen.getByRole('button', { name: heading, expanded: false })
-      : screen.getByRole('button', { name: 'How these metrics are calculated' })
+      : screen.getByRole('button', { name: 'Summary calculations' })
     trigger.focus()
     await user.keyboard('{Enter}')
 
     // Assert
     const surface = screen.getByRole(surfaceRole, { name: heading })
-    const close = within(surface).getByRole('button', { name: 'Close Charging Summary information' })
+    const close = within(surface).getByRole('button', { name: 'Close charging summary information' })
     expect(trigger).toHaveAttribute('aria-controls', surface.id)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     if (layoutMode === 'bottom-dock') {
@@ -121,6 +120,7 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
       await user.tab({ shift: true })
       expect(close).toHaveFocus()
     }
+    expect(within(surface).getByRole('heading', { name: heading })).toBeVisible()
     expect(within(surface).getByText(methodology)).toBeVisible()
 
     // Act / Assert
@@ -129,7 +129,7 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     expect(trigger).toHaveFocus()
 
     await user.click(trigger)
-    await user.click(screen.getByRole('button', { name: 'Close Charging Summary information' }))
+    await user.click(screen.getByRole('button', { name: 'Close charging summary information' }))
     expect(screen.queryByRole(surfaceRole, { name: heading })).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
 
@@ -140,13 +140,13 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     } else {
       const compare = screen.getByRole('button', { name: 'Compare periods' })
       await user.click(trigger)
-      await user.click(screen.getByRole('button', { name: 'Dismiss Charging Summary information' }))
+      await user.click(screen.getByRole('button', { name: 'Dismiss charging summary information' }))
       expect(trigger).toHaveFocus()
       await user.click(compare)
       expect(compare).toHaveFocus()
       expect(trigger).not.toBeInTheDocument()
       await user.click(compare)
-      await user.click(screen.getByRole('button', { name: 'How these metrics are calculated' }))
+      await user.click(screen.getByRole('button', { name: 'Summary calculations' }))
       // Simulate a disclosure closing programmatically while the background is inert.
       fireEvent.click(compare)
       await waitFor(() => expect(compare).toHaveFocus())
@@ -175,7 +175,7 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     // Assert
     expect(screen.queryByText(/^Previous period ·/)).not.toBeInTheDocument()
     expect(screen.queryByText(/^Previous:/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /How Charging Summary is calculated/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Summary calculations/ })).not.toBeInTheDocument()
     expect(screen.getByText('vs previous period')).toBeInTheDocument()
     expect(screen.getByText('2 charging sessions')).toBeInTheDocument()
     expect(screen.getByText(/\+23,45 €.*\+23,5%/)).toBeInTheDocument()
@@ -330,7 +330,7 @@ describe.each(['sidebar', 'bottom-dock'] as const)('MonthlySessionSpendSlab (%s)
     // Arrange / Act
     renderSummary({ isEmpty: true, isCurrentMonth: false, isCompleteMonth: true, totalSessionSpendCents: 0, billedEnergyKwh: null, averageSessionPriceCtPerKwh: null, sessionCount: 0 })
     // Assert
-    expect(screen.getByRole('heading', { name: /June 2026 summary, 1 Jun – 30 Jun 2026, Completed month/ })).toHaveTextContent('Summary')
+    expect(screen.getByRole('heading', { name: /June 2026 summary, 1 Jun – 30 Jun 2026, Completed month/ })).toHaveTextContent(layoutMode === 'bottom-dock' ? /^Charging summary$/ : /^Summary$/)
     expect(screen.queryByRole('button', { name: 'Add Session' })).not.toBeInTheDocument()
   })
 
