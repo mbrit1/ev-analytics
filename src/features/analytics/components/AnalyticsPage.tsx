@@ -63,7 +63,7 @@ export function AnalyticsPage({
 
   const overallContent = overallPriceQuery.status === 'error' ? (
     <div role="alert" className="p-3 text-sm text-red-500 bg-red-500/10 rounded-lg">
-      Unable to calculate Overall Price right now. Please try again.
+      Unable to calculate overall price right now. Please try again.
     </div>
   ) : (
     <OverallPriceSlab
@@ -128,7 +128,7 @@ export function AnalyticsPage({
       ) : (
         <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isMonthlyLoading} error={monthlyError} layoutMode={layoutMode} />
       )}
-      <section aria-label="Lifetime Overall Price" className="space-y-3">
+      <section aria-label="Lifetime overall price" className="space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-slab-secondary">Lifetime · All recorded sessions</p>
         {overallContent}
       </section>

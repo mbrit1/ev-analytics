@@ -29,7 +29,7 @@ describe('OverallPriceInfoDisclosure', () => {
     const user = userEvent.setup()
     const { container } = render(<OverallPriceInfoDisclosure layoutMode="sidebar" />)
     const trigger = screen.getByRole('button', {
-      name: 'How Overall Price is calculated',
+      name: 'How overall price is calculated',
     })
 
     // Act: Open the calculation explanation from its compact trigger.
@@ -39,16 +39,16 @@ describe('OverallPriceInfoDisclosure', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(trigger).toHaveAttribute('aria-controls')
     const disclosure = screen.getByRole('region', {
-      name: 'How Overall Price is calculated',
+      name: 'How overall price is calculated',
     })
     expect(disclosure).toHaveClass('fixed', 'max-w-[calc(100vw-2rem)]')
     expect(disclosure).not.toHaveAttribute('aria-modal')
     expect(disclosure.parentElement).not.toBe(container)
     expect(screen.getByText(
-      'Overall Price divides included spend by provider-billed energy across all recorded sessions. Fixed tariff fees are included only for months in which that tariff was used. The current month is calculated through today. Battery-added energy is not included.',
+      'Overall price is included spend divided by provider-billed energy across all recorded sessions. Included spend adds applicable fixed tariff fees to recorded session charges. Fixed fees count only in months when the tariff was used and are prorated for its active days. The current month is calculated through today. Battery-added energy is not included.',
     )).toBeInTheDocument()
     expect(screen.queryByText(/Higher-precision price:/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Close Overall Price information' }))
+    expect(screen.getByRole('button', { name: 'Close overall price information' }))
       .toHaveClass('min-h-[44px]', 'min-w-[44px]', 'motion-reduce:transition-none')
     expect(trigger).toHaveClass('min-h-[44px]', 'min-w-[44px]', 'motion-reduce:transition-none')
   })
@@ -57,7 +57,7 @@ describe('OverallPriceInfoDisclosure', () => {
     // Arrange: Supply the ready calculation rate to the adaptive disclosure.
     const user = userEvent.setup()
     render(<OverallPriceInfoDisclosure layoutMode={layoutMode} overallPriceCtPerKwh={6615 / 129.2} />)
-    const trigger = screen.getByRole('button', { name: 'How Overall Price is calculated' })
+    const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
 
     // Act: Open the layout-specific disclosure surface.
     await user.click(trigger)
@@ -75,13 +75,13 @@ describe('OverallPriceInfoDisclosure', () => {
     })
     const user = userEvent.setup()
     render(<OverallPriceInfoDisclosure layoutMode="sidebar" />)
-    const trigger = screen.getByRole('button', { name: 'How Overall Price is calculated' })
+    const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
     const triggerRect = vi.spyOn(trigger, 'getBoundingClientRect')
       .mockReturnValue(createRect(990, 740, 44, 44))
 
     // Act: Open the popover and recalculate after its measured surface is available.
     await user.click(trigger)
-    const disclosure = screen.getByRole('region', { name: 'How Overall Price is calculated' })
+    const disclosure = screen.getByRole('region', { name: 'How overall price is calculated' })
     vi.spyOn(disclosure, 'getBoundingClientRect').mockReturnValue(createRect(0, 0, 352, 180))
     fireEvent.resize(window)
 
@@ -109,7 +109,7 @@ describe('OverallPriceInfoDisclosure', () => {
       </div>,
     )
     const trigger = screen.getByRole('button', {
-      name: 'How Overall Price is calculated',
+      name: 'How overall price is calculated',
     })
     await user.click(trigger)
 
@@ -121,7 +121,7 @@ describe('OverallPriceInfoDisclosure', () => {
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     await user.click(trigger)
-    await user.click(screen.getByRole('button', { name: 'Close Overall Price information' }))
+    await user.click(screen.getByRole('button', { name: 'Close overall price information' }))
 
     // Assert: Every dismissal removes the popover and restores its trigger.
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
@@ -138,12 +138,12 @@ describe('OverallPriceInfoDisclosure', () => {
         <button type="button">Background control</button>
       </div>,
     )
-    const trigger = screen.getByRole('button', { name: 'How Overall Price is calculated' })
+    const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
 
     // Act: Open the bottom sheet and tab from its entry focus.
     await user.click(trigger)
-    const dialog = screen.getByRole('dialog', { name: 'How Overall Price is calculated' })
-    const close = screen.getByRole('button', { name: 'Close Overall Price information' })
+    const dialog = screen.getByRole('dialog', { name: 'How overall price is calculated' })
+    const close = screen.getByRole('button', { name: 'Close overall price information' })
     await user.tab()
 
     // Assert: The sheet is modal, keeps focus inside, and isolates scrolling/background content.
@@ -167,7 +167,7 @@ describe('OverallPriceInfoDisclosure', () => {
     try {
       const user = userEvent.setup()
       const { container } = render(<OverallPriceInfoDisclosure layoutMode="bottom-dock" />)
-      const trigger = screen.getByRole('button', { name: 'How Overall Price is calculated' })
+      const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
       await user.click(trigger)
       const originalFocus = trigger.focus.bind(trigger)
       const focusSpy = vi.spyOn(trigger, 'focus').mockImplementation(() => {
@@ -176,7 +176,7 @@ describe('OverallPriceInfoDisclosure', () => {
       })
 
       // Act: Dismiss through the sheet's close control.
-      await user.click(screen.getByRole('button', { name: 'Close Overall Price information' }))
+      await user.click(screen.getByRole('button', { name: 'Close overall price information' }))
 
       // Assert: Existing scroll styling, background interactivity, and trigger focus all recover.
       expect(focusSpy).toHaveBeenCalledOnce()
@@ -192,7 +192,7 @@ describe('OverallPriceInfoDisclosure', () => {
     // Arrange: Open the narrow modal variant.
     const user = userEvent.setup()
     const { rerender } = render(<OverallPriceInfoDisclosure layoutMode="bottom-dock" />)
-    const trigger = screen.getByRole('button', { name: 'How Overall Price is calculated' })
+    const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
     await user.click(trigger)
 
     // Act: Close with Escape, reopen and close from the backdrop, then reopen across a mode change.
@@ -200,7 +200,7 @@ describe('OverallPriceInfoDisclosure', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     await user.click(trigger)
-    await user.click(screen.getByRole('button', { name: 'Dismiss Overall Price information' }))
+    await user.click(screen.getByRole('button', { name: 'Dismiss overall price information' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     await user.click(trigger)

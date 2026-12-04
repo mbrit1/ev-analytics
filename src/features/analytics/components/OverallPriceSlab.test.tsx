@@ -78,10 +78,10 @@ describe('OverallPriceSlab', () => {
     const { user } = renderSlab(readyResult, 'bottom-dock')
 
     // Act: Open the calculation explanation.
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
 
     // Assert: The slab delegates its adaptive surface to the modal disclosure.
-    expect(screen.getByRole('dialog', { name: 'How Overall Price is calculated' }))
+    expect(screen.getByRole('dialog', { name: 'How overall price is calculated' }))
       .toHaveAttribute('aria-modal', 'true')
   })
 
@@ -100,14 +100,14 @@ describe('OverallPriceSlab', () => {
 
     // Assert: The loading state is announced and does not present old KPI values.
     expect(screen.getByRole('status')).toBeInTheDocument()
-    expect(screen.getByText('Loading Overall Price')).toHaveClass('sr-only')
+    expect(screen.getByText('Loading overall price')).toHaveClass('sr-only')
     expect(container.firstChild).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryByText('51,2 ct/kWh')).not.toBeInTheDocument()
     expect(screen.queryByText('0,51')).not.toBeInTheDocument()
     expect(screen.queryByText('66,15 €')).not.toBeInTheDocument()
 
     // Act: Open the disclosure while the refreshed result is still loading.
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
 
     // Assert: No stale higher-precision value is supplied during loading.
     expect(screen.queryByText(/Higher-precision price:/)).not.toBeInTheDocument()
@@ -119,7 +119,7 @@ describe('OverallPriceSlab', () => {
     renderSlab(readyResult)
 
     // Act: Open the calculation disclosure.
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
 
     // Assert: The disclosure receives the raw rate and presents its precision.
     expect(screen.getByText('Higher-precision price: 51,2 ct/kWh')).toBeInTheDocument()
@@ -134,19 +134,19 @@ describe('OverallPriceSlab', () => {
       onReviewTariffs: vi.fn(),
     }
     const { rerender } = render(<OverallPriceSlab result={readyResult} {...props} />)
-    await user.click(screen.getByRole('button', { name: 'How Overall Price is calculated' }))
+    await user.click(screen.getByRole('button', { name: 'How overall price is calculated' }))
 
     // Act: Refresh through loading and then a new ready result.
     rerender(<OverallPriceSlab result={readyResult} isLoading {...props} />)
 
     // Assert: The same disclosure stays open, but stale precision is hidden.
-    expect(screen.getByRole('dialog', { name: 'How Overall Price is calculated' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'How overall price is calculated' })).toBeInTheDocument()
     expect(screen.queryByText('Higher-precision price: 51,2 ct/kWh')).not.toBeInTheDocument()
 
     rerender(<OverallPriceSlab result={readyResult} {...props} />)
 
     // Assert: The open disclosure updates to the fresh ready rate.
-    expect(screen.getByRole('dialog', { name: 'How Overall Price is calculated' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'How overall price is calculated' })).toBeInTheDocument()
     expect(screen.getByText('Higher-precision price: 51,2 ct/kWh')).toBeInTheDocument()
   })
 
@@ -158,8 +158,10 @@ describe('OverallPriceSlab', () => {
     await user.click(screen.getByRole('button', { name: 'Add Session' }))
 
     // Assert: The empty state explains the absence without false zero metrics.
-    expect(screen.getByText('No price available')).toBeInTheDocument()
-    expect(screen.getByText('Add a charging session to calculate your overall energy price.'))
+    expect(screen.getByRole('heading', { name: 'Overall price' }))
+      .toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere')
+    expect(screen.getByText('No charging sessions yet')).toBeInTheDocument()
+    expect(screen.getByText('Add a charging session to calculate your overall price.'))
       .toBeInTheDocument()
     expect(screen.queryByText(/ct\/kWh/)).not.toBeInTheDocument()
     expect(onAddSession).toHaveBeenCalledOnce()
@@ -181,6 +183,7 @@ describe('OverallPriceSlab', () => {
     // Assert: The failure is explicit rather than represented as a zero rate.
     expect(screen.getByText('Overall price unavailable')).toBeInTheDocument()
     expect(screen.getByText(detail)).toBeInTheDocument()
+    expect(screen.queryByText('No charging sessions yet')).not.toBeInTheDocument()
     expect(screen.queryByText(/0 ct\/kWh/)).not.toBeInTheDocument()
     expect(screen.queryByText('0,00 €')).not.toBeInTheDocument()
   })
@@ -217,7 +220,7 @@ describe('OverallPriceSlab', () => {
     expect(screen.getByText('Tariff dates overlap for EnBW L and EnBW M in July 2026.'))
       .toBeInTheDocument()
     expect(screen.getByText('and 2 more')).toBeInTheDocument()
-    expect(screen.getByText('Update their active dates to calculate Overall Price.'))
+    expect(screen.getByText('Update their active dates to calculate overall price.'))
       .toBeInTheDocument()
     expect(onReviewTariffs).toHaveBeenCalledOnce()
   })
