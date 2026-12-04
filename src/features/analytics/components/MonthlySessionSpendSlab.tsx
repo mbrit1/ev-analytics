@@ -151,12 +151,12 @@ export function MonthlySessionSpendSlab({ period, previousPeriod, result, previo
   const methodology = (
     <AnalyticsInfoDisclosure
       layoutMode={layoutMode}
-      heading="How Charging Summary is calculated"
-      explanation="Average session price is session spending divided by valid billed energy. Session spend uses recorded session charges, excluding fixed subscription fees. Billed energy is the energy providers bill for, not the energy added to the vehicle battery."
-      closeLabel="Close Charging Summary information"
-      dismissLabel="Dismiss Charging Summary information"
+      heading="Summary calculations"
+      explanation="Average session price is recorded session spend divided by billed energy. Every session in the period needs a valid recorded cost and positive billed energy. Session spend excludes fixed subscription fees. Billed energy is the energy providers bill for, not the energy added to the vehicle battery."
+      closeLabel="Close charging summary information"
+      dismissLabel="Dismiss charging summary information"
       triggerKey="charging-summary"
-      triggerText={isMobile ? 'How these metrics are calculated' : undefined}
+      triggerText={isMobile ? 'Summary calculations' : undefined}
       unmountFocusFallback={methodologyFocusFallback}
     />
   )
@@ -174,10 +174,10 @@ export function MonthlySessionSpendSlab({ period, previousPeriod, result, previo
           <h2
             ref={summaryHeadingRef}
             tabIndex={-1}
-            aria-label={isMobile ? `Charging Summary · ${accessibleScope}` : accessibleScope}
+            aria-label={isMobile ? `Charging summary · ${accessibleScope}` : accessibleScope}
             className="text-sm font-semibold text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
-            {isMobile ? 'Charging Summary' : 'Summary'}
+            {isMobile ? 'Charging summary' : 'Summary'}
           </h2>
         </div>
         {!isMobile && <div className="absolute -top-3 right-0">{methodology}</div>}

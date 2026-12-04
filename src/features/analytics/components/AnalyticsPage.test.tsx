@@ -656,8 +656,8 @@ describe('AnalyticsPage', () => {
     const user = userEvent.setup()
     const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'Compare periods' }))
-    await user.click(screen.getByRole('button', { name: 'How these metrics are calculated' }))
-    expect(screen.getByRole('button', { name: 'Close Charging Summary information' })).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Summary calculations' }))
+    expect(screen.getByRole('button', { name: 'Close charging summary information' })).toHaveFocus()
 
     // Act
     vi.mocked(useAnalyticsLayoutMode).mockReturnValue('sidebar')
@@ -665,7 +665,7 @@ describe('AnalyticsPage', () => {
 
     // Assert
     const summary = within(screen.getByRole('region', { name: 'Selected-period analytics' }))
-    await waitFor(() => expect(summary.getByRole('button', { name: 'How Charging Summary is calculated' })).toHaveFocus())
+    await waitFor(() => expect(summary.getByRole('button', { name: 'Summary calculations' })).toHaveFocus())
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(document.body.style.overflow).toBe('')
   })
