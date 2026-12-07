@@ -99,7 +99,7 @@ describe('OverallPriceSlab', () => {
     )
 
     // Assert: The loading state is announced and does not present old KPI values.
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveClass('w-40', 'max-w-full', 'motion-reduce:animate-none')
     expect(screen.getByText('Loading overall price')).toHaveClass('sr-only')
     expect(container.firstChild).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryByText('51,2 ct/kWh')).not.toBeInTheDocument()
