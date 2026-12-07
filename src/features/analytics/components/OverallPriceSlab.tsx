@@ -75,7 +75,7 @@ export function OverallPriceSlab({
         : compact ? 'space-y-2' : 'space-y-4 md:space-y-5'}>
         {heading}
         {isLoading ? (
-          <div role="status" className="h-12 w-40 animate-pulse rounded-xl bg-secondary/10 motion-reduce:animate-none">
+          <div role="status" className="h-12 w-40 max-w-full animate-pulse rounded-xl bg-secondary/10 motion-reduce:animate-none">
             <span className="sr-only">Loading overall price</span>
           </div>
         ) : result.status === 'ready' ? (
