@@ -56,7 +56,7 @@ export function OverallPriceSlab({
     <div className={compact ? 'flex items-center justify-between gap-1' : 'flex items-center gap-1'}>
       <h2 className={compact
         ? 'text-xs font-bold uppercase tracking-wider text-slab-secondary wrap-anywhere'
-        : `text-xs font-bold uppercase tracking-wider text-slab-secondary md:text-sm md:normal-case md:tracking-normal ${nonReadyMobile ? 'min-w-0 whitespace-normal wrap-anywhere' : 'whitespace-nowrap'}`}>
+        : `text-xs font-bold uppercase tracking-wider text-slab-secondary md:text-sm md:normal-case md:tracking-normal ${nonReadyMobile ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0 whitespace-nowrap @max-[13rem]:whitespace-normal'}`}>
         Overall price
       </h2>
       <OverallPriceInfoDisclosure
@@ -69,7 +69,7 @@ export function OverallPriceSlab({
   )
 
   return (
-    <Slab padding="none" className={slabClasses} aria-busy={isLoading}>
+    <Slab padding="none" className={layoutMode === 'sidebar' ? `${slabClasses} @max-[15rem]:p-4` : slabClasses} aria-busy={isLoading}>
       <div className={isReady && !compact
         ? 'space-y-4 md:space-y-5 @min-[48rem]:grid @min-[48rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] @min-[48rem]:grid-rows-[44px_auto] @min-[48rem]:items-stretch @min-[48rem]:gap-x-4 @min-[48rem]:gap-y-2 @min-[48rem]:space-y-0'
         : compact ? 'space-y-2' : 'space-y-4 md:space-y-5'}>
@@ -84,11 +84,11 @@ export function OverallPriceSlab({
               <p
                 className={compact
                   ? 'analytics-metric-value text-[2.75rem] font-bold leading-none tracking-tight text-primary tabular-nums wrap-anywhere'
-                  : 'analytics-metric-value inline-flex items-baseline gap-1 whitespace-nowrap text-[2.75rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[3.5rem] @min-[48rem]:!text-[2.5rem] @min-[48rem]:gap-2'}
+                  : 'analytics-metric-value flex flex-wrap items-baseline gap-x-1 gap-y-1 wrap-anywhere text-[2.75rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[3.5rem] @min-[48rem]:!text-[2.5rem] @min-[48rem]:gap-2'}
               >
                 <span aria-hidden="true" className="tabular-nums">{formatCtPerKwhAsEuroAmount(result.overallPriceCtPerKwh, 'de-DE')}</span>
                 {compact && ' '}
-                <span aria-hidden="true" className="text-[0.625em] font-bold leading-none">€/kWh</span>
+                <span aria-hidden="true" className={`text-[0.625em] font-bold leading-none ${compact ? '' : 'whitespace-nowrap'}`}>€/kWh</span>
                 <span className="sr-only">
                   Overall price: {formatCtPerKwhAsEuroAmount(result.overallPriceCtPerKwh, 'de-DE')} euros per kilowatt-hour
                 </span>
@@ -107,7 +107,7 @@ export function OverallPriceSlab({
                 <p
                   className={compact
                     ? 'analytics-metric-value text-[1.375rem] font-bold leading-tight tracking-tight text-primary tabular-nums wrap-anywhere'
-                    : 'analytics-metric-value inline-flex items-baseline gap-1 whitespace-nowrap text-[2rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[2.5rem] @min-[48rem]:row-start-2 @min-[48rem]:self-start @min-[48rem]:!text-[1.875rem]'}
+                    : 'analytics-metric-value wrap-anywhere text-[2rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[2.5rem] @min-[48rem]:row-start-2 @min-[48rem]:self-start @min-[48rem]:!text-[1.875rem]'}
                   aria-label={`Billed energy: ${formatKwh(result.billedEnergyKwh)} kilowatt-hours`}
                 >
                   {formatKwh(result.billedEnergyKwh)} <span className={compact ? 'text-base' : 'text-lg leading-none md:text-xl'}>kWh</span>
@@ -120,7 +120,7 @@ export function OverallPriceSlab({
                 <p
                   className={compact
                     ? 'analytics-metric-value text-[1.375rem] font-bold leading-tight tracking-tight text-primary tabular-nums wrap-anywhere'
-                    : 'analytics-metric-value whitespace-nowrap text-[2rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[2.5rem] @min-[48rem]:row-start-2 @min-[48rem]:self-start @min-[48rem]:!text-[1.875rem]'}
+                    : 'analytics-metric-value wrap-anywhere text-[2rem] font-bold leading-none tracking-tight text-primary tabular-nums md:text-[2.5rem] @min-[48rem]:row-start-2 @min-[48rem]:self-start @min-[48rem]:!text-[1.875rem]'}
                   aria-label={`Included spend: ${formatCurrency(result.includedSpendCents)}`}
                 >
                   {formatCurrency(result.includedSpendCents)}
