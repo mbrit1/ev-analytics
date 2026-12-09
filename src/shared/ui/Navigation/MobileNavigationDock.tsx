@@ -32,7 +32,7 @@ export function MobileNavigationDock({ activeTab, onTabChange }: MobileNavigatio
       }}
       aria-label="Primary mobile actions"
     >
-      <div className="grid h-[var(--mobile-nav-dock-height)] w-full grid-cols-3 items-center gap-[8px] overflow-visible rounded-[28px] border border-slab-border bg-surface/90 px-[12px] py-[8px] shadow-slab backdrop-blur-xl">
+      <div className="mobile-navigation-dock-slab grid h-[var(--mobile-nav-dock-height)] w-full grid-cols-3 items-center gap-[8px] overflow-visible rounded-[28px] border border-slab-border bg-surface/90 px-[12px] py-[8px] shadow-slab backdrop-blur-xl">
         <button
           type="button"
           onClick={() => onTabChange('sessions')}
