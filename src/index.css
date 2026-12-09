@@ -102,3 +102,21 @@
     gap: 0;
   }
 }
+
+/* At enlarged text sizes, let longer labels claim space from shorter ones. */
+@container mobile-navigation-dock (max-width: 13.5em) {
+  .mobile-navigation-dock-slab {
+    grid-template-columns: repeat(3, minmax(max-content, 1fr));
+    column-gap: 4px;
+    padding-inline: 3px;
+  }
+
+  .mobile-navigation-dock-tab {
+    padding-inline: 2px;
+    font-size: 0.71875rem;
+  }
+
+  .mobile-navigation-dock-tab-content > span {
+    white-space: nowrap;
+  }
+}
