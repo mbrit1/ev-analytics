@@ -61,7 +61,7 @@ export function AnalyticsMonthSelector({
     : selection.kind === 'month' ? 'Completed month' : 'Completed period'
   const rangeDescription = (
     <p id={rangeId} className={layoutMode === 'sidebar'
-      ? 'min-w-0 basis-64 grow text-xs leading-5 text-slab-secondary'
+      ? 'min-w-0 basis-64 grow text-xs leading-5 text-slab-secondary @max-[27.5rem]/desktop-period:basis-auto'
       : 'mt-1 text-center text-xs text-slab-secondary'}>
       {formatAnalyticsPeriodRange(period)} · {progressLabel}
     </p>

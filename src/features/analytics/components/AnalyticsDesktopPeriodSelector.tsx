@@ -101,16 +101,16 @@ export function AnalyticsDesktopPeriodSelector({
   }
 
   return (
-    <div ref={rootRef} role="group" aria-label="Analytics period" aria-describedby={rangeDescriptionId} className="relative w-full min-w-0">
-      <div className="flex w-full items-center gap-2 rounded-xl border border-slab-border bg-surface px-2 py-1.5 shadow-slab">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
+    <div ref={rootRef} role="group" aria-label="Analytics period" aria-describedby={rangeDescriptionId} className="@container/desktop-period relative w-full min-w-0">
+      <div className="flex w-full items-center gap-2 rounded-xl border border-slab-border bg-surface px-2 py-1.5 shadow-slab @max-[27.5rem]/desktop-period:flex-col @max-[27.5rem]/desktop-period:items-stretch">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 @max-[27.5rem]/desktop-period:flex-col @max-[27.5rem]/desktop-period:items-stretch @max-[27.5rem]/desktop-period:gap-y-1">
           {selection.kind === 'month' ? (
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1 @max-[27.5rem]/desktop-period:grid @max-[27.5rem]/desktop-period:grid-cols-[44px_minmax(0,1fr)_44px]">
               <button
                 type="button"
                 aria-label="Previous month"
                 data-analytics-period-control="previous-month"
-                className={`${CONTROL_CLASS} shrink-0`}
+                className={`${CONTROL_CLASS} shrink-0 @max-[27.5rem]/desktop-period:min-w-[44px]`}
                 onClick={() => finishSelection({ kind: 'month', month: shiftCalendarMonth(selectedMonth, -1) }, null)}
               >
                 <ChevronLeft className="h-5 w-5" aria-hidden="true" />
@@ -123,18 +123,18 @@ export function AnalyticsDesktopPeriodSelector({
                 aria-haspopup="dialog"
                 aria-expanded={popup === 'month'}
                 onClick={() => openPopup('month')}
-                className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-2 rounded-lg px-2 text-base font-semibold text-primary hover:bg-slab-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                className="flex min-h-11 min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-lg px-2 @max-[27.5rem]/desktop-period:gap-1 @max-[27.5rem]/desktop-period:px-1 text-base font-semibold text-primary hover:bg-slab-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
-                <CalendarDays className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
-                <span className="truncate">{formatMonthLabel(selectedMonth.year, selectedMonth.month)}</span>
-                <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                <CalendarDays className="h-4 w-4 shrink-0 text-secondary @max-[27.5rem]/desktop-period:size-[16px]" aria-hidden="true" />
+                <span className="min-w-0 wrap-anywhere">{formatMonthLabel(selectedMonth.year, selectedMonth.month)}</span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-secondary @max-[27.5rem]/desktop-period:size-[16px]" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 aria-label="Next month"
                 data-analytics-period-control="next-month"
                 disabled={isCurrentMonth}
-                className={`${CONTROL_CLASS} shrink-0`}
+                className={`${CONTROL_CLASS} shrink-0 @max-[27.5rem]/desktop-period:min-w-[44px]`}
                 onClick={() => finishSelection({ kind: 'month', month: shiftCalendarMonth(selectedMonth, 1) }, null)}
               >
                 <ChevronRight className="h-5 w-5" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function AnalyticsDesktopPeriodSelector({
           aria-expanded={popup === 'ranges'}
           title={selectedPreset ? `Other ranges · ${selectedPreset.label}` : 'Other ranges'}
           onClick={() => openPopup('ranges')}
-          className={`${CONTROL_CLASS} ml-auto shrink-0 gap-2 whitespace-nowrap border border-slab-border px-3 ${selectedPreset ? 'text-accent' : ''}`}
+          className={`${CONTROL_CLASS} ml-auto shrink-0 gap-2 whitespace-nowrap border border-slab-border px-3 @max-[27.5rem]/desktop-period:h-auto @max-[27.5rem]/desktop-period:max-w-full @max-[27.5rem]/desktop-period:whitespace-normal ${selectedPreset ? 'text-accent' : ''}`}
         >
           <span>Other ranges</span>
           <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -190,7 +190,7 @@ export function AnalyticsDesktopPeriodSelector({
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-2 @max-[27.5rem]/desktop-period:grid-cols-2">
             {MONTHS.map(({ value, label }) => {
               const isSelected = pickerYear === selectedMonth.year && value === selectedMonth.month
               const isFuture = pickerYear > currentMonth.year
@@ -205,7 +205,7 @@ export function AnalyticsDesktopPeriodSelector({
                   onClick={() => finishSelection({ kind: 'month', month: { year: pickerYear, month: value } }, monthTriggerRef.current)}
                   className={`min-h-11 rounded-lg px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:pointer-events-none disabled:opacity-35 ${isSelected ? 'bg-primary text-surface' : 'text-primary hover:bg-slab-border/40'}`}
                 >
-                  <span className="inline-flex items-center justify-center gap-1.5">
+                  <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 wrap-anywhere">
                     {label}
                     {isSelected && <Check className="h-4 w-4" aria-hidden="true" />}
                   </span>
