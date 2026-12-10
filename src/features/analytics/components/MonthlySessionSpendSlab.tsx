@@ -185,7 +185,7 @@ export function MonthlySessionSpendSlab({ period, previousPeriod, result, previo
       {error !== null || retryPending ? (
         <div className="space-y-2">
           <p role="status" aria-live="polite" className="sr-only">{retryPending ? 'Retrying selected summary…' : ''}</p>
-          {error !== null && <p role="alert" className="text-sm text-primary">Unable to load the summary.</p>}
+          {error !== null && <p role="alert" className="text-sm text-(--feedback-error-foreground)">Unable to load the summary.</p>}
           <button
             ref={retryButtonRef}
             type="button"

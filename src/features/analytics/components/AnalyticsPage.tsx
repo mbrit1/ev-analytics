@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Slab } from '../../../shared/ui'
 import { createAnalyticsPeriod, createPreviousAnalyticsPeriod, getCalendarMonth, type AnalyticsPeriodSelection } from '../model/analyticsPeriods'
 import { useAnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import { useMonthlySessionSpend } from '../hooks/useMonthlySessionSpend'
@@ -62,9 +63,11 @@ export function AnalyticsPage({
   }, [now])
 
   const overallContent = overallPriceQuery.status === 'error' ? (
-    <div role="alert" className="p-3 text-sm text-red-500 bg-red-500/10 rounded-lg">
-      Unable to calculate overall price right now. Please try again.
-    </div>
+    <Slab padding="none" className="p-5 md:p-8">
+      <p role="alert" className="wrap-anywhere text-sm text-(--feedback-error-foreground)">
+        Unable to calculate overall price right now.
+      </p>
+    </Slab>
   ) : (
     <OverallPriceSlab
       result={overallPriceQuery.status === 'success' ? overallPriceQuery.result : { status: 'empty' }}

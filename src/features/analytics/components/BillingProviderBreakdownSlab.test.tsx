@@ -223,7 +223,7 @@ describe('BillingProviderBreakdownSlab', () => {
     const { rerender } = render(<BillingProviderBreakdownSlab breakdown={empty} isLoading />)
     expect(screen.getByRole('status')).toHaveTextContent('Loading billing providers')
     rerender(<BillingProviderBreakdownSlab breakdown={empty} isLoading={false} error={new Error('offline')} />)
-    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load billing providers')
+    expect(screen.getByText('Billing provider data unavailable.')).toBeVisible()
     rerender(<BillingProviderBreakdownSlab breakdown={empty} isLoading={false} />)
     expect(screen.getByText('No charging sessions recorded for this period.')).toBeInTheDocument()
     rerender(<BillingProviderBreakdownSlab breakdown={partial} isLoading={false} />)
@@ -480,7 +480,7 @@ describe('BillingProviderBreakdownSlab', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(document.body.style.overflow).toBe('')
     expect(container).not.toHaveAttribute('inert')
-    if (blockedState === 'error') expect(screen.getByRole('alert')).toBeInTheDocument()
+    if (blockedState === 'error') expect(screen.getByText('Billing provider data unavailable.')).toBeVisible()
   })
 
   it('keeps focus on an external period control when membership changes close expanded Others', async () => {

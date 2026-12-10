@@ -231,7 +231,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
         </div>
       </div>
       {error !== null ? (
-        <p role="alert" className="text-sm text-primary">Unable to load billing providers. Please try again.</p>
+        <p className="text-sm text-slab-secondary">Billing provider data unavailable.</p>
       ) : isLoading ? (
         <div role="status">
           <span className="sr-only">Loading billing providers</span>

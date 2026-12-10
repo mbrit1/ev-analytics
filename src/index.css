@@ -17,6 +17,15 @@
 
 @layer base {
   :root {
+    --feedback-neutral-signal: var(--color-secondary);
+    --feedback-neutral-foreground: var(--color-slab-secondary);
+    --feedback-success-signal: #34C759;
+    --feedback-success-foreground: #237E3A;
+    --feedback-warning-signal: #FF9500;
+    --feedback-warning-foreground: #955700;
+    --feedback-error-signal: #FF3B30;
+    --feedback-error-foreground: #B8241C;
+
     --safe-area-bottom: env(safe-area-inset-bottom, 0px);
     --mobile-dock-height: 76px;
     --mobile-dock-lift: 6px;
@@ -47,6 +56,14 @@
       --color-slab-secondary: #8E8E93;
       --color-slab-border: rgba(255, 255, 255, 0.1);
       --shadow-slab: 0 10px 40px rgba(0, 0, 0, 0.3);
+      --feedback-neutral-signal: var(--color-secondary);
+      --feedback-neutral-foreground: var(--color-slab-secondary);
+      --feedback-success-signal: #30D158;
+      --feedback-success-foreground: #30D158;
+      --feedback-warning-signal: #FF9F0A;
+      --feedback-warning-foreground: #FF9F0A;
+      --feedback-error-signal: #FF453A;
+      --feedback-error-foreground: #FF453A;
       --bg-environment: #000000;
       --surface-slab: #1C1C1E;
       --primary-typography: #F5F5F7;

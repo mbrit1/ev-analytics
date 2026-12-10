@@ -92,7 +92,7 @@ export function PeriodComparisonContent({
         </fieldset>
       </div>
       {error !== null ? (
-        <p role="alert" className="text-sm text-primary">Unable to load the period comparison. Please try again.</p>
+        <p className="text-sm text-slab-secondary">Period comparison unavailable.</p>
       ) : isLoading ? (
         <div role="status"><span className="sr-only">Loading period comparison</span><div aria-hidden="true" className="h-28 rounded-xl bg-secondary/10 motion-safe:animate-pulse motion-reduce:animate-none" /></div>
       ) : values && (horizontal ? (

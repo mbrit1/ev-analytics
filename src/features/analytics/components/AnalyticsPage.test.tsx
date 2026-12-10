@@ -698,7 +698,7 @@ describe('AnalyticsPage', () => {
     expect(screen.getByRole('heading', { name: /July 2026 summary/ })).toBeInTheDocument()
   })
 
-  it('renders a page-level technical error and recovers into the slab on the next success', () => {
+  it('contains a lifetime query error and recovers on the next success', () => {
     // Arrange: Simulate an unexpected local-query failure.
     let overallState: OverallChargingPriceQueryState = {
       status: 'error',
@@ -706,9 +706,10 @@ describe('AnalyticsPage', () => {
     }
     vi.mocked(useOverallChargingPrice).mockImplementation(() => overallState)
     const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Unable to calculate overall price right now. Please try again.',
-    )
+    const lifetime = screen.getByRole('region', { name: 'Lifetime overall price' })
+    expect(within(lifetime).getByRole('alert')).toHaveTextContent('Unable to calculate overall price right now.')
+    expect(lifetime).not.toHaveTextContent('Please try again')
+    expect(screen.getByRole('heading', { name: /summary/i })).toBeVisible()
 
     // Act: Recover the query without changing the selected month.
     overallState = readyOverallPrice
@@ -821,7 +822,9 @@ describe('AnalyticsPage', () => {
     })
     const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
     // Act / Assert
-    expect(screen.getByText('Unable to load the summary.')).toHaveAttribute('role', 'alert')
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load the summary.')
+    expect(screen.getByText('Period comparison unavailable.')).toBeVisible()
+    expect(screen.getByText('Billing provider data unavailable.')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
     vi.mocked(useMonthlySessionSpend).mockReturnValue(emptyMonthlyQuery)
