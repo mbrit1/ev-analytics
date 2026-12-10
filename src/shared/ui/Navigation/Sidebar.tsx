@@ -66,22 +66,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
 
   return (
     <aside 
-      className={`hidden md:flex flex-col bg-surface/80 backdrop-blur-md border-r border-secondary/10 transition-all duration-300 ease-in-out h-[100dvh] sticky top-0 ${
+      className={`hidden md:flex shrink-0 flex-col bg-surface/80 backdrop-blur-md border-r border-secondary/10 transition-all duration-300 ease-in-out h-[100dvh] sticky top-0 ${
         isCollapsed ? 'w-[72px]' : 'w-[240px]'
       }`}
     >
       {/* Brand Header */}
-      <div className="flex items-center h-16 px-4 border-b border-secondary/10 overflow-hidden shrink-0">
-        <BatteryCharging className="w-8 h-8 text-accent shrink-0" />
-        <span className={`ml-3 font-bold text-lg text-primary overflow-hidden whitespace-nowrap transition-all duration-300 ${
-          isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+      <div className="flex min-h-[64px] shrink-0 items-center border-b border-secondary/10 px-[16px] py-[8px]">
+        <BatteryCharging className="size-[32px] shrink-0 text-accent" />
+        <span className={`min-w-0 font-bold text-lg leading-tight text-primary [overflow-wrap:anywhere] ${
+          isCollapsed ? 'w-0 overflow-hidden whitespace-nowrap opacity-0' : 'ml-[12px]'
         }`}>
           EV Analytics
         </span>
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 py-4 px-2 space-y-1">
+      <nav className="flex-1 space-y-[4px] px-[8px] py-[16px]">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon
           const isActive = activeTab === item.id
@@ -92,27 +92,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
               onClick={() => onTabChange(item.id)}
               aria-label={item.ariaLabel}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex items-center justify-center w-full py-3 rounded-xl group relative min-h-[44px] ${
+              className={`group relative flex min-h-[44px] w-full items-center justify-center rounded-xl py-[12px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                 isActive 
                   ? 'bg-accent/10 text-accent hover:bg-accent/20' 
-                  : 'text-secondary hover:bg-secondary/5 hover:text-primary focus-visible:bg-secondary/5 focus-visible:text-primary outline-none'
+                  : 'text-secondary hover:bg-secondary/5 hover:text-primary focus-visible:bg-secondary/5 focus-visible:text-primary'
               }`}
             >
               {isCollapsed ? (
-                <Icon className="w-6 h-6 shrink-0" />
+                <Icon className="size-[24px] shrink-0" />
               ) : (
-                <div className="flex items-center w-full px-1">
-                  <Icon className="w-6 h-6 shrink-0" />
-                  <span className={`ml-3 font-bold overflow-hidden whitespace-nowrap transition-[width,opacity] duration-300 ${
-                    isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
-                  }`}>
+                <div className="flex w-full min-w-0 items-center gap-[12px] px-[4px] text-left">
+                  <Icon className="size-[24px] shrink-0" />
+                  <span className="min-w-0 font-bold leading-tight [overflow-wrap:anywhere]">
                     {item.label}
                   </span>
                 </div>
               )}
               
               {isCollapsed && (
-                <div className="absolute left-16 bg-primary text-surface px-3 py-1.5 rounded-lg text-sm font-bold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-events-none transition-opacity duration-300 whitespace-nowrap z-50 shadow-lg border border-secondary/10">
+                <div className="absolute left-[64px] bg-primary text-surface px-3 py-1.5 rounded-lg text-sm font-bold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-events-none transition-opacity duration-300 whitespace-nowrap z-50 shadow-lg border border-secondary/10">
                   {item.label}
                 </div>
               )}
@@ -122,18 +120,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
       </nav>
 
       {/* Toggle Button */}
-      <div className="p-2 border-t border-secondary/10 shrink-0">
+      <div className="shrink-0 border-t border-secondary/10 p-[8px]">
         <button
           onClick={() => setIsCollapsed(!isCollapsed)}
           aria-label="Toggle Sidebar"
-          className="flex items-center justify-center w-full py-3 text-secondary hover:text-primary hover:bg-secondary/5 focus-visible:bg-secondary/5 focus-visible:text-primary outline-none rounded-xl"
+          className="flex min-h-[44px] w-full items-center justify-center rounded-xl py-[12px] text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent hover:text-primary hover:bg-secondary/5 focus-visible:bg-secondary/5 focus-visible:text-primary"
         >
           {isCollapsed ? (
-            <ChevronRight className="w-6 h-6" />
+            <ChevronRight className="size-[24px]" />
           ) : (
-            <div className="flex items-center w-full px-1">
-              <ChevronLeft className="w-6 h-6 shrink-0" />
-              <span className="ml-3 font-bold">Collapse</span>
+            <div className="flex w-full min-w-0 items-center gap-[12px] px-[4px] text-left">
+              <ChevronLeft className="size-[24px] shrink-0" />
+              <span className="min-w-0 font-bold leading-tight [overflow-wrap:anywhere]">Collapse</span>
             </div>
           )}
         </button>
