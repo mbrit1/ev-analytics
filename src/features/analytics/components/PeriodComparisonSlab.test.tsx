@@ -168,7 +168,7 @@ describe('PeriodComparisonSlab', () => {
     expect(screen.queryByText('12,34 €')).not.toBeInTheDocument()
     rerender(<PeriodComparisonSlab period={selectedPeriod} previousPeriod={previousPeriod} result={result()} previousResult={result()}
       isLoading={false} error={new Error('offline')} metric="spending" onMetricChange={vi.fn()} />)
-    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Period comparison unavailable.')).toBeVisible()
     expect(screen.queryByText('12,34 €')).not.toBeInTheDocument()
   })
 })

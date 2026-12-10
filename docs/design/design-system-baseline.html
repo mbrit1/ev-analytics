@@ -18,6 +18,14 @@
       --primary-typography: #1d1d1f;
       --secondary-typography: #86868b;
       --slab-secondary-typography: #6e6e73;
+      --feedback-neutral-signal: var(--secondary-typography);
+      --feedback-neutral-foreground: var(--slab-secondary-typography);
+      --feedback-success-signal: #34C759;
+      --feedback-success-foreground: #237E3A;
+      --feedback-warning-signal: #FF9500;
+      --feedback-warning-foreground: #955700;
+      --feedback-error-signal: #FF3B30;
+      --feedback-error-foreground: #B8241C;
       --universal-accent: #007aff;
       --accent-contrast: #ffffff;
       --matrix-node-bg: #f5f5f7;
@@ -38,6 +46,14 @@
         --primary-typography: #f5f5f7;
         --secondary-typography: #8e8e93;
         --slab-secondary-typography: #8e8e93;
+        --feedback-neutral-signal: var(--secondary-typography);
+        --feedback-neutral-foreground: var(--slab-secondary-typography);
+        --feedback-success-signal: #30D158;
+        --feedback-success-foreground: #30D158;
+        --feedback-warning-signal: #FF9F0A;
+        --feedback-warning-foreground: #FF9F0A;
+        --feedback-error-signal: #FF453A;
+        --feedback-error-foreground: #FF453A;
         --matrix-node-bg: #2c2c2e;
         --matrix-node-active-bg: #ffffff;
         --matrix-node-active-text: #1d1d1f;
@@ -537,6 +553,23 @@
       transition: background-color 150ms ease, transform 150ms ease;
     }
 
+    .feedback-examples {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    }
+
+    .feedback-examples .slab {
+      min-width: 0;
+      padding: clamp(16px, 4vw, 32px);
+      overflow-wrap: anywhere;
+    }
+
+    .feedback-examples h3 {
+      margin: 0 0 8px;
+      font-size: 1rem;
+    }
+
     .status-example {
       display: grid;
       justify-items: center;
@@ -952,6 +985,76 @@
           </button>
           <button class="secondary-action" type="button">Cancel</button>
         </div>
+      </div>
+    </section>
+
+    <section class="baseline-section" aria-labelledby="feedback-heading">
+      <div class="section-copy">
+        <h2 class="section-heading" id="feedback-heading">Adaptive data states</h2>
+        <p class="body-text">
+          Apply feedback to the smallest affected scope: a metric, a slab, or the page when
+          none of its content can be used. Keep independently available sections visible.
+          Share one announcement and recovery action for sections that fail from the same source.
+        </p>
+        <p class="body-text">
+          Use error for a failed request and loading while a request is pending.
+          When trusted cached values are available for the exact displayed scope,
+          preserve them with a freshness notice during refresh or after a refresh failure.
+          Evaluate empty and partial from settled data. Offline status alone gives no information
+          about record count or freshness.
+        </p>
+      </div>
+      <div class="feedback-examples">
+        <article class="slab">
+          <h3>Ready</h3>
+          <p>Show supported values as usual, including a confirmed 0. No previous-period
+            sessions is neutral context: “No sessions in the previous period.”</p>
+        </article>
+        <article class="slab">
+          <h3>Empty</h3>
+          <p class="supporting-copy">No charging sessions recorded for this period.</p>
+          <p>Use after a successful result confirms no matching records.
+            Offer the existing Add session flow when useful.</p>
+        </article>
+        <article class="slab">
+          <h3>Partial</h3>
+          <p style="color: var(--feedback-warning-foreground)">Billed energy is missing for 2 sessions.</p>
+          <p>Keep valid session counts and totals visible. Explain unavailable metrics alongside their labels.</p>
+        </article>
+        <article class="slab">
+          <h3>Error</h3>
+          <p style="color: var(--feedback-error-foreground)">Unable to load the summary.</p>
+          <p>Never infer zero or empty from failure. Offer Try again only when a retry exists.
+            Preserve keyboard focus through recovery.</p>
+        </article>
+        <article class="slab">
+          <h3>Loading</h3>
+          <p class="supporting-copy">Loading summary…</p>
+          <p>Reserve space with a decorative skeleton or progress feedback.
+            Announce pending work once and honor reduced motion.</p>
+        </article>
+        <article class="slab">
+          <h3>Stale</h3>
+          <p class="supporting-copy">Showing data last updated at 09:15.</p>
+          <p>Use only when the source provides trustworthy cached values and freshness
+            information. Use the actual time when known. Analytics does not currently expose that contract.</p>
+        </article>
+      </div>
+      <div class="section-copy">
+        <h3>Semantic feedback colors</h3>
+        <p class="body-text">
+          Signal tokens are decorative. Use the corresponding foreground tokens for text or
+          meaningful icons on the slab or environment. Pair color with explicit wording.
+          Keep standard slab edges and surfaces, allow text and actions to wrap,
+          and retain visible focus and 44px action targets. Follow the active system theme.
+        </p>
+        <ul class="body-text">
+          <li>Neutral uses the existing secondary signal and readable slab secondary foreground.</li>
+          <li>Success uses <code>#34C759 / #30D158</code> signals and <code>#237E3A / #30D158</code> foregrounds.</li>
+          <li>Warning uses <code>#FF9500 / #FF9F0A</code> signals and <code>#955700 / #FF9F0A</code> foregrounds.</li>
+          <li>Error uses <code>#FF3B30 / #FF453A</code> signals and <code>#B8241C / #FF453A</code> foregrounds.</li>
+        </ul>
+        <p class="body-text">Pairs are light / dark. Foregrounds meet 4.5:1 on both supported backgrounds.</p>
       </div>
     </section>
 
