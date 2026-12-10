@@ -77,15 +77,16 @@ export function PeriodComparisonContent({
     <>
       <div className="grid min-w-0 gap-3">
         <Heading id={id} className="text-sm font-semibold text-primary">Period comparison</Heading>
-        <fieldset className="min-w-0">
+        {/* Size the three-column layout against the selector and the current text scale. */}
+        <fieldset className={`@container/comparison-metrics min-w-0 ${horizontal ? '' : 'md:max-w-[max(420px,15rem)]'}`}>
           <legend className="sr-only">Chart metric</legend>
-          <div role="radiogroup" aria-label="Chart metric" className={`grid w-full gap-1 rounded-2xl bg-environment p-1 ${horizontal ? 'grid-cols-1 @min-[12rem]/charging-summary:grid-cols-3' : 'grid-cols-3 md:max-w-[420px]'}`}>
+          <div role="radiogroup" aria-label="Chart metric" className="grid w-full grid-cols-1 gap-1 rounded-2xl bg-environment p-1 @min-[15rem]/comparison-metrics:grid-cols-3">
             {options.map((option) => {
               const selected = metric === option
               const label = option === 'spending' ? 'Spending' : option === 'energy' ? 'Energy' : 'Price/kWh'
-              return <label key={option} className={`relative flex ${horizontal ? 'min-h-[44px] min-w-[44px]' : 'min-h-11 min-w-11'} cursor-pointer items-center justify-center rounded-xl px-1 text-center text-xs leading-tight transition-colors sm:text-sm motion-reduce:transition-none focus-within:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent ${selected ? 'bg-[#1D1D1F] text-white dark:bg-white dark:text-[#1D1D1F]' : 'text-primary dark:text-secondary'}`}>
+              return <label key={option} className={`relative flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl px-1 text-center text-xs leading-tight transition-colors sm:text-sm motion-reduce:transition-none focus-within:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent ${selected ? 'bg-[#1D1D1F] text-white dark:bg-white dark:text-[#1D1D1F]' : 'text-primary dark:text-secondary'}`}>
                 <input type="radio" name={`period-comparison-metric-${id}`} value={option} checked={selected} onChange={() => onMetricChange(option)} className="peer sr-only" />
-                <span className="pointer-events-none [overflow-wrap:anywhere] peer-focus-visible:underline">{label}</span>
+                <span className="pointer-events-none wrap-normal peer-focus-visible:underline">{label}</span>
               </label>
             })}
           </div>
