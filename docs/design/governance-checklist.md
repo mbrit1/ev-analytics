@@ -152,7 +152,11 @@ Keep comparison deltas in the Summary. Increase the actual plotting track from 7
 
 Reuse the native Spending, Energy and Price/kWh radios with equal segments,
 44px minimum targets, visible accent focus and arrow-key selection. Fill
-available width on mobile and cap the selector at 420px at desktop widths.
+available width on mobile and use a 420px desktop cap at ordinary text sizes.
+Period comparison has a local exception for enlarged text (issue #355).
+Stack the three equal targets when the selector is narrower than 15rem.
+On desktop, allow the cap to grow to 15rem when that exceeds 420px (480px
+at 200% root text), so the labels can stay on one row when space permits.
 Respect reduced motion and use shared typography and slab tokens. Keep the
 values and exact ranges readable when dates wrap. Show an in-progress label
 where applicable. Distinguish no sessions, valid zero, and unavailable values;
