@@ -60,6 +60,15 @@ These instructions apply to the entire repository. Human contributors should sta
 ## Browser Validation
 
 - Use available browser tooling for local preview, visual and responsive checks, screenshots, console inspection, DOM/style inspection, network inspection, and keyboard/focus checks.
+- For local browser previews, start Vite on loopback with an explicit available
+  port and `--strictPort`. For seeded UI checks, use
+  `VITE_ENABLE_MOCKS=true npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
+  Wait for Vite's ready message and confirm the exact URL responds from a context
+  that can reach the listener before opening the browser tab.
+- If the execution environment is known to block loopback listeners, use an
+  authorized localhost execution context for the first launch. A Vite
+  `listen EPERM` means the server never bound. Resolve the permission failure
+  before opening the preview. For `EADDRINUSE`, pick another available port.
 - Use developer tools/CDP when deeper inspection is needed.
 - Do not install or download Playwright, Puppeteer, Chromium, Chrome, browser drivers, or browser-automation dependencies for ad-hoc validation.
 - Adding or modifying browser-testing dependencies, or using or installing an alternative when the available browser tooling is blocked, requires explicit human approval.
