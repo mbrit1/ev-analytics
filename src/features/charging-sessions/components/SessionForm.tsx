@@ -24,6 +24,7 @@ import { DatePicker, Slab } from '../../../shared/ui';
 import { ThinInput } from '../../../shared/ui';
 import { TactileMatrix } from '../../../shared/ui';
 import { formatCurrency } from '../../../shared/lib/utils';
+import { MAX_SESSION_CENTS, parseOptionalFee } from '../model/parseOptionalFee';
 import { AdHocIdentityFields } from './AdHocIdentityFields';
 
 /**
@@ -72,9 +73,9 @@ const sessionSchema = z.object({
   notes: z.string().optional(),
   cpo_name: z.string().optional(),
   ad_hoc_price_per_kwh: z.string().regex(/^$|^\d+([,.]\d{1,4})?$/, 'Invalid price format').optional(),
-  ad_hoc_session_fee: z.string().optional(),
+  ad_hoc_session_fee: z.string().optional().transform(parseOptionalFee),
   ad_hoc_receipt_url: z.string().url('Invalid URL').optional().or(z.literal('')),
-  ad_hoc_other_fees: z.string().optional(),
+  ad_hoc_other_fees: z.string().optional().transform(parseOptionalFee),
 }).superRefine((values, ctx) => {
   const billedKwh = Number.parseFloat(values.kwh_billed.replace(',', '.'));
   if (!Number.isFinite(billedKwh) || billedKwh <= 0) {
@@ -127,6 +128,11 @@ const sessionSchema = z.object({
     return;
   }
 
+  for (const field of ['ad_hoc_session_fee', 'ad_hoc_other_fees'] as const) {
+    const { error } = values[field];
+    if (error) ctx.addIssue({ code: 'custom', path: [field], message: error });
+  }
+
   if (!values.billing_provider_name.trim()) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -144,7 +150,7 @@ const sessionSchema = z.object({
   }
 });
 
-type SessionFormValues = z.infer<typeof sessionSchema>;
+type SessionFormValues = z.input<typeof sessionSchema>;
 
 type LegacySessionInitialValues = Partial<ChargingSession> & {
   tariff_id?: string;
@@ -373,7 +379,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   );
 
   const initialAdHocOtherFeesTotal = React.useMemo(() => {
-    return initialValues?.ad_hoc_pricing?.otherFees?.reduce((sum, fee) => sum + fee.amount, 0) ?? 0;
+    const items = initialValues?.ad_hoc_pricing?.otherFees;
+    return items?.length ? items.reduce((sum, fee) => sum + fee.amount, 0) : undefined;
   }, [initialValues]);
 
   const {
@@ -384,8 +391,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     getValues,
     setError,
     clearErrors,
-    formState: { errors, isSubmitting },
-  } = useForm<SessionFormValues>({
+    formState: { errors, isSubmitting, submitCount },
+  } = useForm<SessionFormValues, unknown, z.output<typeof sessionSchema>>({
     resolver: zodResolver(sessionSchema),
     defaultValues: {
       session_timestamp: initialValues?.session_timestamp 
@@ -416,7 +423,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         ? (initialValues.ad_hoc_pricing.pricePerSession / 100).toFixed(2).replace('.', ',')
         : '',
       ad_hoc_receipt_url: initialValues?.ad_hoc_pricing?.receiptUrl ?? '',
-      ad_hoc_other_fees: initialAdHocOtherFeesTotal > 0
+      ad_hoc_other_fees: initialAdHocOtherFeesTotal != null
         ? (initialAdHocOtherFeesTotal / 100).toFixed(2).replace('.', ',')
         : '',
     },
@@ -743,7 +750,34 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     heading.focus({ preventScroll: true });
   }, []);
 
-  const handleFormSubmit = async (values: SessionFormValues, submittedAuthGeneration: number) => {
+  // Native focus scrolling can leave the fee and its label behind the sticky header.
+  React.useEffect(() => {
+    if (!submitCount) return;
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement
+      && (field.name === 'ad_hoc_session_fee' || field.name === 'ad_hoc_other_fees')
+      && field.getAttribute('aria-invalid') === 'true'
+    ) {
+      field.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }, [submitCount]);
+
+  // A single-line input strips newlines before validation, turning "1\n2" into "12".
+  const handleFeePaste = (
+    event: React.ClipboardEvent<HTMLInputElement>,
+    field: 'ad_hoc_session_fee' | 'ad_hoc_other_fees'
+  ) => {
+    const text = event.clipboardData.getData('text/plain');
+    if (!/[\r\n]/.test(text)) return;
+
+    event.preventDefault();
+    const { value, selectionStart, selectionEnd } = event.currentTarget;
+    const visible = text.replace(/\r\n?|\n/g, '↵');
+    const next = value.slice(0, selectionStart ?? value.length) + visible + value.slice(selectionEnd ?? value.length);
+    setValue(field, next, { shouldDirty: true, shouldValidate: true });
+  };
+
+  const handleFormSubmit = async (values: z.output<typeof sessionSchema>, submittedAuthGeneration: number) => {
     clearErrors('root.submit');
     clearErrors('billing_provider_name');
 
@@ -921,10 +955,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       if (pricePerKwh == null) {
         return;
       }
-      const sessionFee = parseDecimalToCents(values.ad_hoc_session_fee);
-      const otherFeesAmount = parseDecimalToCents(values.ad_hoc_other_fees);
+      const sessionFee = values.ad_hoc_session_fee.cents;
+      const otherFeesAmount = values.ad_hoc_other_fees.cents;
       const shouldPreserveExistingOtherFees = existingSession?.session_mode === 'ad_hoc'
-        && (otherFeesAmount ?? 0) === initialAdHocOtherFeesTotal;
+        && otherFeesAmount === initialAdHocOtherFeesTotal;
       const otherFees = shouldPreserveExistingOtherFees
         ? existingSession.ad_hoc_pricing?.otherFees
         : otherFeesAmount == null
@@ -948,13 +982,24 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           pricePerKwh,
           pricePerSession: sessionFee,
           receiptUrl: values.ad_hoc_receipt_url || null,
-          notes: values.notes || null,
+          notes: existingSession?.session_mode === 'ad_hoc' && values.notes === (existingSession.notes ?? '')
+            ? existingSession.ad_hoc_pricing.notes
+            : values.notes || null,
           otherFees,
         },
       };
       const session = existingSession
         ? prepareSessionEdit(existingSession, input)
         : prepareSession(input);
+      if (session.total_cost > MAX_SESSION_CENTS) {
+        const field = otherFeesAmount ? 'ad_hoc_other_fees'
+          : sessionFee ? 'ad_hoc_session_fee' : 'ad_hoc_price_per_kwh';
+        setError(field, {
+          type: 'max',
+          message: 'Receipt total exceeds 21.474.836,47 €. Check the amounts and decimal separators (for example 5,00).',
+        }, { shouldFocus: true });
+        return;
+      }
       await onSubmit({ session });
     } catch (error) {
       if (error instanceof AdHocTariffConflictError) {
@@ -1236,7 +1281,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               type="text"
               inputMode="decimal"
               placeholder="0,00"
+              className="min-h-[44px]"
               {...register('ad_hoc_session_fee')}
+              onPaste={event => handleFeePaste(event, 'ad_hoc_session_fee')}
+              error={errors.ad_hoc_session_fee?.message}
             />
             <ThinInput
               label="Receipt URL"
@@ -1251,7 +1299,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               type="text"
               inputMode="decimal"
               placeholder="0,00"
+              className="min-h-[44px]"
               {...register('ad_hoc_other_fees')}
+              onPaste={event => handleFeePaste(event, 'ad_hoc_other_fees')}
+              error={errors.ad_hoc_other_fees?.message}
             />
           </div>
         )}

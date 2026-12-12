@@ -101,6 +101,27 @@ focus feedback, honor reduced-motion preferences, and apply tabular numerals
 only where they improve scanning. Malformed locally persisted timestamps render
 as `Date unavailable` without inventing a time.
 
+### Optional fees on ad-hoc receipts
+
+When creating or editing a session, **Session fee** and **Other fees** accept
+whole euro amounts or one or two decimal places after a comma or dot. Use
+ASCII digits and at most one leading or trailing € symbol. Ordinary, nonbreaking
+and narrow nonbreaking spaces are allowed at the edges and between € and the
+amount. For example, `5`, `5,0`, `€5,00` and `5.00 €` all mean 500 cents.
+
+Grouped amounts require a decimal part, one to three leading digits and groups
+of three separated by the opposite punctuation, as in `1.234,56 €` or
+`€1,234.56`. Ambiguous amounts such as `1.234`, signs, exponents, extra decimal
+places and trailing text block saving. Each fee and the full receipt must fit
+in 0–2,147,483,647 cents. The form keeps invalid text and focuses the first
+invalid field so it can be corrected before any local write. Pasted line breaks
+appear as `↵` and block saving so that separate lines cannot become one number.
+
+A blank field omits the fee. An explicit zero records zero cents. Editing an
+unrelated field preserves the original itemization, including zero-total items.
+Changing the Other fees amount replaces the items with a single amount, and
+clearing it removes them. Per-kWh input follows its own precision rules.
+
 ## Session provider and tariff eligibility
 
 Plan-mode session entry offers same-owner providers that have an active tariff

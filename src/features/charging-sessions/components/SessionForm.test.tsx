@@ -10,8 +10,13 @@ import {
   useChargingPlans,
   useProviders,
 } from '../../charging-plans';
-import { db, type ChargingPlan, type ChargingSession, type Provider } from '../../../infra/db';
-import { AdHocTariffConflictError, type SessionPersistenceRequest } from '../services/sessionService';
+import { db, type AdHocPricingSnapshot, type ChargingPlan, type ChargingSession, type Provider } from '../../../infra/db';
+import {
+  AdHocTariffConflictError,
+  saveSession,
+  updateSessionWithPlanSelection,
+  type SessionPersistenceRequest,
+} from '../services/sessionService';
 import { useAuth } from '../../auth';
 
 // Mock dependent hooks so form tests can exercise validation and submission UI
@@ -1636,6 +1641,183 @@ describe('SessionForm', () => {
           ad_hoc_pricing: expect.objectContaining({ cpoName: null }),
         }),
       }));
+    });
+  });
+
+  describe('optional ad-hoc fees', () => {
+    function enterNewSession() {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.click(screen.getByRole('radio', { name: /ad-hoc/i }));
+      fireEvent.change(screen.getByLabelText(/^billing provider/i), { target: { value: 'Cariqa' } });
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '20' } });
+      fireEvent.change(screen.getByLabelText(/price per kwh/i), { target: { value: '0,50' } });
+    }
+
+    function savedSession(pricing: Partial<AdHocPricingSnapshot> = {}) {
+      return buildSessionFixture({
+        id: 'ad-hoc-fee-edit',
+        session_mode: 'ad_hoc',
+        provider_id: null,
+        provider_name_snapshot: 'Cariqa',
+        tariff_plan_id: null,
+        plan_selection_id: null,
+        pricing_context: 'ad_hoc',
+        kwh_billed: 20,
+        applied_price_per_kwh: 50,
+        price_snapshot: { label: 'Ad-Hoc', kWhPrice: 50 },
+        ad_hoc_pricing: { pricePerKwh: 50, receiptUrl: 'https://example.com/receipt', ...pricing },
+      });
+    }
+
+    it.each([
+      ['5,00', '', 500, undefined, 1500],
+      ['€5,00', '', 500, undefined, 1500],
+      ['', '5,00', undefined, 500, 1500],
+      ['', '€5,00', undefined, 500, 1500],
+      ['0', '€0.00', 0, 0, 1000],
+      ['0.01', '1.234,56 €', 1, 123456, 124457],
+      ['€1,234.56', '0,01', 123456, 1, 124457],
+      ['21474826,46', '0,01', 2147482646, 1, 2147483647],
+    ] as const)('saves Session fee "%s" and Other fees "%s" as exact cents', async (fee, other, feeCents, otherCents, total) => {
+      // Arrange
+      enterNewSession();
+      fireEvent.change(screen.getByLabelText('Session fee'), { target: { value: fee } });
+      fireEvent.change(screen.getByLabelText('Other fees'), { target: { value: other } });
+
+      // Act
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      const { session } = mockOnSubmit.mock.calls[0][0];
+      expect(session.total_cost).toBe(total);
+      expect(session.ad_hoc_pricing?.pricePerSession).toBe(feeCents);
+      expect(session.ad_hoc_pricing?.otherFees).toEqual(
+        otherCents == null ? undefined : [{ label: 'Other fees', amount: otherCents }]
+      );
+    });
+
+    it.each([
+      ['1.234', '1,2x', 'Session fee'],
+      ['', '€5€', 'Other fees'],
+      ['21474836,48', '', 'Session fee'],
+      ['21474826,47', '0,01', 'Other fees'],
+    ])('blocks invalid create amounts "%s" and "%s" and focuses %s', async (fee, other, field) => {
+      // Arrange
+      enterNewSession();
+      fireEvent.change(screen.getByLabelText('Session fee'), { target: { value: fee } });
+      fireEvent.change(screen.getByLabelText('Other fees'), { target: { value: other } });
+
+      // Act
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      const invalid = screen.getByLabelText(field);
+      await waitFor(() => expect(invalid).toHaveFocus());
+      expect(invalid).toHaveAttribute('aria-invalid', 'true');
+      expect(invalid).toHaveAccessibleDescription(/5,00/);
+      expect(screen.getByLabelText('Session fee')).toHaveValue(fee);
+      expect(screen.getByLabelText('Other fees')).toHaveValue(other);
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+    });
+
+    it.each(['Session fee', 'Other fees'])('keeps pasted lines from becoming a different amount in %s', async field => {
+      // Arrange
+      const user = userEvent.setup();
+      enterNewSession();
+      const input = screen.getByLabelText<HTMLInputElement>(field);
+      await user.type(input, '345');
+      input.setSelectionRange(1, 2);
+
+      // Act
+      await user.paste('1\r\n2');
+      await user.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      await waitFor(() => expect(mockScrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' })));
+      expect(input).toHaveFocus();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveValue('31↵25');
+      expect(input).toHaveAccessibleDescription(/line break/i);
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+    });
+
+    it('leaves the stored receipt and queue intact until both invalid edits are corrected', async () => {
+      // Arrange
+      const initial = savedSession();
+      const submit = vi.fn(updateSessionWithPlanSelection);
+      const entries = () => db.sync_outbox.filter(row => row.table_name === 'sessions' && row.payload.id === initial.id);
+      await saveSession(initial);
+      try {
+        const queued = await entries().toArray();
+        expect(queued).toHaveLength(1);
+        render(<SessionForm initialValues={initial} onSubmit={submit} onCancel={mockOnCancel} />);
+        const fee = screen.getByLabelText('Session fee');
+        const other = screen.getByLabelText('Other fees');
+        const save = screen.getByRole('button', { name: /save session/i });
+
+        // Act
+        fireEvent.change(fee, { target: { value: '-1' } });
+        fireEvent.change(other, { target: { value: '1,2x' } });
+        fireEvent.click(save);
+
+        // Assert
+        await waitFor(() => expect(fee).toHaveFocus());
+        expect(fee).toHaveValue('-1');
+        expect(other).toHaveValue('1,2x');
+        expect(other).toHaveAccessibleDescription(/5,00/);
+        expect(submit).not.toHaveBeenCalled();
+        expect(await db.sessions.get(initial.id)).toEqual(initial);
+        expect(await entries().toArray()).toEqual(queued);
+
+        // Act
+        fireEvent.change(fee, { target: { value: '€5,00' } });
+        fireEvent.change(other, { target: { value: '0,00 €' } });
+        fireEvent.click(save);
+
+        // Assert
+        await waitFor(async () => expect(await entries().count()).toBe(2));
+        expect(submit).toHaveBeenCalledOnce();
+        expect(await db.sessions.get(initial.id)).toMatchObject({
+          total_cost: 1500,
+          ad_hoc_pricing: { pricePerSession: 500, otherFees: [{ label: 'Other fees', amount: 0 }] },
+        });
+      } finally {
+        await entries().delete();
+        await db.sessions.delete(initial.id);
+      }
+    });
+
+    it('preserves zero-total itemization on an unrelated edit and allows explicit clearing', async () => {
+      // Arrange
+      const receipt = savedSession({
+        pricePerSession: 0,
+        notes: 'Original receipt note',
+        otherFees: [{ label: 'Parking', amount: 0, notes: 'Waived' }],
+      });
+      render(<SessionForm initialValues={receipt} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const other = screen.getByLabelText('Other fees');
+      const save = screen.getByRole('button', { name: /save session/i });
+
+      // Act
+      fireEvent.change(screen.getByLabelText(/odometer/i), { target: { value: '28000' } });
+      fireEvent.click(save);
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(other).toHaveValue('0,00');
+      expect(mockOnSubmit.mock.calls[0][0].session.ad_hoc_pricing).toMatchObject(receipt.ad_hoc_pricing!);
+
+      // Act
+      fireEvent.change(other, { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Session fee'), { target: { value: '' } });
+      fireEvent.click(save);
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(2));
+      const cleared = mockOnSubmit.mock.calls[1][0].session.ad_hoc_pricing;
+      expect(cleared?.otherFees).toBeUndefined();
+      expect(cleared?.pricePerSession).toBeUndefined();
     });
   });
 
