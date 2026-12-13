@@ -65,7 +65,7 @@ type TariffModalState = {
  */
 function App() {
   const { user, loading, signOut } = useAuth()
-  const syncStatus = useSyncStatus()
+  const syncStatus = useSyncStatus(user?.id)
   const handleRecoveryCommitted = useCallback(() => {
     retryActiveSyncRuntime()
   }, [])
@@ -239,7 +239,7 @@ function App() {
   useEffect(() => {
     // Runtime is auth-gated and manages initial hydration plus background outbox
     // processing for online and newly queued local writes.
-    const disposeSyncRuntime = startSyncRuntime({ isAuthenticated: Boolean(user) });
+    const disposeSyncRuntime = startSyncRuntime({ userId: user?.id });
     return () => {
       void disposeSyncRuntime();
     };
@@ -468,7 +468,7 @@ function App() {
                 <span className="min-w-0 font-bold leading-tight tracking-tight text-primary [overflow-wrap:anywhere]">EV Analytics</span>
               </div>
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-[12px]">
-                <SyncStatusIndicator />
+                <SyncStatusIndicator userId={userId} />
                 <button
                   onClick={handleLogout}
                   className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center p-[8px] text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface motion-reduce:transition-none"
@@ -483,7 +483,7 @@ function App() {
           {/* Desktop Header (Only Logout button, right aligned) */}
           <header className="hidden md:flex bg-surface/80 backdrop-blur-md sticky top-0 z-10 border-b border-secondary/10">
              <div className="flex-1 px-8 h-16 flex items-center justify-end gap-4">
-                <SyncStatusIndicator />
+                <SyncStatusIndicator userId={userId} />
                 <button
                   onClick={handleLogout}
                   className="flex items-center gap-2 p-2 text-secondary hover:text-primary transition-colors min-h-[44px]"

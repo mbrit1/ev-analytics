@@ -80,13 +80,16 @@ const REMOTE_PROVIDER_SELECT = REMOTE_PROVIDER_COLUMNS.join(', ');
 const REMOTE_CHARGING_PLAN_SELECT = REMOTE_CHARGING_PLAN_COLUMNS.join(', ');
 const REMOTE_CHARGING_SESSION_SELECT = REMOTE_CHARGING_SESSION_COLUMNS.join(', ');
 
-export interface ProcessOutboxOptions {
-  now?: () => Date;
+/** Owner and lifetime of one authenticated sync pass. */
+export interface InitialSyncOptions {
+  userId: string;
   signal?: AbortSignal;
 }
 
-export interface InitialSyncOptions {
-  signal?: AbortSignal;
+/** Replay uses the same account and reports missing receipts without exposing payloads. */
+export interface ProcessOutboxOptions extends InitialSyncOptions {
+  now?: () => Date;
+  onMissingSession?: () => void;
 }
 
 interface SyncFailure {
@@ -360,23 +363,55 @@ function matchesOutboxAttemptSnapshot(item: SyncOutbox, snapshot: OutboxAttemptS
     && createCanonicalSerialization(item.payload) === snapshot.payload;
 }
 
+// Keep cancellation wired until IndexedDB settles, including while a write is pending.
+async function writeSessionState<T>(
+  signal: AbortSignal | undefined,
+  apply: () => Promise<T>,
+): Promise<T | undefined> {
+  let abort: (() => void) | undefined;
+  try {
+    return await db.transaction('rw', db.sessions, db.sync_outbox, (transaction) => {
+      signal?.throwIfAborted();
+      abort = () => transaction.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      return apply();
+    });
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+  } finally {
+    if (abort) signal?.removeEventListener('abort', abort);
+  }
+}
+
+// Call only inside the transaction that consumes this decision. The local
+// receipt may already contain a newer edit and need not equal the attempt.
+async function readCurrentAttempt(
+  snapshot: OutboxAttemptSnapshot,
+  userId: string,
+): Promise<SyncOutbox | 'stale' | 'missing'> {
+  const current = await db.sync_outbox.get(snapshot.id);
+  if (!current || !matchesOutboxAttemptSnapshot(current, snapshot)) return 'stale';
+  if (current.table_name === 'sessions') {
+    if (current.payload.user_id !== userId) return 'stale';
+    const receipt = await db.sessions.get(current.payload.id);
+    if (receipt?.user_id !== userId) return 'missing';
+  }
+  return current;
+}
+
 async function applySyncResult(
-  item: SyncOutbox,
+  snapshot: OutboxAttemptSnapshot,
   result: Awaited<ReturnType<typeof syncItem>>,
   currentTime: Date,
-): Promise<boolean> {
-  const snapshot = createOutboxAttemptSnapshot(item);
-  if (!snapshot) return false;
-
-  return db.transaction('rw', db.sync_outbox, async () => {
-    const current = await db.sync_outbox.get(snapshot.id);
-    if (!current || !matchesOutboxAttemptSnapshot(current, snapshot)) {
-      return false;
-    }
+  options: ProcessOutboxOptions,
+) {
+  const apply = async (): Promise<'applied' | 'stale' | 'missing'> => {
+    const current = await readCurrentAttempt(snapshot, options.userId);
+    if (typeof current === 'string') return current;
 
     if (result.success) {
       await db.sync_outbox.delete(snapshot.id);
-      return true;
+      return 'applied';
     }
 
     const retryCount = (current.retry_count ?? 0) + 1;
@@ -395,8 +430,12 @@ async function applySyncResult(
       next.failure_kind = result.failureKind;
     }
     await db.sync_outbox.put(next);
-    return true;
-  });
+    return 'applied';
+  };
+
+  return snapshot.tableName === 'sessions'
+    ? writeSessionState(options.signal, apply)
+    : db.transaction('rw', db.sync_outbox, apply);
 }
 
 function toRemoteChargingSessionPayload(session: ChargingSession): RemoteChargingSessionPayload {
@@ -652,6 +691,46 @@ function normalizeRemoteChargingSession(value: unknown): ChargingSession {
   return normalized as ChargingSession;
 }
 
+// Read both stores in the caller's transaction. Eligibility and replay order
+// never determine whether a receipt needs protection or recovery.
+async function readSessionState(userId: string, sessions: ChargingSession[] = []) {
+  const queued = await db.sync_outbox.where('table_name').equals('sessions').toArray();
+  const protectedIds = new Set(queued
+    .filter(item => item.payload.user_id === userId)
+    .map(item => item.payload.id));
+
+  // Include pending IDs absent from the response, even on an empty pull.
+  // Dexie keys by ID alone, so a foreign local row must also block a write.
+  const ids = new Set([...protectedIds, ...sessions.map(row => row.id)]);
+  const local = await db.sessions.bulkGet([...ids]);
+  const owners = new Map<string, string>();
+  for (const row of local) {
+    if (row) owners.set(row.id, row.user_id);
+  }
+  const missing = [...protectedIds].some(id => owners.get(id) !== userId);
+  return { protectedIds, owners, missing };
+}
+
+async function applyRemoteSessions(
+  rows: RemoteChargingSession[],
+  { userId, signal }: InitialSyncOptions,
+): Promise<InitialSyncResult['sessions']> {
+  // Validate the entire response before opening a local transaction.
+  const sessions = rows.map(normalizeRemoteChargingSession).filter(row => row.user_id === userId);
+  const missing = await writeSessionState(signal, async () => {
+    const { protectedIds, owners, missing } = await readSessionState(userId, sessions);
+    const eligible = sessions.filter(row => !protectedIds.has(row.id)
+      && (!owners.has(row.id) || owners.get(row.id) === userId));
+    if (eligible.length) await db.sessions.bulkPut(eligible);
+    return missing;
+  });
+
+  if (missing === undefined) return { status: 'aborted' };
+  return missing
+    ? { status: 'failed', failureKind: 'missing_local_session' }
+    : { status: 'ready' };
+}
+
 function getInitialSyncSelectColumns(tableName: 'providers' | 'charging_plans' | 'sessions'): string {
   if (tableName === 'providers') {
     return REMOTE_PROVIDER_SELECT;
@@ -675,12 +754,21 @@ function getInitialSyncSelectColumns(tableName: 'providers' | 'charging_plans' |
  * occurred. An item is deleted only after Supabase accepts it; failures leave
  * the item in place so a later sync attempt can retry the same payload.
  */
-export async function processOutbox(options: ProcessOutboxOptions = {}): Promise<void> {
+export async function processOutbox(options: ProcessOutboxOptions): Promise<void> {
   const now = options.now ?? (() => new Date());
-  const items = await db.sync_outbox.orderBy('timestamp').toArray();
+  const items = (await db.sync_outbox.orderBy('timestamp').toArray())
+    .filter(item => item.table_name !== 'sessions' || item.payload.user_id === options.userId);
   if (options.signal?.aborted) {
     return;
   }
+
+  // Announce a confirmed loss before the next network wait, once per pass.
+  let reportedMissing = false;
+  const reportMissing = () => {
+    if (reportedMissing || options.signal?.aborted) return;
+    reportedMissing = true;
+    options.onMissingSession?.();
+  };
 
   const pendingParentInsertCounts = new Map<string, number>();
   const pendingDescendantIdentityKeys = new Set<string>();
@@ -834,16 +922,28 @@ export async function processOutbox(options: ProcessOutboxOptions = {}): Promise
       continue;
     }
 
+    // A previous upload may have yielded to a local edit or recovery.
+    const sessionAttempt = item.table_name === 'sessions' ? createOutboxAttemptSnapshot(item) : undefined;
+    if (item.table_name === 'sessions') {
+      if (!sessionAttempt) continue;
+      const current = await db.transaction('r', db.sessions, db.sync_outbox,
+        () => readCurrentAttempt(sessionAttempt, options.userId));
+      if (options.signal?.aborted) return;
+      if (current === 'missing') reportMissing();
+      if (typeof current === 'string') continue;
+    }
+
     const result = await syncItem(item);
     if (options.signal?.aborted) {
       return;
     }
 
-    const applied = await applySyncResult(item, result, currentTime);
+    const snapshot = sessionAttempt ?? createOutboxAttemptSnapshot(item);
+    const outcome = snapshot && await applySyncResult(snapshot, result, currentTime, options);
     finishedItems.add(item);
-    if (!applied) {
-      // Another writer changed or removed this row while the remote call was
-      // pending, so this acknowledgement cannot safely affect local state.
+    if (outcome === 'missing') reportMissing();
+    if (outcome !== 'applied') {
+      // A stale or missing attempt cannot release dependent work.
       continue;
     }
 
@@ -887,6 +987,15 @@ export async function processOutbox(options: ProcessOutboxOptions = {}): Promise
       // state.
       break;
     }
+  }
+
+  // A terminal boundary may stop replay early, and an in-place replacement
+  // during upload does not trigger a new pass. Inspect the live queue, never
+  // the stale worklist, to decide whether recovery is still needed.
+  if (options.onMissingSession && !reportedMissing && !options.signal?.aborted) {
+    const { missing } = await db.transaction('r', db.sessions, db.sync_outbox,
+      () => readSessionState(options.userId));
+    if (missing) reportMissing();
   }
 }
 
@@ -995,7 +1104,7 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
  * without clearing any pending local writes that may still exist in the outbox.
  * Typically called on app startup or after login.
  */
-export async function initialSync(options: InitialSyncOptions = {}): Promise<InitialSyncResult> {
+export async function initialSync(options: InitialSyncOptions): Promise<InitialSyncResult> {
   const tables = ['providers', 'charging_plans', 'sessions'] as const;
   const result: InitialSyncResult = {
     providers: { status: 'aborted' },
@@ -1032,26 +1141,26 @@ export async function initialSync(options: InitialSyncOptions = {}): Promise<Ini
         continue;
       }
 
-      if (data && data.length > 0) {
-        try {
+      try {
+        if (tableName === 'sessions') {
+          result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
+          continue;
+        }
+        if (data && data.length > 0) {
           if (tableName === 'providers') {
             await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
           }
           if (tableName === 'charging_plans') {
             await db.charging_plans.bulkPut((data as RemoteChargingPlan[]).map(normalizeRemoteChargingPlan));
           }
-          if (tableName === 'sessions') {
-            const sessions = (data as RemoteChargingSession[]).map(normalizeRemoteChargingSession);
-            await db.sessions.bulkPut(sessions);
-          }
-        } catch (err) {
-          // A malformed or unwritable table response must not block the other
-          // independently hydrated domain tables.
-          const message = err instanceof Error ? err.message : String(err);
-          console.error(`Error hydrating data for ${tableName}:`, message);
-          result[tableName] = { status: 'failed', failureKind: 'invalid_data' };
-          continue;
         }
+      } catch (err) {
+        // A malformed or unwritable table response must not block the other
+        // independently hydrated domain tables.
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`Error hydrating data for ${tableName}:`, message);
+        result[tableName] = { status: 'failed', failureKind: 'invalid_data' };
+        continue;
       }
 
       result[tableName] = { status: 'ready' };

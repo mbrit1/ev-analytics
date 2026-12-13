@@ -49,7 +49,7 @@ describe('SyncStatusIndicator', () => {
     });
 
     // Act: Render the compact indicator.
-    render(<SyncStatusIndicator />);
+    render(<SyncStatusIndicator userId="user-1" />);
 
     // Assert: Loading status is exposed with neutral text.
     expect(screen.getByLabelText('Sync status syncing')).toBeInTheDocument();
@@ -61,7 +61,7 @@ describe('SyncStatusIndicator', () => {
     vi.mocked(useSyncStatus).mockReturnValue(baseStatus);
 
     // Act: Render the compact indicator.
-    render(<SyncStatusIndicator />);
+    render(<SyncStatusIndicator userId="user-1" />);
 
     // Assert: Synced status is exposed.
     expect(screen.getByLabelText('Sync status synced')).toBeInTheDocument();
@@ -78,7 +78,7 @@ describe('SyncStatusIndicator', () => {
     });
 
     // Act: Render the compact indicator.
-    render(<SyncStatusIndicator />);
+    render(<SyncStatusIndicator userId="user-1" />);
 
     // Assert: Singular pending status is exposed.
     expect(screen.getByLabelText('Sync status pending')).toBeInTheDocument();
@@ -95,7 +95,7 @@ describe('SyncStatusIndicator', () => {
     });
 
     // Act: Render the compact indicator.
-    render(<SyncStatusIndicator />);
+    render(<SyncStatusIndicator userId="user-1" />);
 
     // Assert: Plural pending status is exposed.
     expect(screen.getByLabelText('Sync status pending')).toBeInTheDocument();
@@ -116,7 +116,7 @@ describe('SyncStatusIndicator', () => {
     });
 
     // Act: Render the compact indicator.
-    render(<SyncStatusIndicator />);
+    render(<SyncStatusIndicator userId="user-1" />);
 
     // Assert: The status does not imply that all remote data is synced.
     expect(screen.getByLabelText('Sync status issue')).toBeInTheDocument();

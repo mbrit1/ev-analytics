@@ -78,13 +78,12 @@ const emptyPendingByTable: PendingSyncByTable = {
 /**
  * Reads the local sync outbox and returns normalized pending sync status.
  */
-export function useSyncStatus(): SyncStatus {
-  const outboxItems = useLiveQuery(() => db.sync_outbox.toArray(), []);
-  const hydration = useSyncExternalStore(
-    subscribeSyncRuntimeHydration,
-    getSyncRuntimeHydrationSnapshot,
-    getSyncRuntimeHydrationSnapshot
-  );
+export function useSyncStatus(userId: string | undefined): SyncStatus {
+  const queue = useLiveQuery(() => db.sync_outbox.toArray(), []);
+  // Filter the current value at render time, even while the old runtime drains.
+  const outboxItems = queue?.filter(item => item.table_name !== 'sessions' || item.payload.user_id === userId);
+  const getSnapshot = () => getSyncRuntimeHydrationSnapshot(userId);
+  const hydration = useSyncExternalStore(subscribeSyncRuntimeHydration, getSnapshot, getSnapshot);
   const hasHydrationFailure = Object.values(hydration).some((table) => table.status === 'failed');
   const isHydrating = Object.values(hydration).some(
     (table) => table.status === 'idle' || table.status === 'loading'

@@ -4,8 +4,8 @@ import { useSyncStatus } from '../hooks/useSyncStatus';
 /**
  * Renders a compact, non-interactive summary of the local outbox sync status.
  */
-export function SyncStatusIndicator() {
-  const status = useSyncStatus();
+export function SyncStatusIndicator({ userId }: { userId: string | undefined }) {
+  const status = useSyncStatus(userId);
 
   if (status.displayState === 'sync-issue') {
     return (

@@ -107,7 +107,7 @@ describe('useSyncStatus', () => {
     // Arrange: Start with no queued local mutations.
 
     // Act: Render the hook and let the live query resolve.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
@@ -165,7 +165,7 @@ describe('useSyncStatus', () => {
     ]);
 
     // Act: Render the hook and let the live query resolve.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
@@ -207,7 +207,7 @@ describe('useSyncStatus', () => {
     ]);
 
     // Act: Render the hook and let the live query resolve.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
@@ -248,7 +248,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -278,7 +278,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act: Render the hook after the generic terminal failure is recorded.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -329,7 +329,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act: Render the hook after the mixed queue is available locally.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -365,7 +365,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act: Render the hook after both terminal rows are available locally.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -403,7 +403,7 @@ describe('useSyncStatus', () => {
     ]);
 
     // Act
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -428,7 +428,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false);
     });
@@ -448,7 +448,7 @@ describe('useSyncStatus', () => {
       payload: buildChargingSession({ id: 'session-pending-during-hydration-failure' }),
       timestamp: new Date('2026-05-21T08:00:00.000Z'),
     });
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     // Act: Publish the isolated hydration result through the runtime store.
     publishHydrationSnapshot({
@@ -476,7 +476,7 @@ describe('useSyncStatus', () => {
     };
 
     // Act: Render the hook.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     // Assert: Hydration progress produces the syncing state.
     await waitFor(() => {
@@ -498,7 +498,7 @@ describe('useSyncStatus', () => {
     });
 
     // Act: Render the hook after the outbox query resolves.
-    const { result } = renderHook(() => useSyncStatus());
+    const { result } = renderHook(() => useSyncStatus('user-1'));
 
     // Assert: A blocking error wins over the general pending state.
     await waitFor(() => {

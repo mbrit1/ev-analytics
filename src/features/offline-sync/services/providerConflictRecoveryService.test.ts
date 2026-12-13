@@ -1484,7 +1484,7 @@ describe('confirmProviderConflictRecovery', () => {
     // Act: once confirmation owns the lock, queue both runtime triggers and dispose before release.
     const confirmation = providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
     await enteredPreflight.promise;
-    const dispose = startSyncRuntime({ isAuthenticated: true }, runtimeDeps);
+    const dispose = startSyncRuntime({ userId: 'user-1' }, runtimeDeps);
     triggerReconnect?.();
     triggerOutboxCreate?.();
     const logout = dispose();
