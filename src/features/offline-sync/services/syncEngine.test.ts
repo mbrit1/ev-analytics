@@ -12,7 +12,7 @@ import { processOutbox, initialSync } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
 import { createSuccessorTariffVersion, scheduleTemporaryPromotion, setActivePlanSelection } from '../../charging-plans'
-import { saveSession } from '../../charging-sessions'
+import { saveSession, updateSession } from '../../charging-sessions'
 
 const utc = (date: string): Date => new Date(`${date}T00:00:00.000Z`)
 
@@ -3146,5 +3146,96 @@ describe('syncEngine', () => {
     const pendingItems = await db.sync_outbox.toArray()
     expect(pendingItems).toHaveLength(1)
     expect(pendingItems[0].payload.id).toBe('pending-local')
+  })
+
+  it('preserves an offline session correction through stale hydration, exact replay and a later odometer-only edit', async () => {
+    // Arrange: Only Dexie carries the local pricing_context compatibility field.
+    const seed = buildAdHocChargingSession({
+      id: 'witness', notes: 'remote old', total_cost: 590,
+    })
+    const { pricing_context, ...remoteSeed } = seed
+    let remote = structuredClone(remoteSeed)
+    const selectSessions = vi.fn(async () => ({ data: [structuredClone(remote)], error: null }))
+    const upsert = vi.fn<(payload: typeof remote) => Promise<{ error: null }>>()
+    vi.mocked(supabase.from).mockImplementation((table: string) => (
+      table === 'charging_sessions'
+        ? { select: selectSessions, upsert }
+        : { select: async () => ({ data: [], error: null }) }
+    ) as unknown as ReturnType<typeof supabase.from>)
+
+    async function expectState(local: typeof seed, server: typeof seed, queue: SyncOutbox[]) {
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+      expect(remote).toEqual({ ...server, pricing_context: undefined })
+      const stored = await db.sessions.get(seed.id)
+      expect(stored?.notes).toBe(local.notes)
+      expect(stored).toStrictEqual(local)
+    }
+
+    async function captureUpdate(expected: typeof seed) {
+      const [entry] = await db.sync_outbox.toArray()
+      expect(entry).toMatchObject({ id: expect.any(Number), timestamp: expect.any(Date) })
+      const receipt = { ...expected, updated_at: entry.timestamp, deleted_at: undefined }
+      expect(entry).toStrictEqual({
+        id: entry.id,
+        table_name: 'sessions',
+        action: 'UPDATE',
+        payload: receipt,
+        timestamp: entry.timestamp,
+        retry_count: 0,
+        last_attempt_at: undefined,
+        next_attempt_at: undefined,
+        last_error: undefined,
+      })
+      return { entry, receipt }
+    }
+
+    async function replay({ entry, receipt }: Awaited<ReturnType<typeof captureUpdate>>) {
+      // The server accepts the write before its success response reaches the client.
+      let acknowledge!: () => void
+      const response = new Promise<void>((resolve) => { acknowledge = resolve })
+      upsert.mockClear().mockImplementationOnce(async (payload) => {
+        remote = structuredClone(payload)
+        await response
+        return { error: null }
+      })
+      const processing = processOutbox()
+      try {
+        await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(1))
+        await expectState(receipt, receipt, [entry])
+      } finally {
+        acknowledge()
+        await processing
+      }
+      expect(upsert).toHaveBeenCalledTimes(1)
+      await expectState(receipt, receipt, [])
+    }
+
+    await db.sessions.put(seed)
+    expect(pricing_context).toBe('ad_hoc')
+    expect(seed.odometer_km).toBeUndefined()
+    await expectState(seed, seed, [])
+
+    // Act: Save offline, then pull the same ID while the server still has the old note.
+    await updateSession({ ...seed, notes: 'offline new' })
+    const q1 = await captureUpdate({ ...seed, notes: 'offline new' })
+    await expectState(q1.receipt, seed, [q1.entry])
+    const pull = await initialSync()
+
+    // Assert: The stale pull must preserve both the correction and the exact pending update.
+    expect(selectSessions).toHaveBeenCalledTimes(1)
+    expect(pull.sessions.status).toBe('ready')
+    await expectState(q1.receipt, seed, [q1.entry])
+    await replay(q1)
+
+    // Act: Reopen the stored receipt and change only the odometer.
+    const reopened = await db.sessions.get(seed.id)
+    if (!reopened) throw new Error('Missing receipt after first replay')
+    await updateSession({ ...reopened, odometer_km: 28000 })
+
+    // Assert: A distinct full update carries the correction through the second acknowledgement.
+    const q2 = await captureUpdate({ ...q1.receipt, odometer_km: 28000 })
+    expect(q2.entry.id).not.toBe(q1.entry.id)
+    await expectState(q2.receipt, q1.receipt, [q2.entry])
+    await replay(q2)
   })
 })
