@@ -191,13 +191,21 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
     );
   }
 
+  const needsRecovery = hydrationState.status === 'failed'
+    && hydrationState.failureKind === 'missing_local_session';
+  const recoveryTitle = 'A session needs recovery';
+  const recoveryMessage = 'The receipt is missing from this device. Its pending changes are still in the sync queue.';
+
   if (sessions.length === 0 && hydrationState.status === 'failed') {
     return (
       <Slab role="alert" padding="none" className="break-words px-[min(3rem,14%)] py-12 text-center">
         <CircleAlert className="mx-auto mb-4 h-12 w-12 text-red-500" />
-        <h2 className="mb-2 text-xl font-bold text-primary">Sessions couldn’t be loaded</h2>
+        <h2 className="mb-2 text-xl font-bold text-primary">
+          {needsRecovery ? recoveryTitle : 'Sessions couldn’t be loaded'}
+        </h2>
         <p className="mx-auto max-w-xl text-slab-secondary">
-          Your charging history is currently unavailable. Your saved data has not been changed. Try again, or check back later if the problem continues.
+          {needsRecovery ? recoveryMessage
+            : 'Your charging history is currently unavailable. Your saved data has not been changed. Try again, or check back later if the problem continues.'}
         </p>
         {onRetryHydration != null && (
           <button
@@ -230,9 +238,12 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
             <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
             <div className="min-w-0 flex-1">
               <div role="status" aria-live="polite">
-                <h2 className="text-base font-bold text-primary">Sessions couldn’t be refreshed</h2>
+                <h2 className="text-base font-bold text-primary">
+                  {needsRecovery ? recoveryTitle : 'Sessions couldn’t be refreshed'}
+                </h2>
                 <p className="mt-1 text-sm text-slab-secondary">
-                  Showing sessions saved on this device. Recent changes from another device may not be available.
+                  {needsRecovery ? recoveryMessage
+                    : 'Showing sessions saved on this device. Recent changes from another device may not be available.'}
                 </p>
               </div>
               {onRetryHydration != null && (

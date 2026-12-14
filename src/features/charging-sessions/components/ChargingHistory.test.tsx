@@ -167,6 +167,21 @@ describe('ChargingHistory', () => {
     expect(onRetryHydration).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])('explains a missing local receipt with cached sessions %s', async (cached) => {
+    // Arrange: The missing row cannot be recovered by guessing from its queued payload.
+    if (cached) await saveSession(buildSession('unrelated', '2026-05-30T10:00:00.000Z'));
+
+    // Act: Render the existing failure surface with the distinct recovery reason.
+    render(<ChargingHistory hydrationState={{ status: 'failed', failureKind: 'missing_local_session' }} />);
+
+    // Assert: Avoid promising success or exposing identifying information.
+    const warning = await screen.findByText('A session needs recovery');
+    expect(warning).toBeInTheDocument();
+    expect(screen.getByText('The receipt is missing from this device. Its pending changes are still in the sync queue.')).toBeInTheDocument();
+    if (cached) expect(screen.getByText('Tesla')).toBeInTheDocument();
+    expect(screen.queryByText('No Sessions Yet')).not.toBeInTheDocument();
+  });
+
   it('keeps cached sessions visible and warns when a refresh fails', async () => {
     // Arrange: save a local session before simulating a failed remote refresh.
     const onRetryHydration = vi.fn();

@@ -158,12 +158,11 @@ Domain screens read from Dexie. Feature hooks scope records to the authenticated
 
 ### Authenticated synchronization
 
-[`App`](../src/app/App.tsx) starts the sync runtime only for an authenticated user. The runtime:
-
-- performs initial hydration once per authenticated runtime;
-- processes the outbox after hydration;
-- requests additional passes after browser `online` events and committed outbox insertions; and
-- coalesces overlapping triggers so only one pass runs at a time.
+[`App`](../src/app/App.tsx) starts the sync runtime only for an authenticated user.
+The runtime hydrates on startup and processes the outbox even after a failed
+pull. Browser `online` events and committed outbox insertions request another
+pass. Overlapping triggers coalesce into one rerun. A failed hydration or an
+explicit retry causes a subsequent pass to repeat the pull.
 
 Hydration and outbox replay require the browser's Web Locks API to hold a
 database-scoped cross-runtime exclusion lock. If the lock is unavailable, sync
@@ -194,11 +193,48 @@ Rollback may disable recovery UI and service entry points, but retains the
 upgraded database, replay guards, and local-writer guards; forward repair is
 required after recovery has been used.
 
-Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions`, then bulk-upserts them into the corresponding local tables. Remote session rows are validated against the plan/ad-hoc mode contract before any session batch is written. Pull, validation, and write failures are isolated per table. Hydration does not clear local tables or the outbox first.
-
-The current reconciliation model is deliberately simple: remote hydration uses primary-key upserts, then queued local payloads replay to Supabase. Provider-conflict recovery is the narrowly defined exception: it replaces a staged provider reference only after explicit authenticated review and preserves charging-plan, selection, session, outbox, and immutable snapshot identities. There is no general multi-writer merge algorithm. A pending outbox payload survives hydration, but a remote row with the same ID can temporarily replace its local domain row until replay or another local write occurs. The private, single-user product posture limits this trade-off.
+Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. Providers and charging plans still use primary-key upserts, so a matching remote row can replace a pending local row in those tables. There is no general multi-writer merge.
 
 `provider_plan_selections` can be written locally and replayed remotely, but the current initial hydration does not pull that table. Charging sessions retain selection identifiers and immutable price/name snapshots needed for historical rendering. This limitation and retry behavior are documented in [ADR 005](./adr/005-outbox-sync-strategy.md).
+
+### Pending charging sessions
+
+The [sync engine](../src/features/offline-sync/services/syncEngine.ts) validates
+and normalizes the entire session response before opening a short, abortable
+Dexie write transaction over `sessions` and `sync_outbox`. It reads pending
+session IDs for the authenticated owner and checks local ownership in that
+transaction. It writes only the owner's unprotected receipts and never overwrites
+another owner's row. Any queued insert, edit or soft delete protects the latest
+local receipt, including during backoff, dependency waits and terminal failures.
+An active download therefore cannot make a pending deletion visible again.
+Hydration leaves queue payloads and retry metadata intact.
+
+Each pass takes a snapshot of the durable queue. It orders the owner's writes
+to each session by original queue timestamp, then outbox ID. It assumes the
+device clock preserves that order. If a write is delayed or waiting for a parent, later
+writes to that session wait too, even if they no longer reference that parent.
+Independent eligible work can proceed. When the parent clears, the worklist can
+revisit the session in the same pass. Only successful acknowledgement of the
+current entry releases its successor, which must still pass its own checks.
+Writes committed during replay enter the next pass.
+
+Replay checks the queued attempt and local owner before sending. Network waits
+stay outside Dexie. A separate abortable write transaction checks the local
+owner and matches the queue ID, table, action, original timestamp and canonical
+full payload again before deleting the accepted entry or recording a failure.
+A stale result changes nothing. Acknowledgement never copies an older upload
+back into the receipt, so an edit committed during upload survives.
+
+If a queued session has no local receipt for that owner, sync retains the
+evidence and reports `missing_local_session` through the Sessions warning.
+This check covers empty downloads and loss during upload. Sync neither
+reconstructs the receipt nor consumes the entry. Resolution requires explicit
+recovery.
+
+The shared Web Lock spans the request, local application and replay. A second
+runtime must wait for that cycle to finish before starting its pull. This
+prevents an earlier response from landing after another runtime acknowledges
+the upload. A new request after acknowledgement can still return stale data.
 
 ### Local provider-plan selection history
 
@@ -225,14 +261,16 @@ convergence remain outside these local guarantees. [ADR 012](./adr/012-provider-
 ### Retry and failure behavior
 
 Outbox processing derives parent dependencies from durable queue state and uses a
-fixed-point worklist: a charging-plan mutation waits for provider inserts, a
-selection mutation waits for plan inserts, and a plan-mode session waits for its
-plan and, when present, selection inserts. This applies to insert, update, and
-soft-delete upserts. A terminal parent keeps descendants blocked until explicit
-repair, while unrelated ready work continues. Retryable failures retain the
-entry and record retry count, last attempt, next eligible attempt, and the last
-error. Backoff starts at one minute and caps at fifteen minutes. A future runtime
-trigger—not a dedicated timer—starts the next eligible pass.
+fixed-point worklist. Charging plans wait for provider inserts, selections wait
+for provider and plan inserts, and plan-mode sessions wait for provider, plan
+and any referenced selection inserts. This applies to insert, update and
+soft-delete upserts. Terminal parents keep descendants blocked until repair.
+Recognized provider-name and charging-plan overlap conflicts permit independent
+work. Other terminal entries, including terminal sessions, stop the pass even
+when the entry itself is waiting. A new retryable failure also stops the pass
+and records the retry count, last attempt, next eligible attempt and last error.
+Backoff starts at one minute and caps at fifteen minutes. A future runtime
+trigger starts the next eligible pass. There is no dedicated retry timer.
 
 Database constraint failures are non-retryable. Sync distinguishes a same-name
 version conflict ("Tariff validity overlaps with an existing active version for

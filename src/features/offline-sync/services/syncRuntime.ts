@@ -6,9 +6,10 @@ import type {
 import { initialSync, processOutbox } from './syncEngine';
 import { runWithSyncExclusion, SyncExclusionUnavailableError } from './syncExclusion';
 
+/** The runtime passes one authenticated identity to both phases of a cycle. */
 export interface SyncEngineModule {
-  initialSync: (options?: { signal?: AbortSignal }) => Promise<InitialSyncResult>;
-  processOutbox: (options?: { signal?: AbortSignal }) => Promise<void>;
+  initialSync: typeof initialSync;
+  processOutbox: typeof processOutbox;
 }
 
 /** Stops a sync runtime and resolves after its active pass has quiesced. */
@@ -75,14 +76,17 @@ function createUniformHydrationSnapshot(
   };
 }
 
-let hydrationSnapshot = createUniformHydrationSnapshot('idle');
+const idleSnapshot = createUniformHydrationSnapshot('idle');
+let hydrationSnapshot = idleSnapshot;
+let hydrationOwner: string | undefined;
 
-function publishHydrationSnapshot(nextSnapshot: SyncRuntimeHydrationSnapshot): void {
+function publishHydrationSnapshot(nextSnapshot: SyncRuntimeHydrationSnapshot, userId: string | undefined): void {
   hydrationSnapshot = nextSnapshot;
+  hydrationOwner = userId;
   hydrationStateListeners.forEach((listener) => listener());
 }
 
-function publishInitialSyncResult(result: InitialSyncResult): void {
+function publishInitialSyncResult(result: InitialSyncResult, userId: string): void {
   const toRuntimeState = (outcome: InitialSyncResult[keyof InitialSyncResult]) => {
     return outcome.status === 'aborted' ? { status: 'idle' as const } : outcome;
   };
@@ -91,12 +95,13 @@ function publishInitialSyncResult(result: InitialSyncResult): void {
     providers: toRuntimeState(result.providers),
     charging_plans: toRuntimeState(result.charging_plans),
     sessions: toRuntimeState(result.sessions),
-  });
+  }, userId);
 }
 
 /** Returns the stable hydration snapshot used by React external-store consumers. */
-export function getSyncRuntimeHydrationSnapshot(): SyncRuntimeHydrationSnapshot {
-  return hydrationSnapshot;
+export function getSyncRuntimeHydrationSnapshot(userId: string | undefined): SyncRuntimeHydrationSnapshot {
+  // React can switch accounts before the previous pass releases the lock.
+  return hydrationOwner === userId ? hydrationSnapshot : idleSnapshot;
 }
 
 /** Subscribes to authenticated runtime hydration-state changes. */
@@ -153,10 +158,11 @@ export async function runSyncRuntimeExclusive<T>(callback: () => Promise<T>): Pr
  * active run at a time and coalesces overlapping triggers into one rerun.
  */
 export function startSyncRuntime(
-  options: { isAuthenticated: boolean },
+  options: { userId: string | undefined },
   deps: SyncRuntimeDeps = createDefaultSyncRuntimeDeps()
 ): DisposeSyncRuntime {
-  if (!options.isAuthenticated) {
+  const { userId } = options;
+  if (!userId) {
     return async () => undefined;
   }
 
@@ -177,17 +183,17 @@ export function startSyncRuntime(
       }
 
       if (!hasHydrated) {
-        publishHydrationSnapshot(createUniformHydrationSnapshot('loading'));
+        publishHydrationSnapshot(createUniformHydrationSnapshot('loading'), userId);
         try {
-          const result = await engineModule.initialSync({ signal: abortController.signal });
+          const result = await engineModule.initialSync({ userId, signal: abortController.signal });
           if (isDisposed) {
             return;
           }
-          publishInitialSyncResult(result);
+          publishInitialSyncResult(result, userId);
           hasHydrated = Object.values(result).every((outcome) => outcome.status === 'ready');
         } catch (error) {
           deps.logger.error('Initial sync failed:', error);
-          publishHydrationSnapshot(createUniformHydrationSnapshot('failed'));
+          if (!isDisposed) publishHydrationSnapshot(createUniformHydrationSnapshot('failed'), userId);
         }
       }
 
@@ -196,7 +202,19 @@ export function startSyncRuntime(
       }
 
       try {
-        await engineModule.processOutbox({ signal: abortController.signal });
+        await engineModule.processOutbox({
+          userId,
+          signal: abortController.signal,
+          onMissingSession: () => {
+            if (isDisposed) return;
+            // Replay can discover a lost receipt even after a successful pull.
+            hasHydrated = false;
+            publishHydrationSnapshot({
+              ...getSyncRuntimeHydrationSnapshot(userId),
+              sessions: { status: 'failed', failureKind: 'missing_local_session' },
+            }, userId);
+          },
+        });
       } catch (error) {
         deps.logger.error('Outbox processing failed:', error);
       }
@@ -209,7 +227,7 @@ export function startSyncRuntime(
         engineModule = await deps.loadSyncEngine();
       } catch (error) {
         deps.logger.error('Loading sync engine failed:', error);
-        publishHydrationSnapshot(createUniformHydrationSnapshot('failed'));
+        if (!isDisposed) publishHydrationSnapshot(createUniformHydrationSnapshot('failed'), userId);
         return;
       }
     }
@@ -295,7 +313,7 @@ export function startSyncRuntime(
       await pendingRun;
       activeRuntimeDisposers.delete(dispose);
       if (activeRuntimeDisposers.size === 0) {
-        publishHydrationSnapshot(createUniformHydrationSnapshot('idle'));
+        publishHydrationSnapshot(idleSnapshot, undefined);
       }
     })();
     return disposePromise;

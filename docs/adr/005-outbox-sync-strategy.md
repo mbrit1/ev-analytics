@@ -10,7 +10,7 @@ Accepted
 
 ## Last updated
 
-2026-09-03
+2026-12-14
 
 ## Context
 
@@ -32,7 +32,7 @@ Use Dexie as the local source for domain data and a transactional outbox for rem
 ### Authenticated sync runtime
 
 - Synchronization runs only while a user is authenticated.
-- On authenticated startup, the runtime performs initial hydration once and then processes the outbox.
+- On authenticated startup, the runtime attempts hydration and then processes the outbox even if hydration failed. Failed hydration and explicit retry requests cause another pull on a subsequent pass.
 - Browser `online` events and committed outbox insertions request another run.
 - Only one run may execute at a time. Triggers received during a run are coalesced into one subsequent pass.
 - Disposing the authenticated runtime removes its listeners, aborts later phases and local bookkeeping after asynchronous boundaries, and exposes a completion barrier that logout awaits before clearing Dexie.
@@ -40,21 +40,34 @@ Use Dexie as the local source for domain data and a transactional outbox for rem
 
 ### Initial hydration
 
-- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase and upserts them into Dexie.
+- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase. Providers and plans use primary-key upserts. Sessions follow the reconciliation rule below.
 - Hydration is additive: it does not clear local tables or pending outbox entries first.
 - A failed table pull is logged and does not prevent the remaining tables from hydrating.
 - `provider_plan_selections` are synchronized through the outbox but are not part of the current initial pull. Sessions preserve the selected plan and price snapshots required for historical display.
 
+### Session reconciliation
+
+A successful upload alone cannot protect an offline correction. If a stale
+download replaces the local receipt, the next edit can send the stale fields
+back to the server. Likewise, an older retry can undo a newer accepted edit.
+Keep the latest committed local receipt and preserve delivery order for each
+authenticated owner and session ID.
+
+- Validate and normalize the session response before one abortable Dexie transaction reads both `sessions` and `sync_outbox` and writes eligible receipts. Skip foreign rows, local ownership collisions and any ID with an owned session mutation pending replay or explicit recovery. This includes inserts, edits and tombstones in every retry state.
+- Keep network waits outside Dexie. Check the exact attempt and local owner before upload and again in the transaction applying its result. Match outbox ID, table, action, original timestamp and canonically serialized full payload. Ignore changed or removed attempts. A successful acknowledgement removes only that entry and never writes an upload back over a newer local edit.
+- Retain evidence if the local receipt is missing or belongs to someone else. Report `missing_local_session` through existing sync status even on an empty pull or if the receipt disappears during upload. Never reconstruct a receipt from a queued payload.
+- Hold the shared database lock from fetch through application and replay. A competing runtime must finish applying its earlier pull before another runtime can acknowledge a write. A fresh request after acknowledgement can still return old data.
+
 ### Outbox replay and failures
 
-- Ready items are considered oldest-first by their original timestamp.
-- Items whose `next_attempt_at` is still in the future are skipped so later ready work is not starved.
+- Each pass reads a snapshot of the durable outbox by original timestamp, breaking ties by outbox ID. For each owned session, only the first outstanding mutation may upload. After exact acknowledgement the next mutation can run in the same pass if eligible. It must satisfy its own retry and dependency checks. New writes enter a later pass.
+- Future `next_attempt_at` values and pending parent inserts hold all later mutations for that session. Independent eligible work can continue. A terminal session stops the pass until explicit resolution, even if an earlier mutation already holds that session.
 - A successful item is removed from the outbox only after Supabase accepts it.
-- Replay derives a durable dependency graph and runs a fixed-point worklist. Charging-plan mutations wait for provider inserts; selection mutations wait for plan inserts; and plan-mode sessions wait for their plan and, when present, selection inserts. This applies to inserts, updates, and soft-delete upserts. Terminal parents keep descendants blocked, while unrelated ready work continues.
+- Replay derives a durable dependency graph and runs a fixed-point worklist. Charging plans wait for provider inserts, selections wait for provider and plan inserts, and plan-mode sessions wait for provider, plan and any referenced selection inserts. This applies to inserts, updates and soft-delete upserts. Terminal parents keep descendants blocked.
 - Provider and tariff upserts are separate remote operations, so Supabase may temporarily contain the provider without its tariff. The recognized canonical provider-name `23505` conflict is terminal and never auto-rebinds. Its typed, explicit, authenticated local recovery path is defined by [ADR 010](./010-provider-conflict-reconciliation.md); generic or legacy terminal conflicts remain for explicit resolution.
 - Retryable failures remain queued with `retry_count`, `last_attempt_at`, `next_attempt_at`, and `last_error`. Retry delay grows exponentially from one minute and is capped at fifteen minutes.
 - A retryable failure stops the current pass because later writes may depend on it. A future runtime trigger starts another eligible pass; there is no dedicated wake-up timer for `next_attempt_at`.
-- Database check and exclusion-constraint failures are marked non-retryable with no next retry time. Charging-plan validity overlap conflicts are item-local and allow later ready items to continue; other failures stop the pass.
+- Database check and exclusion-constraint failures are marked non-retryable with no next retry time. Recognized charging-plan overlap and provider-name conflicts allow unrelated ready work to continue. Other terminal failures stop the pass.
 
 ## Consequences
 
