@@ -770,6 +770,9 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     options.onMissingSession?.();
   };
 
+  // The snapshot already excludes foreign sessions. IndexedDB orders equal
+  // timestamps by outbox ID. Keep every action in that order, even during backoff.
+  const sessionQueues = new Map<string, { entries: SyncOutbox[]; next: number }>();
   const pendingParentInsertCounts = new Map<string, number>();
   const pendingDescendantIdentityKeys = new Set<string>();
   const legacyProviderInsertIdentityKeys = new Set<string>();
@@ -803,6 +806,11 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     });
   };
   for (const item of items) {
+    if (item.table_name === 'sessions') {
+      const queue = sessionQueues.get(item.payload.id) ?? { entries: [], next: 0 };
+      queue.entries.push(item);
+      sessionQueues.set(item.payload.id, queue);
+    }
     for (const dependency of getOutboxDependencies(item)) {
       pendingDescendantIdentityKeys.add(getOutboxIdentityKey(dependency));
     }
@@ -828,6 +836,11 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
   const queuedItems = new Set(items);
   const finishedItems = new Set<SyncOutbox>();
   const waitersByIdentity = new Map<string, Set<SyncOutbox>>();
+  const reconsider = (item: SyncOutbox): void => {
+    if (finishedItems.has(item) || queuedItems.has(item)) return;
+    worklist.push(item);
+    queuedItems.add(item);
+  };
   const releaseInsertedIdentity = (insertedItem: SyncOutbox): void => {
     if (insertedItem.action !== 'INSERT') return;
     const identity = getOutboxIdentity(insertedItem);
@@ -844,12 +857,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     const waiters = waitersByIdentity.get(key);
     waitersByIdentity.delete(key);
     if (!waiters) return;
-    for (const waiter of waiters) {
-      if (!finishedItems.has(waiter) && !queuedItems.has(waiter)) {
-        worklist.push(waiter);
-        queuedItems.add(waiter);
-      }
-    }
+    for (const waiter of waiters) reconsider(waiter);
   };
   let worklistIndex = 0;
 
@@ -868,6 +876,10 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
       finishedItems.add(item);
       break;
     }
+    // Check terminal boundaries first, even for a successor waiting its turn.
+    const sessionQueue = item.table_name === 'sessions' ? sessionQueues.get(item.payload.id) : undefined;
+    if (sessionQueue && sessionQueue.entries[sessionQueue.next] !== item) continue;
+
     const identity = getOutboxIdentity(item);
     const identityKey = identity ? getOutboxIdentityKey(identity) : undefined;
     const blockedDependencyKeys = new Set<string>();
@@ -948,6 +960,13 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     }
 
     if (result.success) {
+      // Only a committed exact acknowledgement advances this session. A parent
+      // may have released its head after the successor's original worklist turn.
+      if (sessionQueue) {
+        sessionQueue.next += 1;
+        const successor = sessionQueue.entries[sessionQueue.next];
+        if (successor) reconsider(successor);
+      }
       const itemIdentity = getOutboxIdentity(item);
       const itemIdentityKey = itemIdentity ? getOutboxIdentityKey(itemIdentity) : undefined;
       const blockedEntries = itemIdentityKey

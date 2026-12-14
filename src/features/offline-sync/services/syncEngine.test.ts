@@ -3277,6 +3277,161 @@ describe('syncEngine', () => {
       return { select, upsert }
     }
 
+    it('holds Q2 behind a retry-delayed Q1 and drains both in order on the next eligible pass', async () => {
+      // Arrange: A failed full update enters real backoff before the second offline edit.
+      const seed = buildAdHocChargingSession({ notes: 'seed' })
+      await db.sessions.put(seed)
+      const { upsert } = mockSessions()
+      const remote = new Map<string, ChargingSession>([[seed.id, seed]])
+      const accepted: string[] = []
+      const queuedAtSend: SyncOutbox[][] = []
+      upsert.mockResolvedValueOnce({ error: { message: 'offline' } }).mockImplementation(async row => {
+        accepted.push(row.notes!)
+        remote.set(row.id, structuredClone(row))
+        if (row.id === seed.id) queuedAtSend.push(await db.sync_outbox.toArray())
+        return { error: null }
+      })
+      await updateSession({ ...seed, notes: 'Q1' })
+      await processOutbox({ now: () => now })
+      const retryAt = new Date(now.getTime() + 60_000)
+      const [q1] = await db.sync_outbox.toArray()
+      expect(q1).toMatchObject({
+        action: 'UPDATE', retry_count: 1, last_attempt_at: now, next_attempt_at: retryAt, last_error: 'offline',
+      })
+      await updateSession({ ...seed, notes: 'Q2', odometer_km: 28000 })
+      const [, q2] = await db.sync_outbox.toArray()
+      expect(q2).toMatchObject({ action: 'UPDATE', retry_count: 0, next_attempt_at: undefined })
+      await saveSession(buildAdHocChargingSession({ id: 'independent', notes: 'independent' }))
+
+      // Act: Capture both passes before asserting so an out-of-order retry is observable.
+      await processOutbox({ now: () => new Date(retryAt.getTime() - 1) })
+      const waiting = await db.sync_outbox.toArray()
+      const beforeRetry = remote.get(seed.id)
+      const acceptedBeforeRetry = [...accepted]
+      await processOutbox({ now: () => retryAt })
+
+      // Assert: Only independent work progressed during backoff. Each exact attempt
+      // was still queued at send, and only Q2 was left when its turn arrived.
+      expect({
+        acceptedBeforeRetry, beforeRetry: beforeRetry?.notes, accepted,
+        finalNote: remote.get(seed.id)?.notes, finalKm: remote.get(seed.id)?.odometer_km,
+      }).toEqual({
+        acceptedBeforeRetry: ['independent'], beforeRetry: 'seed', accepted: ['independent', 'Q1', 'Q2'],
+        finalNote: 'Q2', finalKm: 28000,
+      })
+      expect(waiting).toStrictEqual([q1, q2])
+      expect(queuedAtSend).toStrictEqual([[q1, q2], [q2]])
+      expect(await db.sync_outbox.count()).toBe(0)
+      expect(await db.sessions.get(seed.id)).toStrictEqual(q2.payload)
+      expect(remote.get(seed.id)).toEqual({ ...q2.payload, pricing_context: undefined })
+    })
+
+    it('holds Q2 and a delete behind a selection-blocked Q1 even when only Q1 needs the selection', async () => {
+      // Arrange: Tied queue timestamps put the parent after its child. Q2 drops the selection.
+      const selection = buildProviderPlanSelection()
+      const first = buildChargingSession({ plan_selection_id: selection.id, notes: 'Q1' })
+      const second = buildChargingSession({ plan_selection_id: null, notes: 'Q2' })
+      const tombstone = { ...second, deleted_at: now }
+      const independent = buildAdHocChargingSession({ id: 'independent' })
+      await queueWithLocalSessions([
+        { table_name: 'sessions', action: 'INSERT', payload: first, timestamp: now },
+        { table_name: 'sessions', action: 'UPDATE', payload: second, timestamp: now },
+        { table_name: 'sessions', action: 'DELETE', payload: tombstone, timestamp: now },
+        { table_name: 'provider_plan_selections', action: 'INSERT', payload: selection, timestamp: now, ...delayed },
+        { table_name: 'sessions', action: 'INSERT', payload: independent, timestamp: now },
+      ])
+      const [q1, q2, deletion, parent] = await db.sync_outbox.toArray()
+      const uploads: string[] = []
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        upsert: async (row: { id: string, notes?: string, deleted_at?: Date }) => {
+          uploads.push(`${table}:${row.deleted_at ? 'delete' : row.notes ?? row.id}`)
+          return { error: null }
+        },
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act: Only the independent insert can run until the parent becomes eligible.
+      await processOutbox({ now: () => now })
+      expect(uploads).toEqual(['charging_sessions:independent'])
+      expect(await db.sync_outbox.toArray()).toStrictEqual([q1, q2, deletion, parent])
+      await processOutbox({ now: () => delayed.next_attempt_at })
+
+      // Assert: The worklist revisits all three children in queue-ID order in this pass.
+      expect(uploads).toEqual([
+        'charging_sessions:independent', `provider_plan_selections:${selection.id}`,
+        'charging_sessions:Q1', 'charging_sessions:Q2', 'charging_sessions:delete',
+      ])
+      expect(await db.sync_outbox.count()).toBe(0)
+      expect(await db.sessions.get(first.id)).toStrictEqual(tombstone)
+    })
+
+    it.each(['before send', 'success', 'failure', 'removal'])(
+      'holds Q2 when Q1 no longer matches the exact attempt (%s)', async (change) => {
+        // Arrange: Change the older attempt before send or while its reply is outstanding.
+        const first = buildAdHocChargingSession({ notes: 'Q1' })
+        const second = { ...first, notes: 'Q2' }
+        const independent = buildAdHocChargingSession({ id: 'independent' })
+        await queueWithLocalSessions([
+          { table_name: 'sessions', action: 'INSERT', payload: independent, timestamp: now },
+          { table_name: 'sessions', action: 'UPDATE', payload: first, timestamp: now },
+          { table_name: 'sessions', action: 'UPDATE', payload: second, timestamp: now },
+        ])
+        const [, q1, q2] = await db.sync_outbox.toArray()
+        const replacement = { ...q1, payload: { ...first, notes: 'replacement' } }
+        const { upsert } = mockSessions()
+        upsert.mockImplementation(async row => {
+          if (row.id === independent.id && change === 'before send') await db.sync_outbox.put(replacement)
+          if (row.notes === 'Q1') {
+            if (change === 'removal') await db.sync_outbox.delete(q1.id!)
+            else await db.sync_outbox.put(replacement)
+          }
+          return { error: row.notes === 'Q1' && change === 'failure' ? { message: 'offline' } : null }
+        })
+
+        // Act: No stale success or failure can release Q2 from this pass's snapshot.
+        await processOutbox()
+
+        // Assert: A later pass rebuilds the order from the remaining durable entries.
+        expect(upsert.mock.calls.map(([row]) => row.id)).toEqual(
+          change === 'before send' ? [independent.id] : [independent.id, first.id],
+        )
+        expect(await db.sync_outbox.toArray()).toStrictEqual(change === 'removal' ? [q2] : [replacement, q2])
+        upsert.mockClear()
+        await processOutbox()
+        expect(upsert.mock.calls.map(([row]) => row.notes)).toEqual(
+          change === 'removal' ? ['Q2'] : ['replacement', 'Q2'],
+        )
+        expect(await db.sync_outbox.count()).toBe(0)
+      },
+    )
+
+    it.each(['Q1', 'Q2'])('keeps a terminal %s as a pass boundary even behind a delay', async terminal => {
+      // Arrange: A terminal session stops all later work, even if its predecessor must wait.
+      const first = buildAdHocChargingSession({ notes: 'Q1' })
+      const second = { ...first, notes: 'Q2' }
+      const failure = { retry_count: 1, last_attempt_at: now, last_error: 'terminal' }
+      await queueWithLocalSessions([
+        { table_name: 'sessions', action: 'UPDATE', payload: first, timestamp: now,
+          ...(terminal === 'Q1' ? failure : delayed) },
+        { table_name: 'sessions', action: 'UPDATE', payload: second, timestamp: now,
+          ...(terminal === 'Q2' ? failure : {}) },
+        { table_name: 'providers', action: 'INSERT', payload: buildProvider(), timestamp: now },
+      ])
+      const queue = await db.sync_outbox.toArray()
+      const { upsert } = mockSessions([first])
+
+      // Act: Retry and a fresh pull cannot bypass the persisted terminal entry.
+      await initialSync()
+      vi.mocked(supabase.from).mockClear()
+      await processOutbox({ now: () => now })
+      await processOutbox({ now: () => now })
+
+      // Assert: Neither session nor provider work crossed the boundary.
+      expect(supabase.from).not.toHaveBeenCalled()
+      expect(upsert).not.toHaveBeenCalled()
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+      expect(await db.sessions.get(first.id)).toStrictEqual(second)
+    })
+
     it('keeps a save committed during fetch, then acknowledges only Q1 after a second save during upload', async () => {
       // Arrange: Start the pull before either local correction exists.
       const seed = buildAdHocChargingSession({ notes: 'old' })
@@ -3401,6 +3556,12 @@ describe('syncEngine', () => {
       expect(await db.sessions.get(foreign.id)).toStrictEqual(foreign)
       expect(await db.sessions.get('foreign-download')).toBeUndefined()
       expect(upsert).not.toHaveBeenCalled()
+      expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
+
+      // Neither the foreign session nor the delayed provider is a predecessor of this update.
+      await updateSession({ ...owned, notes: 'owned edit' })
+      await processOutbox({ now: () => now })
+      expect(upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: owned.id, notes: 'owned edit' }))
       expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
     })
 

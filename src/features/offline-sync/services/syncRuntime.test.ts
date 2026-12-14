@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
-import { prepareSession, saveSession, type ChargingSession } from '../../charging-sessions';
+import { prepareSession, saveSession, updateSession, type ChargingSession } from '../../charging-sessions';
 import { supabase } from '../../../infra/supabase';
 import { useSyncStatus } from '../hooks/useSyncStatus';
 import { initialSync, processOutbox } from './syncEngine';
@@ -800,6 +800,45 @@ describe('syncRuntime', () => {
       const { deps } = createDeps({ initialSync, processOutbox: replay });
       return { deps, replay };
     }
+
+    it('keeps a delayed insert ahead of an edit through startup and a later online trigger', async () => {
+      // Arrange: Q1 is still in backoff when startup sees both local writes and a stale pull.
+      const retryAt = new Date('2026-06-02');
+      let clock = new Date('2026-06-01');
+      await db.sync_outbox.toCollection().modify({
+        retry_count: 1, last_attempt_at: clock, next_attempt_at: retryAt, last_error: 'offline',
+      });
+      await updateSession({ ...receipt, notes: 'corrected' });
+      const queue = await db.sync_outbox.toArray();
+      const select = vi.fn(async () => ({ data: [{ ...receipt, notes: 'stale' }], error: null }));
+      const uploaded: Array<string | undefined> = [];
+      const { deps, replay } = realEngine(select, async row => {
+        uploaded.push(row.notes);
+        return { error: null };
+      });
+      replay.mockImplementation(options => processOutbox({ ...options, now: () => clock }));
+
+      // Act: Startup cannot acknowledge the newer edit while the insert is ineligible.
+      const dispose = startSyncRuntime(owner, deps);
+      try {
+        await vi.waitFor(() => expect(replay).toHaveBeenCalledOnce());
+        await replay.mock.results[0].value;
+        expect(uploaded).toEqual([]);
+        expect(await db.sync_outbox.toArray()).toStrictEqual(queue);
+        clock = retryAt;
+        triggerOnline?.();
+        await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
+        await replay.mock.results[1].value;
+
+        // Assert: One replay-only trigger suffices to drain the ordered pair.
+        expect(select).toHaveBeenCalledOnce();
+        expect(uploaded).toEqual(['local', 'corrected']);
+        expect(await db.sync_outbox.count()).toBe(0);
+        expect(await db.sessions.get(receipt.id)).toStrictEqual(queue[1].payload);
+      } finally {
+        await dispose();
+      }
+    });
 
     it('holds a competing startup until the first pull, application and exact acknowledgement finish', async () => {
       // Arrange: Capture the stale response at request time and hold both network waits.
