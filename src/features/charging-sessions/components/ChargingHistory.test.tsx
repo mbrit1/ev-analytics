@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { ChargingHistory } from './ChargingHistory';
 import { db, type ChargingSession } from '../../../infra/db';
 import { saveSession } from '../services/sessionService';
+import * as sessionService from '../services/sessionService';
 import { formatCurrency, formatKwh } from '../../../shared/lib';
 
 vi.mock('../../auth', () => ({
@@ -83,11 +84,190 @@ describe('ChargingHistory', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
       value: originalScrollIntoView,
     });
     vi.stubGlobal('scrollTo', originalScrollTo);
+  });
+
+  it('retries a failed local history read after ready hydration and focuses the recovered row', async () => {
+    // Arrange: A saved receipt exists, but its first owner-scoped read fails.
+    await db.sessions.add(buildSession('saved', '2026-05-30T10:00:00.000Z'));
+    const read = vi.spyOn(sessionService, 'getSessions').mockRejectedValueOnce(new Error('private diagnostic'));
+    const onRetryHydration = vi.fn();
+    const user = userEvent.setup();
+
+    // Act: Let the local query settle after successful hydration.
+    render(
+      <ChargingHistory
+        hydrationState={{ status: 'ready' }}
+        onRetryHydration={onRetryHydration}
+        onSelectSession={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+
+    // Assert: Failure must never invite the owner to record a first session.
+    expect(screen.queryByText('No Sessions Yet')).not.toBeInTheDocument();
+    expect(screen.queryByText(/log your first session/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Charging history couldn’t be loaded.');
+    await user.tab();
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('button', { name: /Edit session Tesla/ })).toHaveFocus();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(onRetryHydration).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus through loading and a repeated failure, then focuses confirmed empty history', async () => {
+    // Arrange: Delay the retry so its pending state is observable.
+    const user = userEvent.setup();
+    let rejectRead!: (error: Error) => void;
+    const pending = new Promise<ChargingSession[]>((_, reject) => { rejectRead = reject; });
+    vi.spyOn(sessionService, 'getSessions')
+      .mockRejectedValueOnce(new Error('Read failed'))
+      .mockReturnValueOnce(pending);
+    render(<ChargingHistory hydrationState={{ status: 'ready' }} />);
+    await screen.findByRole('alert');
+
+    // Act: Retry with the keyboard while the local read is still unavailable.
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('status')).toHaveFocus();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Sessions Yet')).not.toBeInTheDocument();
+    await act(async () => rejectRead(new Error('Still unavailable')));
+
+    // Assert: The live retry is focused, and only the next successful read confirms zero.
+    expect(await screen.findByRole('button', { name: 'Try again' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { name: 'No Sessions Yet' })).toHaveFocus();
+  });
+
+  it.each([
+    undefined,
+    { type: 'session', sessionId: 'saved' },
+    { type: 'position', scrollY: 640, focusSessionId: 'saved' },
+  ] as const)('does not reclaim focus if the user leaves during a retry with restoration %j', async (restorationRequest) => {
+    // Arrange: An independent action remains available while reading history.
+    const user = userEvent.setup();
+    const onRestorationComplete = vi.fn();
+    let resolveRead!: (sessions: ChargingSession[]) => void;
+    const pending = new Promise<ChargingSession[]>((resolve) => { resolveRead = resolve; });
+    vi.spyOn(sessionService, 'getSessions')
+      .mockRejectedValueOnce(new Error('Read failed'))
+      .mockReturnValueOnce(pending);
+    render(
+      <>
+        <button>Add Session</button>
+        <ChargingHistory
+          onSelectSession={vi.fn()}
+          restorationRequest={restorationRequest}
+          onRestorationComplete={onRestorationComplete}
+        />
+      </>,
+      { reactStrictMode: true },
+    );
+
+    // Act: Move away from the focused loading status before the rows return.
+    await screen.findByRole('alert');
+    await user.tab();
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('status')).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Add Session' })).toHaveFocus();
+    scrollIntoViewMock.mockClear();
+    await act(async () => resolveRead([buildSession('saved', '2026-05-30T10:00:00.000Z')]));
+
+    // Assert: Recovery does not interrupt the next action.
+    expect(await screen.findByRole('button', { name: /Edit session Tesla/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Session' })).toHaveFocus();
+    expect(scrollToMock).not.toHaveBeenCalled();
+    expect(scrollIntoViewMock).not.toHaveBeenCalled();
+    expect(onRestorationComplete).toHaveBeenCalledTimes(restorationRequest ? 1 : 0);
+  });
+
+  it.each(['session', 'position'] as const)('honors pending %s restoration when focus stays through retry', async (type) => {
+    // Arrange: The form targeted an older receipt, not the first recovered card.
+    const user = userEvent.setup();
+    const onRestorationComplete = vi.fn();
+    const focusedCards: string[] = [];
+    await db.sessions.bulkAdd([
+      buildSession('newest', '2026-05-31T10:00:00.000Z'),
+      buildSession('saved', '2026-05-30T10:00:00.000Z', { provider_name_snapshot: 'Ionity' }),
+    ]);
+    vi.spyOn(sessionService, 'getSessions').mockRejectedValueOnce(new Error('Read failed'));
+    render(
+      <div onFocus={({ target }) => {
+        if (target.dataset.sessionId) focusedCards.push(target.dataset.sessionId);
+      }}>
+        <ChargingHistory
+          onSelectSession={vi.fn()}
+          restorationRequest={type === 'session'
+            ? { type, sessionId: 'saved' }
+            : { type, scrollY: 640, focusSessionId: 'saved' }}
+          onRestorationComplete={onRestorationComplete}
+        />
+      </div>
+    );
+
+    // Act: Retry without leaving the loading status.
+    await screen.findByRole('alert');
+    await user.tab();
+    await user.keyboard('{Enter}');
+
+    // Assert: The original form target and saved position still take precedence.
+    expect(await screen.findByRole('button', { name: /Edit session Ionity/ })).toHaveFocus();
+    expect(focusedCards).toEqual(['saved']);
+    expect(onRestorationComplete).toHaveBeenCalledTimes(1);
+    if (type === 'position') expect(scrollToMock).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
+  });
+
+  it('keeps rows editable without claiming upload success when only the pending lookup fails', async () => {
+    // Arrange: The owner-scoped session read succeeds independently of the outbox.
+    const user = userEvent.setup();
+    const onSelectSession = vi.fn();
+    const session = buildSession('saved', '2026-05-30T10:00:00.000Z');
+    await db.sessions.add(session);
+    const pendingLookup = vi.spyOn(db.sync_outbox, 'where').mockImplementation(() => {
+      throw new Error('Pending lookup failed');
+    });
+
+    // Act: Open the readable receipt.
+    render(<ChargingHistory onSelectSession={onSelectSession} />);
+    await user.click(await screen.findByRole('button', { name: /Edit session Tesla/ }));
+
+    // Assert: History does not infer a successful upload or hide the local row.
+    expect(pendingLookup).toHaveBeenCalled();
+    expect(onSelectSession).toHaveBeenCalledWith(session);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/synced/i)).not.toBeInTheDocument();
+  });
+
+  it('preserves the dedicated missing-receipt warning when the local read also fails', async () => {
+    // Arrange: A missing receipt with queued changes requires its existing recovery path.
+    vi.spyOn(sessionService, 'getSessions').mockRejectedValueOnce(new Error('Read failed'));
+    const onRetryHydration = vi.fn();
+    const user = userEvent.setup();
+    render(<ChargingHistory
+      hydrationState={{ status: 'failed', failureKind: 'missing_local_session' }}
+      onRetryHydration={onRetryHydration}
+    />);
+
+    // Act: Use the existing receipt recovery action.
+    const alert = await screen.findByRole('alert');
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+
+    // Assert: The warning remains specific and the recovery request is unchanged.
+    expect(alert).toHaveTextContent('A session needs recovery');
+    expect(alert).toHaveTextContent('pending changes are still in the sync queue');
+    expect(onRetryHydration).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the empty state unchanged when there are no sessions', async () => {
