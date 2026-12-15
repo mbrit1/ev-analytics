@@ -32,7 +32,8 @@ Use Dexie as the local source for domain data and a transactional outbox for rem
 ### Authenticated sync runtime
 
 - Synchronization runs only while a user is authenticated.
-- On authenticated startup, the runtime attempts hydration and then processes the outbox even if hydration failed. Failed hydration and explicit retry requests cause another pull on a subsequent pass.
+- On authenticated startup, the runtime attempts hydration and then processes the outbox even if hydration failed.
+- An explicit retry requests a sync pass. After successful hydration, the runtime can replay queued writes without another download. If hydration fails or replay detects a missing local session receipt, the next pass repeats the pull.
 - Browser `online` events and committed outbox insertions request another run.
 - Only one run may execute at a time. Triggers received during a run are coalesced into one subsequent pass.
 - Disposing the authenticated runtime removes its listeners, aborts later phases and local bookkeeping after asynchronous boundaries, and exposes a completion barrier that logout awaits before clearing Dexie.
