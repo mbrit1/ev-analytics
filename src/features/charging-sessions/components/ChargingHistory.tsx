@@ -85,11 +85,16 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
   hydrationState = { status: 'ready' },
   onRetryHydration,
 }) => {
-  const { sessions, isLoading } = useSessions();
+  const { sessions, isLoading, error, retry } = useSessions();
   const sessionCardRefs = React.useRef(new Map<string, HTMLElement>());
+  const resultHeadingRef = React.useRef<HTMLHeadingElement>(null);
+  const retryButtonRef = React.useRef<HTMLButtonElement>(null);
+  const loadingStatusRef = React.useRef<HTMLDivElement>(null);
+  const followRetryFocus = React.useRef(false);
   const activeImplicitRestorationKeyRef = React.useRef<string | null>(null);
   const completedExplicitRestorationKeysRef = React.useRef(new Set<string>());
   const monthGroups = groupSessionsByMonth(sessions);
+
   const implicitRestorationKey = restorationRequest == null
     ? null
     : String(
@@ -101,28 +106,54 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
     ? null
     : String(restorationRequest.requestKey);
 
+  const hasPendingRestoration = React.useCallback(() => (
+    explicitRestorationKey != null
+      ? !completedExplicitRestorationKeysRef.current.has(explicitRestorationKey)
+      : implicitRestorationKey != null && activeImplicitRestorationKeyRef.current !== implicitRestorationKey
+  ), [explicitRestorationKey, implicitRestorationKey]);
+
+  const completeRestoration = React.useCallback(() => {
+    if (explicitRestorationKey != null) {
+      completedExplicitRestorationKeysRef.current.add(explicitRestorationKey);
+    } else {
+      activeImplicitRestorationKeyRef.current = implicitRestorationKey;
+    }
+    onRestorationComplete?.();
+  }, [explicitRestorationKey, implicitRestorationKey, onRestorationComplete]);
+
+  React.useLayoutEffect(() => {
+    if (!followRetryFocus.current) return;
+    const status = loadingStatusRef.current;
+    if (status != null) {
+      if (document.activeElement !== status) {
+        status.focus({ preventScroll: true });
+        status.scrollIntoView({ block: 'center', behavior: 'auto' });
+      }
+      return;
+    }
+
+    followRetryFocus.current = false;
+    // Let the form restore its own card without first focusing the newest one.
+    const requestedId = restorationRequest?.type === 'session'
+      ? restorationRequest.sessionId
+      : restorationRequest?.focusSessionId;
+    if (requestedId != null && hasPendingRestoration() && sessionCardRefs.current.has(requestedId)) return;
+
+    const firstSessionId = monthGroups[0]?.sessions[0]?.id;
+    const target = retryButtonRef.current ?? resultHeadingRef.current
+      ?? (firstSessionId != null ? sessionCardRefs.current.get(firstSessionId) : null);
+    if (target == null) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center', behavior: 'auto' });
+  });
+
   React.useEffect(() => {
     if (restorationRequest == null) {
       activeImplicitRestorationKeyRef.current = null;
       return;
     }
 
-    if (
-      explicitRestorationKey != null
-      && completedExplicitRestorationKeysRef.current.has(explicitRestorationKey)
-    ) {
-      return;
-    }
-
-    if (
-      explicitRestorationKey == null
-      && implicitRestorationKey != null
-      && activeImplicitRestorationKeyRef.current === implicitRestorationKey
-    ) {
-      return;
-    }
-
-    if (isLoading) {
+    if (isLoading || !hasPendingRestoration()) {
       return;
     }
 
@@ -141,12 +172,7 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
         focusTarget.focus({ preventScroll: true });
       }
 
-      if (explicitRestorationKey != null) {
-        completedExplicitRestorationKeysRef.current.add(explicitRestorationKey);
-      } else {
-        activeImplicitRestorationKeyRef.current = implicitRestorationKey;
-      }
-      onRestorationComplete?.();
+      completeRestoration();
       return;
     }
 
@@ -168,20 +194,51 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
       sessionCard.focus({ preventScroll: true });
     }
 
-    if (explicitRestorationKey != null) {
-      completedExplicitRestorationKeysRef.current.add(explicitRestorationKey);
-    } else {
-      activeImplicitRestorationKeyRef.current = implicitRestorationKey;
-    }
-    onRestorationComplete?.();
-  }, [explicitRestorationKey, implicitRestorationKey, isLoading, onRestorationComplete, restorationRequest, sessions]);
+    completeRestoration();
+  }, [completeRestoration, hasPendingRestoration, isLoading, restorationRequest, sessions]);
 
-  if (
-    isLoading
-    || (sessions.length === 0 && (hydrationState.status === 'idle' || hydrationState.status === 'loading'))
-  ) {
+  const needsRecovery = hydrationState.status === 'failed'
+    && hydrationState.failureKind === 'missing_local_session';
+  const recoveryTitle = 'A session needs recovery';
+  const recoveryMessage = 'The receipt is missing from this device. Its pending changes are still in the sync queue.';
+
+  if (error != null && !needsRecovery) {
     return (
-      <div role="status" aria-live="polite" className="flex items-center justify-center px-[min(3rem,14%)] py-12">
+      <Slab role="alert" padding="none" className="wrap-anywhere px-[min(1.5rem,8%)] py-4 text-center">
+        <h2 className="text-base font-bold text-(--feedback-error-foreground)">
+          Charging history couldn’t be loaded.
+        </h2>
+        <button
+          ref={retryButtonRef}
+          type="button"
+          onClick={(event) => {
+            followRetryFocus.current = document.activeElement === event.currentTarget;
+            retry();
+          }}
+          onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
+          className="mt-3 min-h-[44px] max-w-full rounded-xl border border-slab-border px-4 py-2 text-sm font-semibold text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-md:scroll-mb-[var(--mobile-content-clearance-dock-only)]"
+        >
+          Try again
+        </button>
+      </Slab>
+    );
+  }
+
+  if (isLoading || (sessions.length === 0 && (hydrationState.status === 'idle' || hydrationState.status === 'loading'))) {
+    return (
+      <div
+        ref={loadingStatusRef}
+        tabIndex={-1}
+        onBlur={(event) => {
+          // A new focus choice supersedes the pending form's focus and scroll.
+          if (!followRetryFocus.current || event.relatedTarget == null) return;
+          followRetryFocus.current = false;
+          if (hasPendingRestoration()) completeRestoration();
+        }}
+        role="status"
+        aria-live="polite"
+        className="flex items-center justify-center px-[min(3rem,14%)] py-12 focus-visible:outline-2 focus-visible:outline-accent"
+      >
         <span className="sr-only">Loading charging sessions</span>
         <div className="animate-pulse motion-reduce:animate-none flex w-full max-w-32 flex-col items-center gap-4">
           <div aria-hidden="true" className="w-12 h-12 bg-slate-200 rounded-full"></div>
@@ -191,16 +248,11 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
     );
   }
 
-  const needsRecovery = hydrationState.status === 'failed'
-    && hydrationState.failureKind === 'missing_local_session';
-  const recoveryTitle = 'A session needs recovery';
-  const recoveryMessage = 'The receipt is missing from this device. Its pending changes are still in the sync queue.';
-
   if (sessions.length === 0 && hydrationState.status === 'failed') {
     return (
       <Slab role="alert" padding="none" className="break-words px-[min(3rem,14%)] py-12 text-center">
         <CircleAlert className="mx-auto mb-4 h-12 w-12 text-red-500" />
-        <h2 className="mb-2 text-xl font-bold text-primary">
+        <h2 ref={resultHeadingRef} tabIndex={-1} className="mb-2 text-xl font-bold text-primary">
           {needsRecovery ? recoveryTitle : 'Sessions couldn’t be loaded'}
         </h2>
         <p className="mx-auto max-w-xl text-slab-secondary">
@@ -220,11 +272,11 @@ export const ChargingHistory: React.FC<ChargingHistoryProps> = ({
     );
   }
 
-  if (sessions.length === 0) {
+  if (sessions.length === 0 && hydrationState.status === 'ready') {
     return (
       <Slab padding="none" className="break-words px-[min(3rem,14%)] py-12 text-center">
         <Info className="w-12 h-12 text-secondary/30 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-primary mb-2">No Sessions Yet</h2>
+        <h2 ref={resultHeadingRef} tabIndex={-1} className="text-xl font-bold text-primary mb-2">No Sessions Yet</h2>
         <p className="text-slab-secondary">Your charging history will appear here once you log your first session.</p>
       </Slab>
     );
