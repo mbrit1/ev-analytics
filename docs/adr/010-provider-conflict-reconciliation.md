@@ -4,9 +4,14 @@
 
 Accepted and implemented.
 
+[ADR 013](./013-local-data-ownership-and-safe-sign-out.md#partial-supersession)
+partially supersedes the v6 compatibility assumption and automatic resumption
+after recovery for the protected ledger. Those changes are pending.
+Reconciliation and its atomic evidence requirements remain in force.
+
 ## Date
 
-2026-08-23; amended 2026-08-26 and 2026-09-03
+2026-08-23, amended 2026-08-26, 2026-09-03 and 2026-12-16
 
 ## Context
 
