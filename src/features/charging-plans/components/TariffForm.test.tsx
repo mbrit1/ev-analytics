@@ -964,4 +964,64 @@ describe('TariffForm', () => {
       })
     );
   });
+
+  it('shows the end date as fixed text when a version follows and submits it unchanged', async () => {
+    // Arrange: Edit a promotion whose following prices start on 1 January 2027.
+    render(
+      <TariffForm
+        mode="edit"
+        isDirectlyFollowed
+        onSubmit={mockOnSubmit}
+        onCancel={mockOnCancel}
+        initialValues={{
+          id: 'plan-1',
+          provider_id: 'p1',
+          name: 'Lidl',
+          valid_from: new Date('2026-12-01T00:00:00.000Z'),
+          valid_to: new Date('2027-01-01T00:00:00.000Z'),
+          ac_price_per_kwh: 39,
+        }}
+      />
+    );
+
+    // Act: Save without touching validity.
+    fireEvent.click(screen.getByRole('button', { name: /save tariff/i }));
+
+    // Assert: The last day is text rather than a picker, and the boundary is preserved.
+    expect(screen.getByText('31 Dec 2026')).toBeInTheDocument();
+    expect(screen.getByText('Upcoming prices start the day after.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /valid to/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: 'update_current',
+        plan: expect.objectContaining({ valid_to: new Date('2027-01-01T00:00:00.000Z') }),
+      })
+    ));
+  });
+
+  it('offers the end date picker again once Valid From moves to a new version', async () => {
+    // Arrange: Edit prices whose end date is fixed by the following version.
+    render(
+      <TariffForm
+        mode="edit"
+        isDirectlyFollowed
+        onSubmit={mockOnSubmit}
+        onCancel={mockOnCancel}
+        initialValues={{
+          id: 'plan-1',
+          provider_id: 'p1',
+          name: 'Lidl',
+          valid_from: new Date('2026-12-01T00:00:00.000Z'),
+          valid_to: new Date('2027-01-01T00:00:00.000Z'),
+        }}
+      />
+    );
+
+    // Act: Start a later version instead.
+    pickDate(/valid from/i, '2027-02-01');
+
+    // Assert: The inherited end date can be changed or cleared.
+    expect(screen.getByRole('button', { name: /valid to/i })).toBeInTheDocument();
+    expect(screen.queryByText('Upcoming prices start the day after.')).not.toBeInTheDocument();
+  });
 });

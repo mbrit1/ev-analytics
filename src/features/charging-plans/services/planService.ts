@@ -734,6 +734,32 @@ export async function scheduleTemporaryPromotion(
   });
 }
 
+/**
+ * A changed end date must still meet the next version, so editing one version
+ * never opens a gap or overlap. An unchanged end date always passes, which keeps
+ * prices editable on timelines that are already broken.
+ */
+function assertEndDateKeepsBoundary(
+  versions: readonly ChargingPlan[],
+  edited: ChargingPlan,
+  validTo: Date | null,
+): void {
+  const nextVersion = versions.find((version) => version.valid_from.getTime() > edited.valid_from.getTime());
+  const endTime = validTo?.getTime() ?? null;
+
+  if (
+    !nextVersion
+    || endTime === (edited.valid_to?.getTime() ?? null)
+    || endTime === nextVersion.valid_from.getTime()
+  ) {
+    return;
+  }
+
+  throw new Error(
+    `Upcoming prices start on ${formatLongDisplayDate(nextVersion.valid_from)}. Keep Valid to as it is, or set it to ${formatLongDisplayDate(addUtcDays(nextVersion.valid_from, -1))}.`
+  );
+}
+
 export async function updateCurrentTariffVersion(
   input: UpdateCurrentTariffVersionInput
 ): Promise<void> {
@@ -765,15 +791,12 @@ export async function updateCurrentTariffVersion(
       )).filter((version) => !sourceVersions.some((source) => source.id === version.id))
     );
 
-    assertNoLogicalIdentityOverlap(
-      sourceVersions,
-      destinationVersions,
-      { providerId: input.providerId, name: input.nextName }
-    );
-
     const now = new Date();
     const nextName = trimPlanName(input.nextName);
     const shouldUpdateValidTo = Object.prototype.hasOwnProperty.call(input, 'validTo');
+    if (shouldUpdateValidTo) {
+      assertEndDateKeepsBoundary(sourceVersions, currentVersion, input.validTo ?? null);
+    }
     const updatedVersions = sourceVersions.map((version) => {
       if (version.id !== currentVersion.id) {
         return {
@@ -804,6 +827,11 @@ export async function updateCurrentTariffVersion(
     });
 
     updatedVersions.forEach(validatePlan);
+    assertNoLogicalIdentityOverlap(
+      updatedVersions,
+      destinationVersions,
+      { providerId: input.providerId, name: input.nextName }
+    );
     const providerVersions = await loadProviderVersionsFromTable(
       db.charging_plans,
       input.userId,

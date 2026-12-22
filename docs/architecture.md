@@ -334,6 +334,11 @@ every other version unchanged, and queues one plan update. It is rejected when
 the version has started or differs from the row the user opened. Prices already
 recorded on charging sessions do not change.
 
+Editing the current version can set or clear its end date only while no other
+version follows. Otherwise a changed end date must equal the next version's
+start, and the form shows the date as fixed text when that version follows
+directly. An unchanged end date is always accepted.
+
 Retirement is an atomic local mutation of one logical tariff. The service
 re-reads the user-owned timeline, compares it with the confirmation snapshot,
 and validates the effective current version, non-extending UTC boundary, and
