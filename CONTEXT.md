@@ -1,0 +1,27 @@
+# EV Analytics
+
+EV Analytics records charging sessions and the prices that apply to them, so one driver can understand what charging costs.
+
+## Language
+
+### Tariffs
+
+**Tariff**:
+A provider's named charging plan. It remains the same tariff when its prices change.
+_Avoid_: Logical tariff, profile
+
+**Tariff version**:
+One set of prices and fees that a tariff has for one continuous period.
+_Avoid_: Scheduled tariff, successor, update
+
+**Current prices**:
+The tariff version that applies today.
+_Avoid_: Current tariff, baseline
+
+**Upcoming prices**:
+A tariff version that starts after today.
+_Avoid_: Scheduled tariff, scheduled update, next update
+
+**Promotion**:
+A temporary price change entered together with the prices that follow it. Once entered, it is two ordinary tariff versions with no special status.
+_Avoid_: Promo version, restoration
