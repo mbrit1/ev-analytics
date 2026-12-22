@@ -29,4 +29,24 @@ describe('useUtcToday', () => {
     // Assert: The hook rolls forward to the next UTC calendar day.
     expect(formatUtcDate(result.current)).toBe('2026-08-15');
   });
+
+  it.each([
+    ['visibilitychange', document],
+    ['pageshow', window],
+    ['focus', window],
+  ] as const)('refreshes on %s after a suspended app misses midnight', (type, target) => {
+    // Arrange: Mount before midnight, then move the clock without running timers.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-14T22:00:00.000Z'));
+    const { result } = renderHook(() => useUtcToday());
+    vi.setSystemTime(new Date('2026-08-15T06:00:00.000Z'));
+
+    // Act: Resume the app.
+    act(() => {
+      target.dispatchEvent(new Event(type));
+    });
+
+    // Assert: The hook reflects the current UTC calendar day.
+    expect(formatUtcDate(result.current)).toBe('2026-08-15');
+  });
 });

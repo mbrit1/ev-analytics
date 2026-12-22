@@ -327,6 +327,14 @@ closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive final active date.
 
+Only a version starting after the current UTC day counts as upcoming. From its
+effective date a version is current pricing, and a later version is previewed
+against it. The tariff calendar day rolls over at UTC midnight, not local
+midnight, so in Central Europe it changes at 01:00 or 02:00 local time. An open
+app re-reads the day on a timer and again when it becomes visible, is restored,
+or regains focus. Session pricing does not use this day: it resolves the version
+for the date entered on the session.
+
 A start date can hold only one version of a logical tariff, so creating a
 successor on an occupied date is rejected. An existing future version is edited
 in place by ID instead. That edit keeps the version's name and validity, leaves

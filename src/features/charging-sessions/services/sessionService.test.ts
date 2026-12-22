@@ -364,6 +364,24 @@ describe('sessionService', () => {
     expect(resolveEffectivePlanForDate(versions, utc('2026-09-01'))?.id).toBe('restore');
   });
 
+  it.each([
+    { at: '2026-06-30T23:59:59.999Z', expectedId: 'predecessor' },
+    { at: '2026-07-01T00:00:00.000Z', expectedId: 'successor' },
+  ])('resolves $expectedId at the exact UTC instant $at', ({ at, expectedId }) => {
+    // Arrange: Two versions meet at UTC midnight.
+    const base = { provider_id: 'provider-1', name: 'Tariff', monthly_base_fee: 0, session_fee: 0 }
+    const versions = [
+      { ...base, id: 'predecessor', valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
+      { ...base, id: 'successor', valid_from: utc('2026-07-01'), valid_to: null },
+    ] as ChargingPlan[]
+
+    // Act: Resolve the version at the session timestamp.
+    const effective = resolveEffectivePlanForDate(versions, new Date(at))
+
+    // Assert: The boundary is half-open.
+    expect(effective?.id).toBe(expectedId)
+  })
+
   it('forbids tariff_plan_id and plan_selection_id for ad_hoc mode', () => {
     const input = {
       user_id: 'u1',

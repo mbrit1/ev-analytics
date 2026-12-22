@@ -235,7 +235,7 @@ const buildBadgeForVersion = (
 }
 
 export const getTariffUpdateVisibility = (
-  comparisonVersion: ChargingPlan | null,
+  currentVersion: ChargingPlan | null,
   nextVersion: ChargingPlan | null,
   today: Date,
 ): LogicalTariffUpcomingVisibility => {
@@ -245,7 +245,8 @@ export const getTariffUpdateVisibility = (
 
   const daysUntilChange = getDaysUntilChange(nextVersion.valid_from, today)
 
-  if (daysUntilChange < 0 || daysUntilChange > INDICATOR_THRESHOLD_DAYS) {
+  // A version effective today or earlier is current pricing, not an upcoming update.
+  if (daysUntilChange <= 0 || daysUntilChange > INDICATOR_THRESHOLD_DAYS) {
     return { kind: 'none' }
   }
 
@@ -257,15 +258,11 @@ export const getTariffUpdateVisibility = (
     }
   }
 
-  if (!comparisonVersion && daysUntilChange === 0) {
-    return { kind: 'none' }
-  }
-
   return {
     kind: 'preview',
     effectiveDate: formatUtcDate(nextVersion.valid_from),
     label: `Next Update · ${formatLongDisplayDate(nextVersion.valid_from)}`,
-    changes: buildUpcomingChangePreview(comparisonVersion, nextVersion),
+    changes: buildUpcomingChangePreview(currentVersion, nextVersion),
   }
 }
 
@@ -340,18 +337,6 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
       const currentIndex = currentVersion ? versions.findIndex((plan) => plan.id === currentVersion.id) : -1
       const nextIndex = versions.findIndex((plan) => plan.valid_from.getTime() > today.getTime())
       const nextVersion = nextIndex >= 0 ? versions[nextIndex] : null
-      const sameDayIndex = versions.findIndex((plan) => plan.valid_from.getTime() === today.getTime())
-      const hasSameDayPredecessor = sameDayIndex > 0
-      const visibilityCandidate =
-        sameDayIndex >= 0
-          ? hasSameDayPredecessor
-            ? versions[sameDayIndex]
-            : nextVersion
-          : nextVersion
-      const comparisonVersion =
-        visibilityCandidate && visibilityCandidate.valid_from.getTime() === today.getTime()
-          ? (versions[sameDayIndex - 1] ?? null)
-          : currentVersion
       const promotionIndexes = new Set<number>()
       const restorationIndexes = new Set<number>()
 
@@ -387,7 +372,7 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
           : nextIndex >= 0
             ? buildBadgeForVersion(versions, nextIndex, promotionIndexes)
             : undefined
-      const upcomingVisibility = getTariffUpdateVisibility(comparisonVersion, visibilityCandidate, today)
+      const upcomingVisibility = getTariffUpdateVisibility(currentVersion, nextVersion, today)
       const lifecycle = deriveLogicalTariffLifecycle(versions, currentVersion, nextVersion, today)
 
       return {
