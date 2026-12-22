@@ -245,7 +245,7 @@ export const getTariffUpdateVisibility = (
 
   const daysUntilChange = getDaysUntilChange(nextVersion.valid_from, today)
 
-  // A version effective today or earlier is current pricing, not an upcoming update.
+  // Upcoming prices start after today; anything effective by now is not upcoming.
   if (daysUntilChange <= 0 || daysUntilChange > INDICATOR_THRESHOLD_DAYS) {
     return { kind: 'none' }
   }

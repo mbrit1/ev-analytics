@@ -24,6 +24,7 @@ export function useUtcToday(): Date {
       now.getUTCMonth(),
       now.getUTCDate() + 1
     ));
+    // Always set a new reference here so an early-firing timer is rescheduled.
     const timer = window.setTimeout(
       () => setToday(startOfUtcDay(new Date())),
       nextMidnight.getTime() - now.getTime() + 50

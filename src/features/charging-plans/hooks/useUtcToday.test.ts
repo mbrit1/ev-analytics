@@ -49,4 +49,23 @@ describe('useUtcToday', () => {
     // Assert: The hook reflects the current UTC calendar day.
     expect(formatUtcDate(result.current)).toBe('2026-08-15');
   });
+
+  it('schedules another rollover when the timer fires before midnight', () => {
+    // Arrange: Mount shortly before midnight, then set the wall clock back.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-14T23:59:59.000Z'));
+    const { result } = renderHook(() => useUtcToday());
+    vi.setSystemTime(new Date('2026-08-14T23:59:57.000Z'));
+
+    // Act: Let the now-early timer fire, then let the real midnight pass.
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+
+    // Assert: The hook still rolls forward.
+    expect(formatUtcDate(result.current)).toBe('2026-08-15');
+  });
 });
