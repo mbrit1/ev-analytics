@@ -255,10 +255,7 @@ describe('logicalTariffs', () => {
       {
         daysUntilChange: 0,
         expected: {
-          kind: 'preview' as const,
-          effectiveDate: '2026-07-01',
-          label: 'Next Update · 01 Jul 2026',
-          changes: [{ label: 'Domestic DC', valueCents: 59 }],
+          kind: 'none' as const,
         },
       },
       {
@@ -399,65 +396,18 @@ describe('logicalTariffs', () => {
     })
   })
 
-  it('keeps same-day preview off the legacy badge while preserving the visibility preview', () => {
-    // Arrange: Build a successor that starts today after a prior version ends yesterday.
+  it('previews the successor on the day before it takes effect', () => {
+    // Arrange: Build a price change with a different DC rate on the successor.
     const versions = [
-      buildPlan({
-        id: 'current',
-        valid_from: utc('2026-01-01'),
-        valid_to: utc('2026-07-01'),
-        dc_price_per_kwh: 49,
-      }),
-      buildPlan({
-        id: 'future',
-        valid_from: utc('2026-07-01'),
-        valid_to: null,
-        dc_price_per_kwh: 59,
-      }),
+      buildPlan({ id: 'current', valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01'), dc_price_per_kwh: 49 }),
+      buildPlan({ id: 'successor', valid_from: utc('2026-07-01'), valid_to: null, dc_price_per_kwh: 59 }),
     ]
 
-    // Act: Build logical tariffs on the day the successor becomes effective.
-    const [logical] = buildLogicalTariffs(versions, utc('2026-07-01'))
+    // Act: Build logical tariffs on the last day of the predecessor.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-06-30'))
 
-    // Assert: Visibility previews the change, but the temporary legacy badge stays hidden.
-    expect(logical.upcomingVisibility).toEqual({
-      kind: 'preview',
-      effectiveDate: '2026-07-01',
-      label: 'Next Update · 01 Jul 2026',
-      changes: [{ label: 'Domestic DC', valueCents: 59 }],
-    })
-    expect(logical.badge).toBeUndefined()
-  })
-
-  it('keeps nextVersion strictly future-only on a same-day cutoff', () => {
-    // Arrange: Build a tariff that changes today and again later in the future.
-    const versions = [
-      buildPlan({
-        id: 'current',
-        valid_from: utc('2026-01-01'),
-        valid_to: utc('2026-07-01'),
-        dc_price_per_kwh: 49,
-      }),
-      buildPlan({
-        id: 'today',
-        valid_from: utc('2026-07-01'),
-        valid_to: utc('2026-07-10'),
-        dc_price_per_kwh: 59,
-      }),
-      buildPlan({
-        id: 'future',
-        valid_from: utc('2026-07-10'),
-        valid_to: null,
-        dc_price_per_kwh: 69,
-      }),
-    ]
-
-    // Act: Build logical tariffs on the same day the middle version becomes active.
-    const [logical] = buildLogicalTariffs(versions, utc('2026-07-01'))
-
-    // Assert: The active same-day version is current, while nextVersion stays strictly future-only.
-    expect(logical.currentVersion?.id).toBe('today')
-    expect(logical.nextVersion?.id).toBe('future')
+    // Assert: The change is still upcoming.
+    expect(logical.currentVersion?.id).toBe('current')
     expect(logical.upcomingVisibility).toEqual({
       kind: 'preview',
       effectiveDate: '2026-07-01',
@@ -465,6 +415,65 @@ describe('logicalTariffs', () => {
       changes: [{ label: 'Domestic DC', valueCents: 59 }],
     })
   })
+
+  it.each(['2026-07-01', '2026-07-02'])(
+    'shows no update once the successor is in effect on %s',
+    (today) => {
+      // Arrange: Build a price change with no version after the successor.
+      const versions = [
+        buildPlan({ id: 'current', valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01'), dc_price_per_kwh: 49 }),
+        buildPlan({ id: 'successor', valid_from: utc('2026-07-01'), valid_to: null, dc_price_per_kwh: 59 }),
+      ]
+
+      // Act: Build logical tariffs on or after the effective date.
+      const [logical] = buildLogicalTariffs(versions, utc(today))
+
+      // Assert: The successor is current, nothing is upcoming, and history is intact.
+      expect(logical.currentVersion?.id).toBe('successor')
+      expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
+      expect(logical.badge).toBeUndefined()
+      expect(logical.history.map((row) => row.plan.id)).toEqual(['current', 'successor'])
+    },
+  )
+
+  it.each([
+    {
+      laterStart: '2026-07-08',
+      expected: {
+        kind: 'preview',
+        effectiveDate: '2026-07-08',
+        label: 'Next Update · 08 Jul 2026',
+        changes: [{ label: 'Domestic DC', valueCents: 49 }],
+      },
+    },
+    {
+      laterStart: '2026-07-31',
+      expected: {
+        kind: 'indicator',
+        effectiveDate: '2026-07-31',
+        label: 'Update scheduled · 31 Jul 2026',
+      },
+    },
+    { laterStart: '2026-08-01', expected: { kind: 'none' } },
+  ])(
+    'evaluates a later version starting $laterStart against the newly current one',
+    ({ laterStart, expected }) => {
+      // Arrange: Change today, then change back to the original rate later.
+      const versions = [
+        buildPlan({ id: 'current', valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01'), dc_price_per_kwh: 49 }),
+        buildPlan({ id: 'today', valid_from: utc('2026-07-01'), valid_to: utc(laterStart), dc_price_per_kwh: 59 }),
+        buildPlan({ id: 'later', valid_from: utc(laterStart), valid_to: null, dc_price_per_kwh: 49 }),
+      ]
+
+      // Act: Build logical tariffs on the day the middle version takes effect.
+      const [logical] = buildLogicalTariffs(versions, utc('2026-07-01'))
+
+      // Assert: Only the strictly future version is considered upcoming.
+      expect(logical.currentVersion?.id).toBe('today')
+      expect(logical.nextVersion?.id).toBe('later')
+      expect(logical.upcomingVisibility).toEqual(expected)
+    },
+  )
 
   it('classifies promotion and restoration independently of current date', () => {
     // Arrange: Build a base -> promo -> restore chain with the original pricing restored afterward.

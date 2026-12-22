@@ -557,6 +557,45 @@ describe('calculateOverallChargingPrice', () => {
     expect(result).toMatchObject({ status: 'ready', fixedCostCents: 1820 })
   })
 
+  it.each([
+    { asOfLocalDate: '2026-07-15', newFee: 6200, expectedCents: 1500 },
+    { asOfLocalDate: '2026-07-16', newFee: 6200, expectedCents: 1700 },
+    { asOfLocalDate: '2026-08-15', newFee: 6200, expectedCents: 4700 },
+    { asOfLocalDate: '2026-07-15', newFee: 3100, expectedCents: 1500 },
+    { asOfLocalDate: '2026-07-16', newFee: 3100, expectedCents: 1600 },
+    { asOfLocalDate: '2026-08-15', newFee: 3100, expectedCents: 3100 },
+  ])(
+    'charges each version of one tariff for its own days (new fee $newFee, as of $asOfLocalDate)',
+    ({ asOfLocalDate, newFee, expectedCents }) => {
+      // Arrange: A tariff changes versions on 16 July and was used before the change.
+      const predecessor = buildPlan({
+        id: 'predecessor',
+        valid_from: utcDate('2026-07-01'),
+        valid_to: utcDate('2026-07-16'),
+        monthly_base_fee: 3100,
+      })
+      const successor = buildPlan({
+        id: 'successor',
+        valid_from: utcDate('2026-07-16'),
+        monthly_base_fee: newFee,
+      })
+      const session = buildSession({
+        session_timestamp: new Date(2026, 6, 10, 12),
+        tariff_plan_id: predecessor.id,
+      })
+
+      // Act: Calculate before, on, and after the effective date.
+      const result = calculateOverallChargingPrice({
+        sessions: [session],
+        chargingPlanVersions: [successor, predecessor],
+        asOfLocalDate,
+      })
+
+      // Assert: Every active day is charged exactly once at its version's fee.
+      expect(result).toMatchObject({ status: 'ready', fixedCostCents: expectedCents })
+    },
+  )
+
   it('returns every paid-tariff conflict in deterministic order', () => {
     // Arrange: Supply two conflicts out of chronological and provider order.
     const juneAble = buildPlan({
