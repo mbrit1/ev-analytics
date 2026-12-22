@@ -1442,6 +1442,81 @@ describe('SessionForm', () => {
     expect(getActivePlanSelectionAt).toHaveBeenCalledWith('p1', 'user-1', utc('2026-08-10'));
   });
 
+  describe.each(['America/New_York', 'Europe/Berlin'])('UTC session calendar day in %s', (timeZone) => {
+    beforeEach(() => {
+      vi.stubEnv('TZ', timeZone);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+
+    function renderVersionedEdit(timestamp: Date, tariffPlanId: string, kWhPrice: number): ChargingSession {
+      const planVersions = buildVersionedPlans();
+      setChargingPlansMock({ plans: buildCurrentPlansFromVersions(planVersions), planVersions });
+      const initialValues = buildSessionFixture({
+        session_timestamp: timestamp,
+        tariff_plan_id: tariffPlanId,
+        price_snapshot: { label: 'Historical Plan', kWhPrice, sessionFee: 0 },
+        applied_price_per_kwh: kWhPrice,
+      });
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} initialValues={initialValues} />);
+      return initialValues;
+    }
+
+    it.each([
+      { stored: '2026-08-10T00:00:00.000Z', shown: '10.08.2026', planId: 'promo', price: 35, roamingPrice: 45 },
+      { stored: '2026-08-09T23:30:00.000Z', shown: '09.08.2026', planId: 'baseline', price: 40, roamingPrice: 50 },
+    ])('shows $shown for $stored and reprices from that day\'s tariff version', async ({ stored, shown, planId, price, roamingPrice }) => {
+      // Arrange
+      const initialValues = renderVersionedEdit(new Date(stored), planId, price);
+      expect(screen.getByRole('button', { name: /date/i })).toHaveTextContent(shown);
+
+      // Act
+      fireEvent.click(screen.getByRole('radio', { name: /roaming ac/i }));
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
+      expect(mockOnSubmit.mock.calls[0]?.[0]?.session).toEqual(expect.objectContaining({
+        session_timestamp: initialValues.session_timestamp,
+        tariff_plan_id: planId,
+        price_snapshot: expect.objectContaining({ kWhPrice: roamingPrice }),
+      }));
+    });
+
+    it('keeps the stored timestamp and snapshot when only usage changes', async () => {
+      // Arrange
+      const initialValues = renderVersionedEdit(utc('2026-08-10'), 'promo', 33);
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '30' } });
+
+      // Act
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
+      expect(mockOnSubmit.mock.calls[0]?.[0]?.session).toEqual(expect.objectContaining({
+        session_timestamp: initialValues.session_timestamp,
+        tariff_plan_id: 'promo',
+        price_snapshot: initialValues.price_snapshot,
+      }));
+      expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+    });
+
+    it('defaults a new session to the local calendar day', () => {
+      // Arrange: a local time shortly before midnight, on a different UTC day in one of the zones.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 7, 10, timeZone === 'Europe/Berlin' ? 0 : 23, 30));
+
+      // Act
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+
+      // Assert
+      expect(screen.getByRole('button', { name: /date/i })).toHaveTextContent('10.08.2026');
+    });
+  });
+
   it('keeps edit mode open and shows the submit error when persistence rejects', async () => {
     // Arrange: reject the parent persistence callback.
     mockOnSubmit.mockRejectedValueOnce(new Error('Local update failed'));
