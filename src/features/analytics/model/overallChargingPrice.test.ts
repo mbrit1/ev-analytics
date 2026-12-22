@@ -596,6 +596,41 @@ describe('calculateOverallChargingPrice', () => {
     },
   )
 
+  it.each([
+    { newFee: 6200, expectedCents: 4700 },
+    { newFee: 3100, expectedCents: 3100 },
+  ])(
+    'charges one month once when both versions were used (new fee $newFee)',
+    ({ newFee, expectedCents }) => {
+      // Arrange: Use the tariff on each side of a 16 July version change.
+      const predecessor = buildPlan({
+        id: 'predecessor',
+        valid_from: utcDate('2026-07-01'),
+        valid_to: utcDate('2026-07-16'),
+        monthly_base_fee: 3100,
+      })
+      const successor = buildPlan({
+        id: 'successor',
+        valid_from: utcDate('2026-07-16'),
+        monthly_base_fee: newFee,
+      })
+      const sessions = [
+        buildSession({ id: 'before', session_timestamp: utcDate('2026-07-15'), tariff_plan_id: predecessor.id }),
+        buildSession({ id: 'after', session_timestamp: utcDate('2026-07-16'), tariff_plan_id: successor.id }),
+      ]
+
+      // Act: Calculate after July has completed.
+      const result = calculateOverallChargingPrice({
+        sessions,
+        chargingPlanVersions: [predecessor, successor],
+        asOfLocalDate: '2026-08-15',
+      })
+
+      // Assert: Two qualifying versions neither duplicate nor drop a day.
+      expect(result).toMatchObject({ status: 'ready', fixedCostCents: expectedCents })
+    },
+  )
+
   it('returns every paid-tariff conflict in deterministic order', () => {
     // Arrange: Supply two conflicts out of chronological and provider order.
     const juneAble = buildPlan({
