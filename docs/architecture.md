@@ -48,7 +48,8 @@ The app shell may compose and lazy-load feature UI. Domain behavior remains insi
 
 Tariffs owns its hash locations, edit-state restoration, and exceptional-action
 policy. `#tariffs` is the list; `#tariffs/edit/<encoded logical key>` is the
-loadable editor location. The app shell coordinates history and authentication
+loadable editor location, and `#tariffs/edit/<encoded logical key>/scheduled/<version ID>`
+opens one future version. The app shell coordinates history and authentication
 gates while charging-plans resolves owner-scoped data and supplies native
 anchors, action descriptors, and confirmation callbacks.
 
@@ -325,6 +326,13 @@ when only a future version exists, ending today when its final current version
 closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive final active date.
+
+A start date can hold only one version of a logical tariff, so creating a
+successor on an occupied date is rejected. An existing future version is edited
+in place by ID instead. That edit keeps the version's name and validity, leaves
+every other version unchanged, and queues one plan update. It is rejected when
+the version has started or differs from the row the user opened. Prices already
+recorded on charging sessions do not change.
 
 Retirement is an atomic local mutation of one logical tariff. The service
 re-reads the user-owned timeline, compares it with the confirmation snapshot,

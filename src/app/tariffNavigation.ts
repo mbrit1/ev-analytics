@@ -5,7 +5,7 @@ import type { MouseEvent } from 'react';
 export type TariffLocation =
   | { kind: 'unknown' }
   | { kind: 'list' }
-  | { kind: 'edit'; logicalTariffKey: string }
+  | { kind: 'edit'; logicalTariffKey: string; scheduledVersionId?: string }
   | { kind: 'malformed' };
 
 /** Namespaced state stored on browser history entries owned by Tariffs. */
@@ -23,18 +23,24 @@ export function parseTariffLocation(hash: string): TariffLocation {
   if (hash === '#tariffs') return { kind: 'list' };
   const prefix = '#tariffs/edit/';
   if (!hash.startsWith(prefix)) return { kind: 'unknown' };
-  const rawKey = hash.slice(prefix.length);
-  if (!rawKey || rawKey.includes('/')) return { kind: 'malformed' };
+  const [rawKey, scheduledSegment, rawVersionId, ...extra] = hash.slice(prefix.length).split('/');
+  const isScheduledEdit = scheduledSegment === 'scheduled' && Boolean(rawVersionId) && extra.length === 0;
+  if (!rawKey || (scheduledSegment !== undefined && !isScheduledEdit)) return { kind: 'malformed' };
   try {
-    return { kind: 'edit', logicalTariffKey: decodeURIComponent(rawKey) };
+    return {
+      kind: 'edit',
+      logicalTariffKey: decodeURIComponent(rawKey),
+      ...(isScheduledEdit ? { scheduledVersionId: decodeURIComponent(rawVersionId) } : {}),
+    };
   } catch {
     return { kind: 'malformed' };
   }
 }
 
-/** Produces the loadable hash destination for a logical tariff editor. */
-export function tariffEditHref(logicalTariffKey: string): string {
-  return `#tariffs/edit/${encodeURIComponent(logicalTariffKey)}`;
+/** Produces the loadable hash destination for a current or scheduled tariff editor. */
+export function tariffEditHref(logicalTariffKey: string, scheduledVersionId?: string): string {
+  const href = `#tariffs/edit/${encodeURIComponent(logicalTariffKey)}`;
+  return scheduledVersionId == null ? href : `${href}/scheduled/${encodeURIComponent(scheduledVersionId)}`;
 }
 
 /** Creates a unique history marker, optionally with Tariffs-specific state. */

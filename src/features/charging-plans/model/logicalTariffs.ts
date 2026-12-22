@@ -192,7 +192,8 @@ const getDaysUntilChange = (effectiveDate: Date, today: Date): number => {
   )
 }
 
-const formatLongDisplayDate = (date: Date): string => FULL_DATE_FORMATTER.format(date)
+/** Formats a UTC calendar day for user-facing tariff copy, such as `01 Jan 2027`. */
+export const formatLongDisplayDate = (date: Date): string => FULL_DATE_FORMATTER.format(date)
 
 const buildUpcomingChangePreview = (
   currentVersion: ChargingPlan | null,

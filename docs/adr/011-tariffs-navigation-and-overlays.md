@@ -349,6 +349,25 @@ to own action copy, visibility, callback behavior, and focus-restoration state.
 This clarifies the boundary established by the Tariffs and Sessions adoption;
 it does not move domain action policy or focus orchestration into shared UI.
 
+### Scheduled-version editing refinement (2026-12-22)
+
+An occupied start date cannot accept a second successor, so a version that is
+already scheduled needs its own edit path. This refines two rules above.
+
+- A third location, `#tariffs/edit/<encoded logical key>/scheduled/<encoded version ID>`,
+  opens one future version. It follows the same history, authentication,
+  hydration, scroll, and focus rules as the current-version editor. Any other
+  additional segment remains malformed. If the version has started or is gone,
+  the unavailable state replaces the form.
+- The action list leads with one `Edit scheduled tariff · <start date>` entry
+  for each future version, before Promotion. The entry sits in the overflow
+  because the card's main anchor already opens the current version and cannot
+  contain a nested control. Ordinary current-version editing stays on the card.
+
+The editor changes prices, fees, affiliation, and notes. It shows the tariff's
+identity and validity as fixed text. Labels stay neutral because the data does
+not record whether a version came from a promotion or was scheduled manually.
+
 ## Preserved Product and Data Contracts
 
 - Creation and editing remain available offline and persist through existing

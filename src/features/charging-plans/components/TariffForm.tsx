@@ -13,6 +13,7 @@ import {
 } from '../services/providerService';
 import {
   addUtcDays,
+  formatLongDisplayDate,
   formatUtcDate,
   parseUtcDateInput,
 } from '../model/logicalTariffs';
@@ -20,6 +21,7 @@ import {
   tariffPriceFields,
   toTariffPriceInput,
 } from './tariffMoney';
+import type { TariffVersionSnapshot } from '../services/planService';
 import { TariffFormShell } from './TariffFormShell';
 
 interface TariffLogicalIdentity {
@@ -27,7 +29,7 @@ interface TariffLogicalIdentity {
   name: string;
 }
 
-/** Submission contract for create, update-current, and successor tariff workflows. */
+/** Submission contract for create, update-current, update-scheduled, and successor tariff workflows. */
 export type TariffFormSubmit =
   | { intent: 'create'; plan: ChargingPlan; stagedProvider?: StagedProviderDraft }
   | {
@@ -37,6 +39,11 @@ export type TariffFormSubmit =
       originalValidFrom: Date;
     }
   | {
+      intent: 'update_scheduled';
+      plan: ChargingPlan;
+      versionSnapshot: TariffVersionSnapshot;
+    }
+  | {
       intent: 'create_successor';
       plan: ChargingPlan;
       logicalIdentity: TariffLogicalIdentity;
@@ -44,7 +51,8 @@ export type TariffFormSubmit =
     };
 
 export interface TariffFormProps {
-  mode?: 'create' | 'edit';
+  /** `edit-scheduled` keeps the version's identity and validity fixed. */
+  mode?: 'create' | 'edit' | 'edit-scheduled';
   onSubmit: (data: TariffFormSubmit) => Promise<void>;
   onCancel: () => void;
   initialValues?: Partial<ChargingPlan>;
@@ -142,6 +150,33 @@ function ProviderMatrix({
   );
 }
 
+/** Shows the identity and validity that a scheduled-version edit leaves unchanged. */
+function ScheduledVersionSummary({
+  version,
+  providerName,
+}: {
+  version: ChargingPlan;
+  providerName: string;
+}): React.ReactElement {
+  const rows = [
+    ['Provider', providerName],
+    ...(version.name.trim() ? [['Tariff', version.name]] : []),
+    ['Valid from', formatLongDisplayDate(version.valid_from)],
+    ['Valid to', version.valid_to ? formatLongDisplayDate(addUtcDays(version.valid_to, -1)) : 'Open-ended'],
+  ];
+
+  return (
+    <dl className="space-y-3 text-sm">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <dt className="text-slab-secondary">{label}</dt>
+          <dd className="font-medium text-primary tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function StandardTariffForm({
   mode,
   onSubmit,
@@ -150,6 +185,11 @@ function StandardTariffForm({
 }: TariffFormProps): React.ReactElement {
   const resolvedMode = mode ?? (initialValues?.id ? 'edit' : 'create');
   const { providers, isLoading: providersLoading } = useProviders();
+  // Keep the row as opened: live queries refresh initialValues, and saving against
+  // the refreshed row would silently overwrite a change the user never saw.
+  const [scheduledVersion] = useState(() => (
+    resolvedMode === 'edit-scheduled' ? initialValues as ChargingPlan : null
+  ));
   type ProviderModeState =
     | { mode: 'existing' }
     | { mode: 'new'; source: 'automatic' | 'explicit' | 'interacted'; id: string; previousProviderId: string };
@@ -225,6 +265,33 @@ function StandardTariffForm({
       ? submittedValidFrom.getTime() === resolvedOriginalValidFrom.getTime()
       : false;
     const prices = toTariffPriceInput(values);
+
+    if (scheduledVersion) {
+      try {
+        await onSubmit({
+          intent: 'update_scheduled',
+          plan: {
+            ...scheduledVersion,
+            ...prices,
+            affiliation: values.affiliation || undefined,
+            notes: values.notes || undefined,
+          },
+          versionSnapshot: {
+            id: scheduledVersion.id,
+            updated_at: scheduledVersion.updated_at,
+            valid_from: scheduledVersion.valid_from,
+            valid_to: scheduledVersion.valid_to ?? null,
+          },
+        });
+      } catch (error) {
+        setError('root.submit', {
+          type: 'server',
+          message: error instanceof Error ? error.message : 'Unable to save tariff. Please try again.',
+        });
+      }
+      return;
+    }
+
     let stagedProvider: StagedProviderDraft | undefined;
     if (resolvedMode === 'create' && effectiveProviderMode.mode === 'new') {
       const providerNameError = getProviderNameValidationError(values.new_provider_name);
@@ -288,8 +355,10 @@ function StandardTariffForm({
 
   return (
     <TariffFormShell
-      title={resolvedMode === 'edit' ? 'Edit Tariff' : 'New Tariff'}
-      description={<><span className="text-primary font-medium" aria-hidden="true">*</span> Required fields</>}
+      title={scheduledVersion ? 'Edit Scheduled Tariff' : resolvedMode === 'edit' ? 'Edit Tariff' : 'New Tariff'}
+      description={scheduledVersion
+        ? `Changes apply from ${formatLongDisplayDate(scheduledVersion.valid_from)}. Earlier prices stay the same.`
+        : <><span className="text-primary font-medium" aria-hidden="true">*</span> Required fields</>}
       onCancel={onCancel}
       onSubmit={handleSubmit(handleFormSubmit)}
       isSubmitting={isSubmitting}
@@ -298,6 +367,12 @@ function StandardTariffForm({
     >
       <section className="space-y-6" aria-labelledby="tariff-section-identity">
         <h3 id="tariff-section-identity" className="text-[13px] font-semibold text-secondary uppercase tracking-wider">Identity</h3>
+        {scheduledVersion ? (
+          <ScheduledVersionSummary
+            version={scheduledVersion}
+            providerName={providers.find((provider) => provider.id === scheduledVersion.provider_id)?.name ?? ''}
+          />
+        ) : (<>
         <ThinInput label="Tariff Name (Optional)" type="text" {...register('name')} error={errors.name?.message} />
         <Controller
           name="provider_id"
@@ -370,6 +445,7 @@ function StandardTariffForm({
             )}
           />
         </div>
+        </>)}
       </section>
 
       <section className="space-y-6" aria-labelledby="tariff-section-charging-prices">
@@ -400,7 +476,7 @@ function StandardTariffForm({
 }
 
 /**
- * Tariff form for creating new tariff versions or editing the current version.
+ * Tariff form for creating new tariff versions or editing the current or a scheduled version.
  */
 export const TariffForm: React.FC<TariffFormProps> = (props) => {
   return <StandardTariffForm {...props} />;
