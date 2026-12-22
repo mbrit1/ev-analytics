@@ -210,11 +210,18 @@ function buildChargingRateOptions(plan?: ChargingPlan): Array<{
   });
 }
 
-function formatDateInputValue(date: Date): string {
+/** Today's calendar day where the user is, used to prefill a new session. */
+function formatLocalToday(): string {
+  const date = new Date();
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/** Calendar day of a stored session; session and tariff days are UTC. */
+function formatUtcDateInputValue(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }
 
 function parseDateInputAsUtc(dateInput: string): Date {
@@ -228,7 +235,7 @@ function resolveSubmittedSessionTimestamp(
 ): Date {
   if (
     existingSession
-    && formatDateInputValue(existingSession.session_timestamp) === dateInput
+    && formatUtcDateInputValue(existingSession.session_timestamp) === dateInput
   ) {
     return existingSession.session_timestamp;
   }
@@ -396,8 +403,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     resolver: zodResolver(sessionSchema),
     defaultValues: {
       session_timestamp: initialValues?.session_timestamp 
-        ? formatDateInputValue(initialValues.session_timestamp)
-        : formatDateInputValue(new Date()),
+        ? formatUtcDateInputValue(initialValues.session_timestamp)
+        : formatLocalToday(),
       charging_type: (initialValues?.charging_type as SessionFormValues['charging_type']) || 'AC',
       ad_hoc_charging_type: resolveInitialPricingSource(legacyInitialValues) === 'ad_hoc'
         ? (initialValues?.charging_type as SessionFormValues['ad_hoc_charging_type']) || 'AC'
@@ -464,7 +471,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const pricingSourceLabel = selectedPricingSource === 'ad_hoc' ? 'Ad-Hoc' : 'Charging Plan';
   const isChargingPlanPricing = selectedPricingSource === 'plan';
   const isPlanEligibilityLoading = areProvidersLoading || arePlansLoading;
-  const resolvedSelectedSessionDate = selectedSessionDate || formatDateInputValue(new Date());
+  const resolvedSelectedSessionDate = selectedSessionDate || formatLocalToday();
   const sessionDate = parseUtcDateInput(resolvedSelectedSessionDate);
   const eligibleProviders = React.useMemo(() => ownerProviders.filter((provider) => (
     buildLogicalTariffs(
@@ -850,7 +857,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         const planSelectionDate = parseDateInputAsUtc(values.session_timestamp);
         const visibleDateMatchesExisting = Boolean(
           existingSession
-          && formatDateInputValue(existingSession.session_timestamp) === values.session_timestamp
+          && formatUtcDateInputValue(existingSession.session_timestamp) === values.session_timestamp
         );
         const planIdentityIsUnchanged = Boolean(
           existingSession
