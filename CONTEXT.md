@@ -14,6 +14,10 @@ _Avoid_: Logical tariff, profile
 One set of prices and fees that a tariff has for one continuous period.
 _Avoid_: Scheduled tariff, successor, update
 
+**Tariff timeline**:
+All versions of one tariff in date order. Versions never overlap; a gap is a period when the tariff did not apply.
+_Avoid_: Logical timeline, version history
+
 **Current prices**:
 The tariff version that applies today.
 _Avoid_: Current tariff, baseline
