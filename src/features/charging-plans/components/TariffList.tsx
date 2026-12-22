@@ -93,12 +93,12 @@ function shouldRenderFeeAmount(amount: number | undefined): amount is number {
   return amount != null && amount > 0;
 }
 
-function TariffPriceRow({ label, cents }: { label: string; cents: number }) {
+function TariffPriceRow({ label, cents }: { label: string; cents: number | null }) {
   return (
     <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1">
       <span className="max-w-full [overflow-wrap:anywhere]">{label}</span>
-      <span className="ml-auto min-w-[min(6ch,100%)] max-w-full text-right tabular-nums font-medium [overflow-wrap:anywhere]">
-        {formatCurrency(cents)}
+      <span className={`ml-auto min-w-[min(6ch,100%)] max-w-full text-right tabular-nums font-medium [overflow-wrap:anywhere]${cents == null ? ' text-slab-secondary' : ''}`}>
+        {cents == null ? 'No longer available' : formatCurrency(cents)}
       </span>
     </div>
   );
@@ -746,6 +746,12 @@ export function TariffList({
         const logicalTariffLabel = getLogicalTariffLabel(providerName, logicalTariff.name);
         const canRetire = logicalTariff.currentVersion != null
           && logicalTariff.lifecycle.kind === 'current';
+        const preview = logicalTariff.upcomingVisibility.kind === 'preview'
+          ? logicalTariff.upcomingVisibility
+          : null;
+        // A tariff that has not started has no prices to replace: its first prices
+        // appear under "Starts" without a second heading or date.
+        const shownPlan = logicalTariff.currentVersion ?? (preview ? logicalTariff.nextVersion : null);
 
         return (
           <EntitySlab
@@ -770,36 +776,20 @@ export function TariffList({
                       {identity.tariff && (
                         <p className="text-sm text-secondary">{identity.tariff}</p>
                       )}
-                      {logicalTariff.lifecycle.kind === 'ending_today' && (
-                        <p className="text-sm font-medium text-primary">Ends today</p>
-                      )}
-                      {logicalTariff.badge?.kind === 'promo' && (
-                        <p className="text-sm font-medium text-primary">{logicalTariff.badge.label}</p>
+                      {logicalTariff.dateLabel && (
+                        <p className="text-sm font-medium text-primary">{logicalTariff.dateLabel}</p>
                       )}
                     </div>
-                    <CurrentPricingRows plan={logicalTariff.currentVersion} />
+                    {shownPlan && <CurrentPricingRows plan={shownPlan} />}
                   </div>
-                  {logicalTariff.upcomingVisibility.kind === 'indicator' && (
-                    <p className="w-fit rounded-full bg-accent/10 px-3 py-2 text-xs font-semibold tabular-nums text-accent">
-                      {logicalTariff.upcomingVisibility.label}
-                    </p>
-                  )}
-                  {logicalTariff.upcomingVisibility.kind === 'preview' && (
+                  {preview && logicalTariff.currentVersion && (
                     <div className="space-y-4 pt-1">
                       <div className="h-px bg-transparent before:pointer-events-none before:absolute before:inset-x-0 before:h-px before:bg-secondary/20 before:content-['']" />
-                      <div className="space-y-1">
-                        <p className="text-xs font-semibold text-secondary">Next Update</p>
-                        <p className="text-sm tabular-nums text-secondary">
-                          {logicalTariff.upcomingVisibility.label.replace('Next Update · ', '')}
-                        </p>
-                      </div>
+                      <p className="text-sm font-semibold tabular-nums text-slab-secondary">{preview.label}</p>
                       <div className="grid w-full grid-cols-1 gap-y-2 text-sm">
-                        {logicalTariff.upcomingVisibility.changes.flatMap((change) => {
-                          if (change.valueCents == null) return [];
-                          return [(
-                            <TariffPriceRow key={change.label} label={change.label} cents={change.valueCents} />
-                          )];
-                        })}
+                        {preview.changes.map((change) => (
+                          <TariffPriceRow key={change.label} label={change.label} cents={change.valueCents} />
+                        ))}
                       </div>
                     </div>
                   )}

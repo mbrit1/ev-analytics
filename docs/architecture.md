@@ -329,7 +329,10 @@ inclusive final active date.
 
 Only a version starting after the current UTC day counts as upcoming. From its
 effective date a version is current pricing, and a later version is previewed
-against it. The tariff calendar day rolls over at UTC midnight, not local
+against it. The preview appears from seven days before the change and names a
+removed price as no longer available. The tariff card otherwise states only
+known dates (starts, ends, or prices until) and does not infer promotions from
+price matching. The tariff calendar day rolls over at UTC midnight, not local
 midnight, so in Central Europe it changes at 01:00 or 02:00 local time. An open
 app re-reads the day on a timer and again when it becomes visible, is restored,
 or regains focus. Session pricing does not use this day: it resolves the version
