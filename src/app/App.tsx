@@ -45,7 +45,7 @@ type HistoryRestoreRequest =
 type TariffFormState =
   | { mode: 'closed' }
   | { mode: 'create' }
-  | { mode: 'edit'; logicalTariffKey: string }
+  | { mode: 'edit'; logicalTariffKey: string; scheduledVersionId?: string }
 
 type TariffRestoreRequest =
   | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
@@ -133,7 +133,11 @@ function App() {
       activeTariffEditKeyRef.current = location.logicalTariffKey
       setActiveTab('tariffs')
       setTariffRestoreRequest(null)
-      setTariffFormState({ mode: 'edit', logicalTariffKey: location.logicalTariffKey })
+      setTariffFormState({
+        mode: 'edit',
+        logicalTariffKey: location.logicalTariffKey,
+        scheduledVersionId: location.scheduledVersionId,
+      })
       return
     }
     if (location.kind === 'list') {
@@ -370,7 +374,7 @@ function App() {
     setTariffFormState({ mode: 'create' })
   }
 
-  const handleOpenEditTariff = (logicalTariffKey: string) => {
+  const handleOpenEditTariff = (logicalTariffKey: string, scheduledVersionId?: string) => {
     const currentMarker = readTariffHistoryMarker(window.history.state)
     const listMarker = currentMarker?.tab === 'tariffs'
       ? { ...currentMarker, tariffListScrollY: window.scrollY }
@@ -389,14 +393,14 @@ function App() {
         }),
       ),
       '',
-      tariffEditHref(logicalTariffKey),
+      tariffEditHref(logicalTariffKey, scheduledVersionId),
     )
     tariffScrollSnapshotRef.current = window.scrollY
     activeTariffEditKeyRef.current = logicalTariffKey
     tariffListEntryIdRef.current = listMarker.entryId
     isTariffListVisibleRef.current = false
     setTariffRestoreRequest(null)
-    setTariffFormState({ mode: 'edit', logicalTariffKey })
+    setTariffFormState({ mode: 'edit', logicalTariffKey, scheduledVersionId })
   }
 
   const handleCloseTariffForm = (intent?: 'create-cancel') => {
@@ -552,7 +556,8 @@ function App() {
                   tariffFormState={tariffFormState}
                   restorationRequest={tariffRestoreRequest ?? undefined}
                   onCreateTariff={handleOpenCreateTariff}
-                  getTariffEditHref={tariffEditHref}
+                  getTariffEditHref={(logicalTariffKey) => tariffEditHref(logicalTariffKey)}
+                  onEditScheduledTariff={handleOpenEditTariff}
                   onEditTariff={(logicalTariffKey, event) => {
                     if (!isOrdinaryTariffActivation(event)) return
                     event?.preventDefault()

@@ -14,5 +14,6 @@ export type {
   TariffPriceInput,
   UpdateCurrentTariffVersionInput,
   UpdateLogicalTariffDetailsInput,
+  UpdateScheduledTariffVersionInput,
 } from './services/planService'
 export { TariffList } from './components/TariffList'

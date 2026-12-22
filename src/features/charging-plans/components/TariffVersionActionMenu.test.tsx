@@ -9,7 +9,7 @@ import * as tariffActionMenuModule from './TariffVersionActionMenu';
 const { TariffVersionActionMenu } = tariffActionMenuModule;
 
 type TariffActionDescriptor = {
-  id: 'promotion' | 'retire' | 'delete';
+  id: string;
   group: 'primary' | 'separated' | 'danger';
   label: string;
 };
@@ -17,7 +17,10 @@ type TariffActionDescriptor = {
 type TariffActionPresentation = 'sheet' | 'menu';
 
 type TariffActionModuleContract = {
-  getTariffActionDescriptors?: (input: { canRetire: boolean }) => readonly TariffActionDescriptor[];
+  getTariffActionDescriptors?: (input: {
+    canRetire: boolean;
+    scheduledEdits?: readonly { versionId: string; startLabel: string }[];
+  }) => readonly TariffActionDescriptor[];
   selectTariffActionPresentation?: (input: {
     width: number;
     pointer: 'fine' | 'coarse' | 'unavailable' | 'ambiguous';
@@ -79,6 +82,34 @@ describe('TariffVersionActionMenu', () => {
       { id: 'promotion', group: 'primary', label: 'Run temporary promotion' },
       { id: 'delete', group: 'danger', label: 'Delete tariff' },
     ]);
+  });
+
+  it('leads with one dated edit per scheduled version and dispatches the chosen version', async () => {
+    // Arrange: Offer two future versions so choosing by position alone would be ambiguous.
+    const onEditScheduled = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <TariffVersionActionMenu
+        label="Ionity Lidl"
+        displayIdentity="Ionity"
+        scheduledEdits={[
+          { versionId: 'promo', startLabel: '01 Dec 2026' },
+          { versionId: 'regular', startLabel: '01 Jan 2027' },
+        ]}
+        onEditScheduled={onEditScheduled}
+        onPromotion={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    // Act: Open the actions and choose the later version.
+    await user.click(screen.getByRole('button', { name: /tariff actions for ionity lidl/i }));
+    const firstEdit = screen.getByRole('button', { name: 'Edit scheduled tariff · 01 Dec 2026' });
+    expect(firstEdit).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Edit scheduled tariff · 01 Jan 2027' }));
+
+    // Assert: The exact version identity reaches the consumer once.
+    expect(onEditScheduled).toHaveBeenCalledExactlyOnceWith('regular');
   });
 
   it.each([

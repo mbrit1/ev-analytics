@@ -167,11 +167,11 @@ export function TariffActionSheet({
             <p className="text-sm text-secondary">Tariff actions</p>
           </header>
           <div className="space-y-1">
-            {actions.filter((action) => action.group === 'primary').map((action) => (
+            {actions.filter((action) => action.group === 'primary').map((action, index) => (
               <button
                 key={action.id}
                 type="button"
-                data-autofocus={action.id === 'promotion' ? true : undefined}
+                data-autofocus={index === 0 ? true : undefined}
                 className="flex min-h-[44px] w-full items-center rounded-lg px-3 py-2 text-left text-primary transition-colors hover:bg-secondary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 onClick={() => selectAction(action)}
               >

@@ -217,6 +217,7 @@ const buildHookValue = (
     addChargingPlan: overrides.addChargingPlan ?? vi.fn(),
     addProviderWithFirstTariff: overrides.addProviderWithFirstTariff ?? vi.fn(),
     updateCurrentVersion: overrides.updateCurrentVersion ?? vi.fn(),
+    updateScheduledVersion: overrides.updateScheduledVersion ?? vi.fn(),
     createSuccessorVersion: overrides.createSuccessorVersion ?? vi.fn(),
     schedulePromotion: overrides.schedulePromotion ?? vi.fn(),
     deleteLogicalTariff: overrides.deleteLogicalTariff ?? vi.fn(),
@@ -234,6 +235,7 @@ const renderTariffList = (
     onCreateTariff={props.onCreateTariff ?? vi.fn()}
     getTariffEditHref={props.getTariffEditHref ?? ((key) => `#tariffs/edit/${encodeURIComponent(key)}`)}
     onEditTariff={props.onEditTariff ?? vi.fn()}
+    onEditScheduledTariff={props.onEditScheduledTariff ?? vi.fn()}
     tariffLocationHydration={props.tariffLocationHydration ?? {
       providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
     }}
@@ -255,6 +257,7 @@ const tariffListElement = (
     onCreateTariff={props.onCreateTariff ?? vi.fn()}
     getTariffEditHref={props.getTariffEditHref ?? ((key) => `#tariffs/edit/${encodeURIComponent(key)}`)}
     onEditTariff={props.onEditTariff ?? vi.fn()}
+    onEditScheduledTariff={props.onEditScheduledTariff ?? vi.fn()}
     tariffLocationHydration={props.tariffLocationHydration ?? {
       providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
     }}
@@ -276,6 +279,7 @@ function TariffListCreateHarness(): React.ReactElement {
       onCreateTariff={() => setTariffFormState({ mode: 'create' })}
       getTariffEditHref={(key) => `#tariffs/edit/${encodeURIComponent(key)}`}
       onEditTariff={vi.fn()}
+      onEditScheduledTariff={vi.fn()}
       tariffLocationHydration={{ providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn() }}
       onCloseForm={() => setTariffFormState({ mode: 'closed' })}
       onSaveComplete={vi.fn()}

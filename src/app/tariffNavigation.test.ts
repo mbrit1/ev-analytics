@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { useAuth } from '../features/auth'
 import { useSyncStatus } from '../features/offline-sync'
-import { isOrdinaryTariffActivation } from './tariffNavigation'
+import { isOrdinaryTariffActivation, parseTariffLocation, tariffEditHref } from './tariffNavigation'
 
 vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
@@ -252,5 +252,20 @@ describe('app-owned tariff navigation', () => {
 
     // Assert: Forward restores the marked Analytics destination without a new click.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Analytics' })).toBeInTheDocument())
+  })
+
+  it('round-trips a scheduled-version editor location and rejects malformed variants', () => {
+    // Arrange: Use identifiers that need encoding.
+    const href = tariffEditHref('provider/1::lidl', 'version/2')
+
+    // Act/Assert: Only the exact scheduled suffix is recognized.
+    expect(href).toBe('#tariffs/edit/provider%2F1%3A%3Alidl/scheduled/version%2F2')
+    expect(parseTariffLocation(href)).toEqual({
+      kind: 'edit', logicalTariffKey: 'provider/1::lidl', scheduledVersionId: 'version/2',
+    })
+    expect(parseTariffLocation('#tariffs/edit/key/scheduled')).toEqual({ kind: 'malformed' })
+    expect(parseTariffLocation('#tariffs/edit/key/scheduled/')).toEqual({ kind: 'malformed' })
+    expect(parseTariffLocation('#tariffs/edit/key/scheduled/id/extra')).toEqual({ kind: 'malformed' })
+    expect(parseTariffLocation('#tariffs/edit/key/other/id')).toEqual({ kind: 'malformed' })
   })
 })

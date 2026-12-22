@@ -16,6 +16,8 @@ import {
   type ScheduleTemporaryPromotionInput,
   type UpdateCurrentTariffVersionInput,
   updateCurrentTariffVersion as updateCurrentTariffVersionService,
+  type UpdateScheduledTariffVersionInput,
+  updateScheduledTariffVersion,
 } from '../services/planService';
 import {
   createProviderWithTariff,
@@ -33,6 +35,7 @@ export interface UseChargingPlansResult {
   addProviderWithFirstTariff: (input: CreateProviderWithTariffInput) => Promise<void>;
   logicalTariffs: LogicalTariff[];
   updateCurrentVersion: (input: UpdateCurrentTariffVersionInput) => Promise<void>;
+  updateScheduledVersion: (input: UpdateScheduledTariffVersionInput) => Promise<void>;
   createSuccessorVersion: (input: CreateSuccessorTariffVersionInput) => Promise<void>;
   schedulePromotion: (input: ScheduleTemporaryPromotionInput) => Promise<void>;
   deleteLogicalTariff: (input: LogicalTariffIdentityInput) => Promise<void>;
@@ -71,6 +74,10 @@ export function useChargingPlans(): UseChargingPlansResult {
     await updateCurrentTariffVersionService(input);
   };
 
+  const updateScheduledVersion = async (input: UpdateScheduledTariffVersionInput) => {
+    await updateScheduledTariffVersion(input);
+  };
+
   const createSuccessorVersion = async (input: CreateSuccessorTariffVersionInput) => {
     await createSuccessorTariffVersion(input);
   };
@@ -98,6 +105,7 @@ export function useChargingPlans(): UseChargingPlansResult {
     addChargingPlan,
     addProviderWithFirstTariff,
     updateCurrentVersion,
+    updateScheduledVersion,
     createSuccessorVersion,
     schedulePromotion,
     deleteLogicalTariff,

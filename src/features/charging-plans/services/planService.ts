@@ -4,6 +4,7 @@ import {
   addUtcDays,
   buildLogicalTariffs,
   buildCurrentChargingPlans,
+  formatLongDisplayDate,
   formatUtcDate,
   getLogicalTariffKey,
   hydrateChargingPlanDates,
@@ -60,6 +61,14 @@ export interface CreateSuccessorTariffVersionInput extends LogicalTariffIdentity
   notes?: string;
 }
 
+/** Edits one not-yet-started version, identified by the exact row the user opened. */
+export interface UpdateScheduledTariffVersionInput extends LogicalTariffIdentityInput {
+  versionSnapshot: TariffVersionSnapshot;
+  prices: TariffPriceInput;
+  affiliation?: string;
+  notes?: string;
+}
+
 export interface UpdateLogicalTariffDetailsInput extends LogicalTariffIdentityInput {
   nextProviderId: string;
   nextName: string;
@@ -67,8 +76,8 @@ export interface UpdateLogicalTariffDetailsInput extends LogicalTariffIdentityIn
   notes?: string;
 }
 
-/** Immutable version fields presented to the user when retirement is confirmed. */
-export interface RetirementVersionSnapshot {
+/** Version fields captured when the user opened a form or confirmation, used to detect stale writes. */
+export interface TariffVersionSnapshot {
   id: string;
   updated_at: Date;
   valid_from: Date;
@@ -76,6 +85,9 @@ export interface RetirementVersionSnapshot {
 }
 
 /** Owner-scoped request to retire one logical tariff on an inclusive UTC date. */
+/** Immutable version fields presented to the user when retirement is confirmed. */
+export type RetirementVersionSnapshot = TariffVersionSnapshot;
+
 export interface RetireLogicalTariffInput extends LogicalTariffIdentityInput {
   retirementDate: Date;
   versionSnapshot: readonly RetirementVersionSnapshot[];
@@ -530,6 +542,13 @@ export async function getChargingPlanHistory(
   return sortPlansByStartDate(relatedPlans.map(hydrateChargingPlanDates));
 }
 
+function matchesVersionSnapshot(version: ChargingPlan, expected: TariffVersionSnapshot): boolean {
+  return expected.id === version.id
+    && expected.updated_at.getTime() === version.updated_at.getTime()
+    && expected.valid_from.getTime() === version.valid_from.getTime()
+    && (expected.valid_to?.getTime() ?? null) === (version.valid_to?.getTime() ?? null);
+}
+
 function assertRetirementSnapshotMatches(
   versions: readonly ChargingPlan[],
   snapshot: readonly RetirementVersionSnapshot[],
@@ -543,10 +562,7 @@ function assertRetirementSnapshotMatches(
   const matches = versions.every((version) => {
     const expected = snapshotById.get(version.id);
 
-    return expected != null
-      && expected.updated_at.getTime() === version.updated_at.getTime()
-      && expected.valid_from.getTime() === version.valid_from.getTime()
-      && (expected.valid_to?.getTime() ?? null) === (version.valid_to?.getTime() ?? null);
+    return expected != null && matchesVersionSnapshot(version, expected);
   });
 
   if (!matches) {
@@ -801,6 +817,73 @@ export async function updateCurrentTariffVersion(
   });
 }
 
+/**
+ * Updates prices and notes on one scheduled version in place.
+ *
+ * Identity and validity stay fixed: renaming a single version would split it
+ * from its logical tariff, and moving a boundary would open a gap or overlap.
+ */
+export async function updateScheduledTariffVersion(
+  input: UpdateScheduledTariffVersionInput
+): Promise<void> {
+  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
+    await assertOwnedProviderReference(input.userId, input.providerId);
+    const versions = await loadLogicalVersionsFromTable(
+      db.charging_plans,
+      input.userId,
+      input.providerId,
+      input.name
+    );
+    const scheduledVersion = versions.find((version) => version.id === input.versionSnapshot.id);
+
+    if (!scheduledVersion) {
+      throw new Error('This scheduled tariff no longer exists. Return to the tariff list and try again.');
+    }
+
+    const now = new Date();
+    if (scheduledVersion.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
+      throw new Error('This tariff has already started. Return to the tariff list and edit the current tariff instead.');
+    }
+
+    if (!matchesVersionSnapshot(scheduledVersion, input.versionSnapshot)) {
+      throw new Error('This scheduled tariff changed since you opened it. Return to the tariff list and open it again.');
+    }
+
+    const updatedVersion: ChargingPlan = {
+      ...scheduledVersion,
+      ac_price_per_kwh: input.prices.ac_price_per_kwh,
+      dc_price_per_kwh: input.prices.dc_price_per_kwh,
+      roaming_ac_price_per_kwh: input.prices.roaming_ac_price_per_kwh,
+      roaming_dc_price_per_kwh: input.prices.roaming_dc_price_per_kwh,
+      monthly_base_fee: input.prices.monthly_base_fee,
+      session_fee: input.prices.session_fee,
+      affiliation: 'affiliation' in input ? input.affiliation : scheduledVersion.affiliation,
+      notes: 'notes' in input ? input.notes : scheduledVersion.notes,
+      updated_at: now,
+    };
+
+    const providerVersions = await loadProviderVersionsFromTable(
+      db.charging_plans,
+      input.userId,
+      input.providerId,
+    );
+    assertNoPaidTariffOverlap([updatedVersion], providerVersions);
+
+    await putPlanAndQueue(db.charging_plans, db.sync_outbox, updatedVersion, 'UPDATE', now);
+  });
+}
+
+/** Explains why a successor cannot start on an occupied date and what to do instead. */
+function buildOccupiedStartError(existing: ChargingPlan): Error {
+  const start = formatLongDisplayDate(existing.valid_from);
+
+  return existing.valid_from.getTime() > startOfUtcDay(new Date()).getTime()
+    ? new Error(
+      `A tariff update is already scheduled for ${start}. To change it, choose “Edit scheduled tariff” from the tariff’s actions menu, or pick a later start date.`
+    )
+    : new Error(`A tariff version already starts on ${start}. Pick a later start date.`);
+}
+
 export async function createSuccessorTariffVersion(
   input: CreateSuccessorTariffVersionInput
 ): Promise<void> {
@@ -816,19 +899,19 @@ export async function createSuccessorTariffVersion(
     const baseline = resolveEffectivePlanForDate(versions, input.effectiveFrom);
 
     if (!baseline) {
-      throw buildLogicalTariffMissingError(input.providerId, input.name);
+      throw new Error(
+        `This tariff is not active on ${formatLongDisplayDate(input.effectiveFrom)}. Pick a start date within its validity.`
+      );
     }
 
     if (input.effectiveFrom.getTime() <= baseline.valid_from.getTime()) {
-      throw new Error('effectiveFrom must be after the current baseline start date');
+      throw buildOccupiedStartError(baseline);
     }
 
     const conflictingVersion = findFirstVersionStartingWithin(versions, input.effectiveFrom);
 
     if (conflictingVersion) {
-      throw new Error(
-        `Cannot schedule tariff change because version starting ${formatUtcDate(conflictingVersion.valid_from)} already exists`
-      );
+      throw buildOccupiedStartError(conflictingVersion);
     }
 
     const now = new Date();

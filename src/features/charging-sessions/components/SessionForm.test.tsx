@@ -191,6 +191,7 @@ describe('SessionForm', () => {
       addChargingPlan: vi.fn(),
       addProviderWithFirstTariff: vi.fn(),
       updateCurrentVersion: vi.fn(),
+      updateScheduledVersion: vi.fn(),
       createSuccessorVersion: vi.fn(),
       schedulePromotion: vi.fn(),
       deleteLogicalTariff: vi.fn(),

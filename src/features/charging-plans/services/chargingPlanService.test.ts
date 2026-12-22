@@ -20,6 +20,7 @@ import {
   switchActivePaidTariff,
   updateCurrentTariffVersion,
   updateLogicalTariffDetails,
+  updateScheduledTariffVersion,
 } from './planService'
 import { ProviderReferenceUnavailableError } from './providerService'
 import { getLogicalTariffKey } from '../model/logicalTariffs'
@@ -169,11 +170,28 @@ const buildRetirementInput = (
   ...overrides,
 })
 
+const buildScheduledEdit = async (id = 'scheduled') => {
+  const version = (await db.charging_plans.get(id))!
+  return {
+    userId: 'user-1',
+    providerId: 'provider-1',
+    name: 'Lidl',
+    versionSnapshot: {
+      id,
+      updated_at: version.updated_at,
+      valid_from: version.valid_from,
+      valid_to: version.valid_to ?? null,
+    },
+    prices: buildPrices({ ac_price_per_kwh: 44 }),
+  }
+}
+
 type PlanMutationKind =
   | 'switchActivePaidTariff'
   | 'retireLogicalTariff'
   | 'scheduleTemporaryPromotion'
   | 'updateCurrentTariffVersion'
+  | 'updateScheduledTariffVersion'
   | 'createSuccessorTariffVersion'
   | 'deleteLogicalTariff'
 
@@ -182,6 +200,7 @@ const planMutationKinds: PlanMutationKind[] = [
   'retireLogicalTariff',
   'scheduleTemporaryPromotion',
   'updateCurrentTariffVersion',
+  'updateScheduledTariffVersion',
   'createSuccessorTariffVersion',
   'deleteLogicalTariff',
 ]
@@ -237,6 +256,11 @@ const buildPlanMutation = async (kind: PlanMutationKind): Promise<(() => Promise
         prices: buildPrices({ ac_price_per_kwh: 55 }),
       })
     }
+    case 'updateScheduledTariffVersion':
+      await seedBaselineAndScheduledSuccessor()
+      return () => withSystemTime('2026-08-16T12:00:00.000Z', async () => updateScheduledTariffVersion(
+        await buildScheduledEdit(),
+      ))
     case 'createSuccessorTariffVersion':
       await seedOpenBaseline({ id: 'guard-successor-baseline' })
       return () => createSuccessorTariffVersion({
@@ -728,7 +752,7 @@ describe('planService', () => {
       nextName: 'Lidl',
       effectiveFrom: utc('2026-08-15'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('Cannot schedule tariff change because version starting 2026-09-01 already exists')
+    })).rejects.toThrow(/already (scheduled for|starts on) 01 Sept? 2026/)
 
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -811,7 +835,7 @@ describe('planService', () => {
       nextName: 'Lidl',
       effectiveFrom: utc('2026-01-01'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('effectiveFrom must be after the current baseline start date')
+    })).rejects.toThrow('A tariff version already starts on 01 Jan 2026. Pick a later start date.')
     expect(await db.charging_plans.count()).toBe(1)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -895,7 +919,7 @@ describe('planService', () => {
       nextName: 'Lidl',
       effectiveFrom: utc('2026-08-15'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('No active tariff baseline exists for provider-1::lidl')
+    })).rejects.toThrow('This tariff is not active on 15 Aug 2026. Pick a start date within its validity.')
     expect(await db.charging_plans.count()).toBe(0)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -1173,6 +1197,116 @@ describe('planService', () => {
     // Assert: The edited current row persists the submitted validity end date.
     const [plan] = sortedLogicalRows(await getChargingPlanVersions('user-1'))
     expect(plan?.valid_to?.toISOString()).toBe('2026-12-31T00:00:00.000Z')
+  })
+
+  it('edits a scheduled version in place while preserving siblings, boundaries, metadata, and sessions', async () => {
+    // Arrange: Seed a current version, a scheduled successor, and a historical session.
+    await seedBaselineAndScheduledSuccessor()
+    const base = await db.charging_plans.get('base')
+    await db.sessions.add(buildSession({ id: 'session-1', tariff_plan_id: 'base' }))
+    const session = await db.sessions.get('session-1')
+    const input = await buildScheduledEdit()
+
+    // Act: Reprice only the scheduled version.
+    await withSystemTime('2026-08-31T23:59:00.000Z', () => updateScheduledTariffVersion(input))
+
+    // Assert: One row and one complete outbox payload change; cleared prices become unavailable.
+    expect(await db.charging_plans.count()).toBe(2)
+    expect(await db.charging_plans.get('base')).toEqual(base)
+    expect(await db.sessions.get('session-1')).toEqual(session)
+    const updated = await db.charging_plans.get('scheduled')
+    expect(updated).toMatchObject({
+      name: 'Lidl', valid_from: utc('2026-09-01'), valid_to: null,
+      ac_price_per_kwh: 44, affiliation: 'member', notes: 'fixture',
+    })
+    expect(updated?.dc_price_per_kwh).toBeUndefined()
+    const outbox = await db.sync_outbox.toArray()
+    expect(outbox).toHaveLength(1)
+    expect(outbox[0]).toMatchObject({ table_name: 'charging_plans', action: 'UPDATE', payload: { id: 'scheduled', ac_price_per_kwh: 44 } })
+  })
+
+  it('queues a scheduled edit after the still-pending insert of the same version', async () => {
+    // Arrange: Schedule a promotion offline so its restoration insert has not synced.
+    await seedOpenBaseline({ id: 'base' })
+    await scheduleTemporaryPromotion({
+      userId: 'user-1', providerId: 'provider-1', name: 'Lidl',
+      promoStart: utc('2026-12-01'), promoEndInclusive: utc('2026-12-31'),
+      prices: buildPrices({ ac_price_per_kwh: 29 }),
+    })
+    const restoration = (await db.charging_plans.toArray()).find((plan) => plan.valid_from.getTime() === utc('2027-01-01').getTime())!
+
+    // Act: Edit the restoration before anything is uploaded.
+    const input = await buildScheduledEdit(restoration.id)
+    await withSystemTime('2026-12-22T12:00:00.000Z', () => updateScheduledTariffVersion(input))
+
+    // Assert: Replay inserts the version before applying its update.
+    const actions = (await db.sync_outbox.orderBy('id').toArray())
+      .filter((entry) => entry.payload.id === restoration.id)
+      .map((entry) => entry.action)
+    expect(actions).toEqual(['INSERT', 'UPDATE'])
+  })
+
+  it('rejects started, stale, missing, and foreign scheduled edits without writes', async () => {
+    // Arrange: Capture valid input and derive each way it can stop being valid.
+    await seedBaselineAndScheduledSuccessor()
+    const input = await buildScheduledEdit()
+    const before = await snapshotPlanMutationState()
+    const editAt = (time: string, overrides: Partial<typeof input> = {}) => (
+      withSystemTime(time, () => updateScheduledTariffVersion({ ...input, ...overrides }))
+    )
+
+    // Act/Assert: Every rejected edit explains itself and leaves local state untouched.
+    await expect(editAt('2026-09-01T00:00:00.000Z')).rejects.toThrow('already started')
+    await expect(editAt('2026-08-16T12:00:00.000Z', {
+      versionSnapshot: { ...input.versionSnapshot, updated_at: utc('2025-01-01') },
+    })).rejects.toThrow('changed since you opened it')
+    await expect(editAt('2026-08-16T12:00:00.000Z', {
+      versionSnapshot: { ...input.versionSnapshot, id: 'gone' },
+    })).rejects.toThrow('no longer exists')
+    await expect(editAt('2026-08-16T12:00:00.000Z', { userId: 'user-2' })).rejects.toThrow()
+    expect(await snapshotPlanMutationState()).toEqual(before)
+  })
+
+  it('rejects a scheduled edit whose new base fee overlaps another paid tariff', async () => {
+    // Arrange: Another paid tariff of the provider covers the scheduled period.
+    await seedBaselineAndScheduledSuccessor()
+    await db.charging_plans.add(buildPlan({ id: 'paid', name: 'Paid', monthly_base_fee: 499 }))
+    const input = await buildScheduledEdit()
+
+    // Act/Assert: The provider-level paid invariant still applies.
+    await expect(withSystemTime('2026-08-16T12:00:00.000Z', () => updateScheduledTariffVersion({
+      ...input, prices: buildPrices({ monthly_base_fee: 999 }),
+    }))).rejects.toThrow('Paid tariff validity overlaps')
+    expect(await db.sync_outbox.count()).toBe(0)
+  })
+
+  it('rolls back a scheduled edit when queueing it fails', async () => {
+    // Arrange: Force the outbox write to fail after the plan write.
+    await seedBaselineAndScheduledSuccessor()
+    const input = await buildScheduledEdit()
+    const before = await snapshotPlanMutationState()
+    const addSpy = vi.spyOn(db.sync_outbox, 'add').mockRejectedValueOnce(new Error('outbox failure'))
+
+    // Act/Assert: Plan and outbox stay consistent.
+    await expect(withSystemTime('2026-08-16T12:00:00.000Z', () => updateScheduledTariffVersion(input)))
+      .rejects.toThrow('outbox failure')
+    expect(await snapshotPlanMutationState()).toEqual(before)
+    addSpy.mockRestore()
+  })
+
+  it('points a duplicate-date successor at the scheduled edit but still accepts a later free date', async () => {
+    // Arrange: One update is already scheduled for September.
+    await seedBaselineAndScheduledSuccessor()
+    const scheduleAt = (date: string) => withSystemTime('2026-08-16T12:00:00.000Z', () => createSuccessorTariffVersion({
+      userId: 'user-1', providerId: 'provider-1', name: 'Lidl', nextName: 'Lidl',
+      effectiveFrom: utc(date), prices: buildPrices({ ac_price_per_kwh: 24 }),
+    }))
+
+    // Act/Assert: The occupied date is refused with a next step; a new date succeeds.
+    await expect(scheduleAt('2026-09-01')).rejects.toThrow('Edit scheduled tariff')
+    expect(await db.charging_plans.count()).toBe(2)
+    await scheduleAt('2026-10-01')
+    expect(await db.charging_plans.count()).toBe(3)
   })
 
   it('creates a successor when valid_from changes', async () => {
