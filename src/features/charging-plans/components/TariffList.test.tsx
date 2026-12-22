@@ -8,7 +8,7 @@ import { useProviders } from '../hooks/useProviders';
 import { useUtcToday } from '../hooks/useUtcToday';
 import { useAuth } from '../../auth';
 import type { ChargingPlan, Provider } from '../../../infra/db';
-import type { LogicalTariff } from '../model/logicalTariffs';
+import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../services/planService';
 import { DuplicateProviderNameError } from '../services/providerService';
 
@@ -183,16 +183,8 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     versions: overrides.versions ?? [baseline, successor],
     currentVersion: overrides.currentVersion ?? baseline,
     nextVersion: overrides.nextVersion ?? successor,
-    badge: overrides.badge ?? {
-      kind: 'upcoming_change',
-      date: '2026-08-15',
-      label: 'Upcoming change on 15 Aug',
-    },
-    upcomingVisibility: overrides.upcomingVisibility ?? {
-      kind: 'indicator',
-      effectiveDate: '2026-08-15',
-      label: 'Update scheduled · 15 Aug 2026',
-    },
+    dateLabel: overrides.dateLabel ?? null,
+    upcomingVisibility: overrides.upcomingVisibility ?? { kind: 'none' },
     lifecycle: overrides.lifecycle ?? {
       kind: 'current',
       finalEffectiveVersion: successor,
@@ -349,12 +341,11 @@ describe('TariffList', () => {
     // Act: Render the grouped tariff list.
     renderTariffList();
 
-    // Assert: The list shows one grouped main anchor, the upcoming indicator, and the current price.
+    // Assert: The list shows one grouped main anchor and the current price.
     expect(screen.queryByRole('link', { name: /^Edit /i })).not.toBeInTheDocument();
     const mainAnchor = screen.getByRole('link', { name: /open tariff ionity lidl/i });
     expect(mainAnchor).toContainElement(screen.getByRole('heading', { name: 'Ionity', level: 2 }));
     expect(mainAnchor).toHaveTextContent('0,29 €');
-    expect(screen.getByText('Update scheduled · 15 Aug 2026')).toBeInTheDocument();
     expect(screen.getByText('0,29 €')).toBeInTheDocument();
   });
 
@@ -460,11 +451,10 @@ describe('TariffList', () => {
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [
         buildLogicalTariff({
-          badge: undefined,
           upcomingVisibility: {
             kind: 'preview',
             effectiveDate: '2026-07-06',
-            label: 'Next Update · 06 Jul 2026',
+            label: 'From 06 Jul 2026',
             changes: [
               { label: 'Domestic DC', valueCents: 53 },
               { label: 'Roaming DC', valueCents: 63 },
@@ -478,36 +468,32 @@ describe('TariffList', () => {
     renderTariffList();
 
     // Assert: The section label, date, and discrete future rows appear in order.
-    const nextUpdate = screen.getByText('Next Update', { exact: true });
-    const effectiveDate = screen.getByText('06 Jul 2026', { exact: true });
+    const heading = screen.getByText('From 06 Jul 2026', { exact: true });
     const domesticDcLabels = screen.getAllByText('Domestic DC', { exact: true });
     const domesticDcLabel = domesticDcLabels[domesticDcLabels.length - 1];
     const domesticDcValue = screen.getByText('0,53 €', { exact: true });
     const roamingDcLabel = screen.getByText('Roaming DC', { exact: true });
     const roamingDcValue = screen.getByText('0,63 €', { exact: true });
-    expect(nextUpdate).toBeInTheDocument();
-    expect(effectiveDate).toBeInTheDocument();
+    expect(heading).toBeInTheDocument();
     expect(domesticDcLabel).toBeInTheDocument();
     expect(domesticDcValue).toBeInTheDocument();
     expect(roamingDcLabel).toBeInTheDocument();
     expect(roamingDcValue).toBeInTheDocument();
-    expect(nextUpdate.compareDocumentPosition(effectiveDate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(effectiveDate.compareDocumentPosition(domesticDcLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(domesticDcLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(domesticDcLabel.compareDocumentPosition(roamingDcLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText('Next Update · 06 Jul 2026', { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText(/next update/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Domestic DC 0,53 € · Roaming DC 0,63 €', { exact: true })).not.toBeInTheDocument();
   });
 
-  it('omits roaming prices without values from the upcoming preview', () => {
-    // Arrange: Render a preview where both roaming prices are unavailable.
+  it('names prices that are no longer available in the upcoming preview', () => {
+    // Arrange: Render a preview where the new version removes both roaming prices.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [
         buildLogicalTariff({
-          badge: undefined,
           upcomingVisibility: {
             kind: 'preview',
             effectiveDate: '2026-07-01',
-            label: 'Next Update · 01 Jul 2026',
+            label: 'From 01 Jul 2026',
             changes: [
               { label: 'Domestic AC', valueCents: 59 },
               { label: 'Roaming AC', valueCents: null },
@@ -521,14 +507,63 @@ describe('TariffList', () => {
     // Act: Render the tariff cards.
     renderTariffList();
 
-    // Assert: The valued change remains while unavailable roaming entries are absent.
-    const domesticAcLabels = screen.getAllByText('Domestic AC', { exact: true });
-    expect(domesticAcLabels[domesticAcLabels.length - 1]).toBeInTheDocument();
+    // Assert: The valued change stays and each removed price says so instead of an amount.
     expect(screen.getByText('0,59 €', { exact: true })).toBeInTheDocument();
-    expect(screen.queryByText(/roaming ac/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/roaming dc/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('Next Update · 01 Jul 2026', { exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+    for (const label of ['Roaming AC', 'Roaming DC']) {
+      expect(screen.getByText(label).parentElement).toHaveTextContent('No longer available');
+    }
+  });
+
+  it.each([
+    {
+      situation: 'other prices follow directly',
+      plans: [
+        buildPlan({ id: 'current', provider_id: 'p1', valid_to: utc('2027-01-01') }),
+        buildPlan({ id: 'next', provider_id: 'p1', valid_from: utc('2027-01-01') }),
+      ],
+      today: '2026-10-01',
+      line: 'Prices until 31 Dec 2026',
+    },
+    {
+      situation: 'nothing follows',
+      plans: [buildPlan({ provider_id: 'p1', valid_to: utc('2027-01-01') })],
+      today: '2026-10-01',
+      line: 'Ends 31 Dec 2026',
+    },
+    {
+      situation: 'it is the last day and nothing follows',
+      plans: [buildPlan({ provider_id: 'p1', valid_to: utc('2027-01-01') })],
+      today: '2026-12-31',
+      line: 'Ends today',
+    },
+    {
+      situation: 'the tariff has not started',
+      plans: [buildPlan({ provider_id: 'p1', valid_from: utc('2027-01-10') })],
+      today: '2026-10-01',
+      line: 'Starts 10 Jan 2027',
+    },
+    {
+      situation: 'new prices start within 7 days',
+      plans: [
+        buildPlan({ id: 'current', provider_id: 'p1', valid_to: utc('2027-01-01') }),
+        buildPlan({ id: 'next', provider_id: 'p1', valid_from: utc('2027-01-01'), dc_price_per_kwh: 65 }),
+      ],
+      today: '2026-12-28',
+      line: 'From 01 Jan 2027',
+    },
+  ])('shows "$line" on the card when $situation', ({ plans, today, line }) => {
+    // Arrange: Derive the card from stored versions on the supplied UTC day.
+    vi.mocked(useUtcToday).mockReturnValue(utc(today));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs(plans, utc(today)),
+    }));
+
+    // Act: Render the tariff cards.
+    renderTariffList();
+
+    // Assert: The card states the date without labelling a promotion.
+    expect(screen.getByText(line, { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText(/promo until|update scheduled/i)).not.toBeInTheDocument();
   });
 
   it('keeps display identity deduplicated while preserving empty, distinct, and fallback identities', () => {
@@ -897,7 +932,7 @@ describe('TariffList', () => {
         buildLogicalTariff({ key: 'p1::scheduled-tariff', name: 'Scheduled Tariff', versions: [scheduled], currentVersion: null,
           nextVersion: scheduled, upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'scheduled', finalEffectiveVersion: scheduled, finalActiveDate: null } }),
         buildLogicalTariff({ key: 'p1::ending-today-tariff', name: 'Ending Today Tariff', versions: [endingToday], currentVersion: endingToday,
-          nextVersion: null, upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' } }),
+          nextVersion: null, upcomingVisibility: { kind: 'none' }, dateLabel: 'Ends today', lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' } }),
         buildLogicalTariff({ key: 'p1::retired-tariff', name: 'Retired Tariff', versions: [retired], currentVersion: null,
           nextVersion: null, upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'retired', finalEffectiveVersion: retired, finalActiveDate: '2026-08-15' } }),
       ],
@@ -1057,6 +1092,7 @@ describe('TariffList', () => {
     });
     const endingTodayLogicalTariff = buildLogicalTariff({
       versions: [endingToday], currentVersion: endingToday, nextVersion: null, upcomingVisibility: { kind: 'none' },
+      dateLabel: 'Ends today',
       lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' },
     });
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [currentLogicalTariff], retireLogicalTariff }));

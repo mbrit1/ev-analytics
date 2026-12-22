@@ -219,15 +219,15 @@ describe('seed-data', () => {
       today.getUTCDate()
     ));
 
-    // Act: Locate the active promo badge and any session saved against its raw version id.
+    // Act: Locate the promotion tariff and any session saved against its raw version id.
     const promoTariff = buildLogicalTariffs(toLogicalTariffPlans(), currentUtcDay)
-      .find((logicalTariff) => logicalTariff.badge?.kind === 'promo');
+      .find((logicalTariff) => logicalTariff.providerId === 'p7');
     const promoSession = mockSessions.find(
       (session) => session.tariff_plan_id === promoTariff?.currentVersion?.id
     );
 
-    // Assert: Mock mode always exposes a live promotion badge and a matching session.
-    expect(promoTariff?.badge?.kind).toBe('promo');
+    // Assert: Mock mode always exposes a running promotion and a matching session.
+    expect(promoTariff?.dateLabel).toMatch(/^Prices until /);
     expect(promoTariff?.currentVersion).not.toBeNull();
     expect(promoSession?.session_mode).toBe('plan');
   });

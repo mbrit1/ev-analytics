@@ -1,15 +1,8 @@
 import type { ChargingPlan } from './types'
 
-export type LogicalTariffHistoryLabel = 'Current' | 'Scheduled' | 'Promotion' | 'Past' | 'Restored'
-
-export interface LogicalTariffBadge {
-  kind: 'promo' | 'upcoming_change'
-  date: string
-  label: string
-}
+export type LogicalTariffHistoryLabel = 'Current' | 'Scheduled' | 'Past'
 
 export const PREVIEW_THRESHOLD_DAYS = 7
-export const INDICATOR_THRESHOLD_DAYS = 30
 
 export interface UpcomingTariffChange {
   label: 'Domestic AC' | 'Domestic DC' | 'Roaming AC' | 'Roaming DC' | 'Monthly Base Fee' | 'Session Fee'
@@ -18,7 +11,6 @@ export interface UpcomingTariffChange {
 
 export type LogicalTariffUpcomingVisibility =
   | { kind: 'none' }
-  | { kind: 'indicator'; effectiveDate: string; label: string }
   | {
       kind: 'preview'
       effectiveDate: string
@@ -50,7 +42,8 @@ export interface LogicalTariff {
   currentVersion: ChargingPlan | null
   nextVersion: ChargingPlan | null
   lifecycle: LogicalTariffLifecycle
-  badge?: LogicalTariffBadge
+  /** Card copy for the known start or end of the prices; null when neither applies. */
+  dateLabel: string | null
   upcomingVisibility: LogicalTariffUpcomingVisibility
   history: LogicalTariffHistoryRow[]
 }
@@ -58,21 +51,6 @@ export interface LogicalTariff {
 export interface CurrentChargingPlanOptions {
   at: Date
 }
-
-const PRICE_STRUCTURE_KEYS = [
-  'ac_price_per_kwh',
-  'dc_price_per_kwh',
-  'roaming_ac_price_per_kwh',
-  'roaming_dc_price_per_kwh',
-  'monthly_base_fee',
-  'session_fee',
-] as const
-
-const DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'UTC',
-  day: '2-digit',
-  month: 'short',
-})
 
 type ChargingPlanDateValue = Date | string | null | undefined
 
@@ -132,25 +110,6 @@ const sortPlansByStartDate = (plans: ChargingPlan[]): ChargingPlan[] =>
 
 const isDeleted = (plan: ChargingPlan): boolean => Boolean(plan.deleted_at)
 
-const samePriceStructure = (left: ChargingPlan, right: ChargingPlan): boolean =>
-  PRICE_STRUCTURE_KEYS.every((key) => left[key] === right[key])
-
-const isPromotionAt = (sorted: ChargingPlan[], index: number): boolean => {
-  const previous = sorted[index - 1]
-  const candidate = sorted[index]
-  const restore = sorted[index + 1]
-
-  if (!previous || !candidate?.valid_to || !restore) {
-    return false
-  }
-
-  return (
-    previous.valid_to?.getTime() === candidate.valid_from.getTime()
-    && restore.valid_from.getTime() === candidate.valid_to.getTime()
-    && samePriceStructure(previous, restore)
-  )
-}
-
 const getTemporalLabel = (plan: ChargingPlan, today: Date): LogicalTariffHistoryLabel => {
   if (plan.valid_from.getTime() > today.getTime()) {
     return 'Scheduled'
@@ -162,8 +121,6 @@ const getTemporalLabel = (plan: ChargingPlan, today: Date): LogicalTariffHistory
 
   return 'Past'
 }
-
-const formatDisplayDate = (date: Date): string => DATE_FORMATTER.format(date)
 
 const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
@@ -200,39 +157,12 @@ const buildUpcomingChangePreview = (
   nextVersion: ChargingPlan,
 ): UpcomingTariffChange[] =>
   PRICE_PREVIEW_FIELDS.flatMap(([field, label]) => {
-    const currentValue = currentVersion?.[field]
-    const nextValue = nextVersion[field]
+    // Synced rows can hold null where local rows omit a price; both mean unavailable.
+    const currentValue = currentVersion?.[field] ?? null
+    const nextValue = nextVersion[field] ?? null
 
-    if (currentValue === nextValue) {
-      return []
-    }
-
-    return [{ label, valueCents: nextValue ?? null }]
+    return currentValue === nextValue ? [] : [{ label, valueCents: nextValue }]
   })
-
-const buildBadgeForVersion = (
-  sorted: ChargingPlan[],
-  index: number,
-  promotionIndexes: Set<number>,
-): LogicalTariffBadge | undefined => {
-  const version = sorted[index]
-
-  if (promotionIndexes.has(index) && version.valid_to) {
-    const inclusiveEnd = addUtcDays(version.valid_to, -1)
-
-    return {
-      kind: 'promo',
-      date: formatUtcDate(inclusiveEnd),
-      label: `Promo until ${formatDisplayDate(inclusiveEnd)}`,
-    }
-  }
-
-  return {
-    kind: 'upcoming_change',
-    date: formatUtcDate(version.valid_from),
-    label: `Changes on ${formatDisplayDate(version.valid_from)}`,
-  }
-}
 
 export const getTariffUpdateVisibility = (
   currentVersion: ChargingPlan | null,
@@ -246,24 +176,50 @@ export const getTariffUpdateVisibility = (
   const daysUntilChange = getDaysUntilChange(nextVersion.valid_from, today)
 
   // Upcoming prices start after today; anything effective by now is not upcoming.
-  if (daysUntilChange <= 0 || daysUntilChange > INDICATOR_THRESHOLD_DAYS) {
+  if (daysUntilChange <= 0 || daysUntilChange > PREVIEW_THRESHOLD_DAYS) {
     return { kind: 'none' }
   }
 
-  if (daysUntilChange > PREVIEW_THRESHOLD_DAYS) {
-    return {
-      kind: 'indicator',
-      effectiveDate: formatUtcDate(nextVersion.valid_from),
-      label: `Update scheduled · ${formatLongDisplayDate(nextVersion.valid_from)}`,
-    }
+  const changes = buildUpcomingChangePreview(currentVersion, nextVersion)
+
+  if (changes.length === 0) {
+    return { kind: 'none' }
   }
 
   return {
     kind: 'preview',
     effectiveDate: formatUtcDate(nextVersion.valid_from),
-    label: `Next Update · ${formatLongDisplayDate(nextVersion.valid_from)}`,
-    changes: buildUpcomingChangePreview(currentVersion, nextVersion),
+    label: `From ${formatLongDisplayDate(nextVersion.valid_from)}`,
+    changes,
   }
+}
+
+/** Describes only known dates; it never infers why prices change. */
+const getTariffDateLabel = (
+  versions: ChargingPlan[],
+  currentVersion: ChargingPlan | null,
+  nextVersion: ChargingPlan | null,
+  today: Date,
+): string | null => {
+  if (!currentVersion) {
+    return nextVersion ? `Starts ${formatLongDisplayDate(nextVersion.valid_from)}` : null
+  }
+
+  const end = currentVersion.valid_to
+  if (!end) {
+    return null
+  }
+
+  const lastDay = addUtcDays(end, -1)
+
+  if (versions.some((version) => version.valid_from.getTime() === end.getTime())) {
+    return `Prices until ${formatLongDisplayDate(lastDay)}`
+  }
+
+  // Unlike the ending-today lifecycle, this also holds when a version resumes after a gap.
+  return lastDay.getTime() === startOfUtcDay(today).getTime()
+    ? 'Ends today'
+    : `Ends ${formatLongDisplayDate(lastDay)}`
 }
 
 export const resolveEffectivePlanForDate = (versions: ChargingPlan[], at: Date): ChargingPlan | null => {
@@ -334,44 +290,15 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
     .map(([key, groupPlans]) => {
       const versions = sortPlansByStartDate(groupPlans)
       const currentVersion = resolveEffectivePlanForDate(versions, today)
-      const currentIndex = currentVersion ? versions.findIndex((plan) => plan.id === currentVersion.id) : -1
-      const nextIndex = versions.findIndex((plan) => plan.valid_from.getTime() > today.getTime())
-      const nextVersion = nextIndex >= 0 ? versions[nextIndex] : null
-      const promotionIndexes = new Set<number>()
-      const restorationIndexes = new Set<number>()
+      const nextVersion = versions.find((plan) => plan.valid_from.getTime() > today.getTime()) ?? null
 
-      versions.forEach((_, index) => {
-        if (isPromotionAt(versions, index)) {
-          promotionIndexes.add(index)
-          restorationIndexes.add(index + 1)
-        }
-      })
+      const history = versions.map((plan): LogicalTariffHistoryRow => ({
+        plan,
+        labels: [getTemporalLabel(plan, today)],
+        startDate: formatUtcDate(plan.valid_from),
+        endDateInclusive: plan.valid_to ? formatUtcDate(addUtcDays(plan.valid_to, -1)) : null,
+      }))
 
-      const history = versions.map((plan, index): LogicalTariffHistoryRow => {
-        const labels: LogicalTariffHistoryLabel[] = []
-
-        if (promotionIndexes.has(index)) {
-          labels.push('Promotion')
-        } else if (restorationIndexes.has(index)) {
-          labels.push('Restored')
-        }
-
-        labels.push(getTemporalLabel(plan, today))
-
-        return {
-          plan,
-          labels,
-          startDate: formatUtcDate(plan.valid_from),
-          endDateInclusive: plan.valid_to ? formatUtcDate(addUtcDays(plan.valid_to, -1)) : null,
-        }
-      })
-
-      const badge =
-        currentIndex >= 0 && promotionIndexes.has(currentIndex)
-          ? buildBadgeForVersion(versions, currentIndex, promotionIndexes)
-          : nextIndex >= 0
-            ? buildBadgeForVersion(versions, nextIndex, promotionIndexes)
-            : undefined
       const upcomingVisibility = getTariffUpdateVisibility(currentVersion, nextVersion, today)
       const lifecycle = deriveLogicalTariffLifecycle(versions, currentVersion, nextVersion, today)
 
@@ -383,8 +310,8 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
         currentVersion,
         nextVersion,
         lifecycle,
+        dateLabel: getTariffDateLabel(versions, currentVersion, nextVersion, today),
         upcomingVisibility,
-        ...(badge ? { badge } : {}),
         history,
       }
     })
