@@ -662,6 +662,9 @@ export function TariffList({
       {!isCreateOpen && activeEditLogicalTariff && isEditableTarget && scheduledEditVersionId == null && (
         <TariffForm
           mode="edit"
+          isDirectlyFollowed={activeEditLogicalTariff.versions.some((version) => (
+            version.valid_from.getTime() === activeEditLogicalTariff.currentVersion?.valid_to?.getTime()
+          ))}
           onSubmit={handleEditSubmit}
           onCancel={onCloseForm}
           initialValues={{

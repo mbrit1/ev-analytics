@@ -108,6 +108,23 @@ const seedBaselineAndScheduledSuccessor = async (): Promise<void> => {
   ])
 }
 
+const seedPromotionAndFollowingVersion = async (): Promise<void> => {
+  await db.charging_plans.bulkAdd([
+    buildPlan({ id: 'promotion', valid_from: utc('2026-12-01'), valid_to: utc('2027-01-01') }),
+    buildPlan({ id: 'following', valid_from: utc('2027-01-01'), valid_to: null }),
+  ])
+}
+
+const promotionEdit = {
+  userId: 'user-1',
+  providerId: 'provider-1',
+  name: 'Lidl',
+  currentVersionId: 'promotion',
+  validFrom: utc('2026-12-01'),
+  nextName: 'Lidl',
+  prices: buildPrices({ ac_price_per_kwh: 39 }),
+}
+
 type SessionOverrides =
   | Partial<Extract<ChargingSession, { session_mode: 'plan' }>>
   | Partial<Extract<ChargingSession, { session_mode: 'ad_hoc' }>>
@@ -1197,6 +1214,70 @@ describe('planService', () => {
     // Assert: The edited current row persists the submitted validity end date.
     const [plan] = sortedLogicalRows(await getChargingPlanVersions('user-1'))
     expect(plan?.valid_to?.toISOString()).toBe('2026-12-31T00:00:00.000Z')
+  })
+
+  it.each([
+    ['ends before the next version starts', utc('2026-12-26')],
+    ['runs into the next version', utc('2027-01-11')],
+    ['is cleared', null],
+  ])('refuses a current-version end date that %s and writes nothing', async (_case, validTo) => {
+    // Arrange: Seed a promotion that the following prices directly succeed.
+    await seedPromotionAndFollowingVersion()
+    const plansBefore = await db.charging_plans.toArray()
+
+    // Act: Try to move the promotion's end away from the next version's start.
+    const update = updateCurrentTariffVersion({ ...promotionEdit, validTo })
+
+    // Assert: The refusal names both dates and nothing reaches Dexie or the outbox.
+    await expect(update).rejects.toThrow(
+      'Upcoming prices start on 01 Jan 2027. Keep Valid to as it is, or set it to 31 Dec 2026.',
+    )
+    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
+    expect(await db.sync_outbox.count()).toBe(0)
+  })
+
+  it('refuses a rename whose new end date overlaps a tariff with that name', async () => {
+    // Arrange: A bounded tariff with nothing after it, and another name starting later.
+    await db.charging_plans.bulkAdd([
+      buildPlan({ id: 'promotion', valid_from: utc('2026-12-01'), valid_to: utc('2027-01-01') }),
+      buildPlan({ id: 'other', name: 'Lidl Plus', valid_from: utc('2027-02-01') }),
+    ])
+
+    // Act: Rename onto that tariff while clearing the end date.
+    const update = updateCurrentTariffVersion({ ...promotionEdit, nextName: 'Lidl Plus', validTo: null })
+
+    // Assert: The overlap is refused and nothing is written.
+    await expect(update).rejects.toThrow('Tariff identity overlaps')
+    expect(await db.sync_outbox.count()).toBe(0)
+  })
+
+  it('edits promotion prices when the end date is unchanged', async () => {
+    // Arrange: Seed a promotion that the following prices directly succeed.
+    await seedPromotionAndFollowingVersion()
+
+    // Act: Reprice the promotion and resubmit its existing end date.
+    await updateCurrentTariffVersion({ ...promotionEdit, validTo: utc('2027-01-01') })
+
+    // Assert: Only the promotion is repriced and the boundary stays put.
+    expect(await db.charging_plans.get('promotion')).toMatchObject({
+      ac_price_per_kwh: 39,
+      valid_to: utc('2027-01-01'),
+    })
+    expect(await db.charging_plans.get('following')).toMatchObject({ valid_from: utc('2027-01-01') })
+  })
+
+  it('sets, changes and clears the end date when no version follows', async () => {
+    // Arrange: Seed an open-ended baseline with nothing after it.
+    await seedOpenBaseline({ id: 'promotion', valid_from: utc('2026-12-01') })
+    const storedEnd = async () => (await db.charging_plans.get('promotion'))?.valid_to
+
+    // Act and Assert: Each end date edit is persisted as submitted.
+    await updateCurrentTariffVersion({ ...promotionEdit, validTo: utc('2027-01-01') })
+    expect(await storedEnd()).toEqual(utc('2027-01-01'))
+    await updateCurrentTariffVersion({ ...promotionEdit, validTo: utc('2027-02-01') })
+    expect(await storedEnd()).toEqual(utc('2027-02-01'))
+    await updateCurrentTariffVersion({ ...promotionEdit, validTo: null })
+    expect(await storedEnd()).toBeNull()
   })
 
   it('edits a scheduled version in place while preserving siblings, boundaries, metadata, and sessions', async () => {

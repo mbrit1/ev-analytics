@@ -20,6 +20,7 @@ let useInitialValuesForCreateSubmission = false;
 let latestTariffFormProps: {
   mode?: 'create' | 'edit';
   initialValues?: Partial<ChargingPlan>;
+  isDirectlyFollowed?: boolean;
 } | null = null;
 
 vi.mock('../hooks/useChargingPlans');
@@ -31,12 +32,14 @@ vi.mock('./TariffForm', () => ({
     const resolved = props as {
       mode?: 'create' | 'edit';
       initialValues?: Partial<ChargingPlan>;
+      isDirectlyFollowed?: boolean;
       onCancel?: () => void;
       onSubmit?: (submission: unknown) => Promise<void>;
     };
     latestTariffFormProps = {
       mode: resolved.mode,
       initialValues: resolved.initialValues,
+      isDirectlyFollowed: resolved.isDirectlyFollowed,
     };
     const [error, setError] = useState<string | null>(null);
     const [submitVersion, setSubmitVersion] = useState(0);
@@ -695,6 +698,24 @@ describe('TariffList', () => {
 
     // Assert: The form owns the focused surface, so no list create action remains available.
     expect(screen.queryByRole('button', { name: 'Add tariff' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['starts where the current version ends', utc('2026-08-15'), true],
+    ['starts after a gap', utc('2026-08-01'), false],
+  ])('tells the edit form whether the next version %s', (_case, currentEnd, expected) => {
+    // Arrange: End the current version relative to the 15 August successor.
+    const [baseline, successor] = buildLogicalTariff().versions;
+    const current = { ...baseline, valid_to: currentEnd };
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: [buildLogicalTariff({ versions: [current, successor], currentVersion: current })],
+    }));
+
+    // Act: Open the current-price editor.
+    renderTariffList({ tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' } });
+
+    // Assert: Only a directly following version fixes the end date.
+    expect(latestTariffFormProps?.isDirectlyFollowed).toBe(expected);
   });
 
   it('dispatches updateCurrentVersion when edit submit keeps valid from unchanged', async () => {

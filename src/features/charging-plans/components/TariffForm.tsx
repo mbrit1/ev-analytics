@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { type ChargingPlan } from '../../../infra/db';
@@ -56,6 +56,11 @@ export interface TariffFormProps {
   onSubmit: (data: TariffFormSubmit) => Promise<void>;
   onCancel: () => void;
   initialValues?: Partial<ChargingPlan>;
+  /**
+   * In `edit` mode, fixes the end date because another version starts right after it.
+   * Ignored once Valid From changes, since saving then creates a new version.
+   */
+  isDirectlyFollowed?: boolean;
 }
 
 /** Provider identity staged alongside a create-only tariff submission. */
@@ -150,6 +155,17 @@ function ProviderMatrix({
   );
 }
 
+/** Replaces the end-date picker when the next version already determines it. */
+function FixedValidTo({ lastDay }: { lastDay: string }): React.ReactElement {
+  return (
+    <dl className="flex flex-col">
+      <dt className="text-[13px] font-medium text-slab-secondary uppercase tracking-[0.12em] leading-none mb-1">Valid to</dt>
+      <dd className="flex min-h-[44px] items-center text-xl font-medium text-primary tabular-nums">{lastDay}</dd>
+      <dd className="text-sm text-slab-secondary">Upcoming prices start the day after.</dd>
+    </dl>
+  );
+}
+
 /** Shows the identity and validity that a scheduled-version edit leaves unchanged. */
 function ScheduledVersionSummary({
   version,
@@ -182,6 +198,7 @@ function StandardTariffForm({
   onSubmit,
   onCancel,
   initialValues,
+  isDirectlyFollowed = false,
 }: TariffFormProps): React.ReactElement {
   const resolvedMode = mode ?? (initialValues?.id ? 'edit' : 'create');
   const { providers, isLoading: providersLoading } = useProviders();
@@ -189,6 +206,10 @@ function StandardTariffForm({
   // the refreshed row would silently overwrite a change the user never saw.
   const [scheduledVersion] = useState(() => (
     resolvedMode === 'edit-scheduled' ? initialValues as ChargingPlan : null
+  ));
+  // Frozen on open, like the form values it is shown next to.
+  const [fixedEndBoundary] = useState(() => (
+    resolvedMode === 'edit' && isDirectlyFollowed ? coerceDate(initialValues?.valid_to) : null
   ));
   type ProviderModeState =
     | { mode: 'existing' }
@@ -214,6 +235,9 @@ function StandardTariffForm({
     },
   });
   const newProviderRegistration = register('new_provider_name');
+  const selectedValidFrom = useWatch({ control, name: 'valid_from' });
+  const isValidToFixed = fixedEndBoundary != null
+    && selectedValidFrom === formatDateInputValue(initialValues?.valid_from);
 
   const [automaticDraftId] = useState(() => crypto.randomUUID());
   const effectiveProviderMode: ProviderModeState = resolvedMode === 'create' && !providersLoading && providers.length === 0 && providerModeState.mode === 'existing'
@@ -431,19 +455,23 @@ function StandardTariffForm({
               />
             )}
           />
-          <Controller
-            name="valid_to"
-            control={control}
-            render={({ field }) => (
-              <DatePicker
-                label="Valid To"
-                value={field.value ?? ''}
-                onChange={field.onChange}
-                allowEmpty
-                emptyLabel="Open-ended"
-              />
-            )}
-          />
+          {isValidToFixed ? (
+            <FixedValidTo lastDay={formatLongDisplayDate(addUtcDays(fixedEndBoundary, -1))} />
+          ) : (
+            <Controller
+              name="valid_to"
+              control={control}
+              render={({ field }) => (
+                <DatePicker
+                  label="Valid To"
+                  value={field.value ?? ''}
+                  onChange={field.onChange}
+                  allowEmpty
+                  emptyLabel="Open-ended"
+                />
+              )}
+            />
+          )}
         </div>
         </>)}
       </section>
