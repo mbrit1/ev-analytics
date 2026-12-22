@@ -88,6 +88,20 @@ These instructions apply to the entire repository. Human contributors should sta
 - For UI changes, verify affected mobile and desktop layouts. Publish only 1–3 representative, sanitized screenshots of the final change when they help reviewers, preferably as a compact comparison. Omit the UI-evidence section when no screenshot is attached; report browser checks and validation gaps under Verification. Keep intermediate, duplicate and routine test captures out of GitHub, and avoid duplicating PR screenshots in the linked issue. See [UI and Design Governance](CONTRIBUTING.md#ui-and-design-governance).
 - For project-structure changes, run lint, tests, and build, then report moved paths and boundary impact.
 
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for `mbrit1/ev-analytics`; external PRs are not a triage surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` (not created yet) and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
 ## Handoff
 
 Summarize changed files, verification performed, remaining risks, and a suggested Conventional Commit message. Note UI design deviations as either `local exception` or `promote to master`.
