@@ -345,10 +345,16 @@ every other version unchanged, and queues one plan update. It is rejected when
 the version has started. Prices already recorded on charging sessions do not
 change.
 
-Every change the user makes to a tariff timeline is checked in the
-[tariff timeline module](../src/features/charging-plans/services/tariffTimeline.ts)
-against the timeline it would result in, inside the write transaction. Sync
-hydration and provider conflict recovery write plan rows without these rules.
+Every change the user makes to a tariff timeline goes through one function,
+`changeTariff` in the
+[tariff timeline module](../src/features/charging-plans/services/tariffTimeline.ts).
+The caller passes the kind of change, its values and, unless it adds a tariff, the
+tariff as the user saw it. The
+[change model](../src/features/charging-plans/model/tariffChanges.ts) turns this
+into the versions to write. The module checks the timeline they would result in,
+inside the write transaction. Creating a tariff together with its provider is one
+such change, so neither is saved without the other. Sync hydration and provider
+conflict recovery write plan rows without these rules.
 
 - **Changed since opened:** a change to an existing tariff carries the ID,
   `updated_at` and validity of every version the user saw. It is refused if any

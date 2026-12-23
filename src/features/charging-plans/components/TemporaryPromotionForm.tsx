@@ -5,7 +5,7 @@ import * as z from 'zod';
 import type { ChargingPlan } from '../../../infra/db';
 import { DatePicker, ThinInput } from '../../../shared/ui';
 import { parseUtcDateInput } from '../model/logicalTariffs';
-import type { TariffPriceInput } from '../services/planService';
+import type { TariffPriceInput } from '../model/tariffChanges';
 import {
   getEarliestVersionStart,
   useVersionBaselinePrefill,

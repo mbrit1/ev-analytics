@@ -7,11 +7,8 @@ import { db, type ChargingPlan } from '../../../infra/db';
 import { useAuth } from '../../auth';
 import { addUtcDays, formatLongDisplayDate, formatUtcDate, resolveEffectivePlanForDate } from '../model/logicalTariffs';
 import { snapshotTariffVersions } from '../model/tariffTimelineRules';
-import {
-  createSuccessorTariffVersion,
-  getChargingPlanVersions,
-  scheduleTemporaryPromotion,
-} from '../services/planService';
+import { getChargingPlanVersions } from '../services/planService';
+import { changeTariff } from '../services/tariffTimeline';
 import { TariffList } from './TariffList';
 
 vi.mock('../../auth');
@@ -95,8 +92,8 @@ describe('TariffList with stored tariffs', () => {
 
   it('edits the version that starts right after an active promotion without touching the promotion', async () => {
     // Arrange: Run a promotion that is active today and restores regular prices afterwards.
-    await scheduleTemporaryPromotion({
-      ...await openTariff(), promoStart: today, promoEndInclusive: promoEnd,
+    await changeTariff({
+      kind: 'add-promotion', tariff: await openTariff(), firstDay: today, lastDay: promoEnd,
       prices: { ac_price_per_kwh: 29, dc_price_per_kwh: 27, monthly_base_fee: 0, session_fee: 0 },
     });
     const [base, promotion, restoration] = await plansByStart();
@@ -127,8 +124,9 @@ describe('TariffList with stored tariffs', () => {
 
   it('rejects a save based on values another change has since replaced and keeps the typed input', async () => {
     // Arrange: Open the editor for a manually scheduled successor.
-    await createSuccessorTariffVersion({
-      ...await openTariff(), nextName: 'Lidl', effectiveFrom: resumeDate,
+    await changeTariff({
+      kind: 'add-version', tariff: await openTariff(), name: 'Lidl', validFrom: resumeDate, validTo: null,
+      affiliation: undefined, notes: undefined,
       prices: { ac_price_per_kwh: 45, monthly_base_fee: 0, session_fee: 0 },
     });
     const scheduled = (await plansByStart())[1];

@@ -13,6 +13,8 @@ import {
   getLogicalTariffKey,
   type LogicalTariff,
 } from '../model/logicalTariffs';
+import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import { toPriceFields, type OpenedTariff } from '../model/tariffChanges';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
 import { TariffForm, type TariffFormSubmit } from './TariffForm';
 import { TariffVersionActionMenu } from './TariffVersionActionMenu';
@@ -20,7 +22,6 @@ import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
 import { findFollowingVersion, snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
-import { PaidTariffOverlapError } from '../services/planService';
 
 type TariffFormState =
   | { mode: 'closed' }
@@ -196,16 +197,8 @@ export function TariffList({
 }: TariffListProps) {
   const {
     logicalTariffs,
-    addChargingPlan,
-    addProviderWithFirstTariff,
     isLoading,
-    updateCurrentVersion,
-    updateScheduledVersion,
-    createSuccessorVersion,
-    schedulePromotion,
-    deleteLogicalTariff,
-    retireLogicalTariff,
-    switchActivePaidTariff,
+    changeTariff,
   } = useChargingPlans();
   const { providers } = useProviders();
   const { user } = useAuth();
@@ -306,6 +299,11 @@ export function TariffList({
       : resolveTariffActionTrigger(activeSurfaceLogicalTariff.key)
   ), [activeSurfaceLogicalTariff, resolveTariffActionTrigger]);
 
+  const toOpenedTariff = (
+    { providerId, name }: Pick<LogicalTariff, 'providerId' | 'name'>,
+    openedVersions: readonly TariffVersionSnapshot[],
+  ): OpenedTariff => ({ userId: user?.id ?? '', providerId, name, openedVersions });
+
   const closeRetirementDialog = () => {
     if (isRetirementPending) return;
     setSurface({ kind: 'none' });
@@ -321,12 +319,10 @@ export function TariffList({
     setIsRetirementPending(true);
     setRetirementError(null);
     try {
-      await retireLogicalTariff({
-        userId: user?.id ?? '',
-        providerId: pendingTariffRetirement.providerId,
-        name: pendingTariffRetirement.name,
-        retirementDate: pendingTariffRetirement.retirementDate,
-        openedVersions: pendingTariffRetirement.openedVersions,
+      await changeTariff({
+        kind: 'retire',
+        tariff: toOpenedTariff(pendingTariffRetirement, pendingTariffRetirement.openedVersions),
+        lastDay: pendingTariffRetirement.retirementDate,
       });
       setSurface({ kind: 'none' });
       setRetirementRestoreFocusElement(null);
@@ -453,19 +449,16 @@ export function TariffList({
       createTariffFormRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? null
     );
     try {
-      if (submission.intent === 'create' && submission.stagedProvider) {
-        const now = new Date();
-        const provider: Provider = {
-          id: submission.stagedProvider.id,
-          name: submission.stagedProvider.name,
-          user_id: authenticatedUserId,
-          created_at: now,
-          updated_at: now,
-        };
-        await addProviderWithFirstTariff({ provider, plan: candidate });
-      } else {
-        await addChargingPlan(candidate);
-      }
+      const stagedProvider = submission.intent === 'create' ? submission.stagedProvider : undefined;
+      const now = new Date();
+      const newProvider: Provider | undefined = stagedProvider && {
+        id: stagedProvider.id,
+        name: stagedProvider.name,
+        user_id: authenticatedUserId,
+        created_at: now,
+        updated_at: now,
+      };
+      await changeTariff({ kind: 'add', plan: candidate, newProvider });
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
@@ -494,10 +487,11 @@ export function TariffList({
     setPaidTariffSwitchPending(true);
     setPaidTariffSwitchError(null);
     try {
-      await switchActivePaidTariff({
-        candidate: pendingPaidTariffSwitch.candidate,
-        incumbent: pendingPaidTariffSwitch.incumbent,
-        openedVersions: pendingPaidTariffSwitch.openedVersions,
+      const { candidate, incumbent, openedVersions } = pendingPaidTariffSwitch;
+      await changeTariff({
+        kind: 'switch-paid',
+        tariff: toOpenedTariff({ providerId: incumbent.provider_id, name: incumbent.name }, openedVersions),
+        plan: candidate,
       });
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({
@@ -518,57 +512,24 @@ export function TariffList({
       return;
     }
 
-    const prices = {
-      ac_price_per_kwh: submission.plan.ac_price_per_kwh,
-      dc_price_per_kwh: submission.plan.dc_price_per_kwh,
-      roaming_ac_price_per_kwh: submission.plan.roaming_ac_price_per_kwh,
-      roaming_dc_price_per_kwh: submission.plan.roaming_dc_price_per_kwh,
-      monthly_base_fee: submission.plan.monthly_base_fee,
-      session_fee: submission.plan.session_fee,
-    };
+    const { plan } = submission;
+    const tariff = toOpenedTariff(activeEditLogicalTariff, submission.openedVersions);
+    const details = { prices: toPriceFields(plan), affiliation: plan.affiliation, notes: plan.notes };
 
-    if (submission.intent === 'update_current') {
-      await updateCurrentVersion?.({
-        userId: user?.id ?? '',
-        providerId: activeEditLogicalTariff.providerId,
-        name: activeEditLogicalTariff.name,
-        openedVersions: submission.openedVersions,
-        currentVersionId: submission.plan.id,
-        validFrom: submission.plan.valid_from,
-        validTo: submission.plan.valid_to ?? null,
-        nextName: submission.plan.name,
-        prices,
-        affiliation: submission.plan.affiliation,
-        notes: submission.plan.notes,
-      });
-    }
-
-    if (submission.intent === 'update_scheduled') {
-      await updateScheduledVersion({
-        userId: user?.id ?? '',
-        providerId: activeEditLogicalTariff.providerId,
-        name: activeEditLogicalTariff.name,
-        openedVersions: submission.openedVersions,
-        versionId: submission.plan.id,
-        prices,
-        affiliation: submission.plan.affiliation,
-        notes: submission.plan.notes,
-      });
-    }
-
-    if (submission.intent === 'create_successor') {
-      await createSuccessorVersion?.({
-        userId: user?.id ?? '',
-        providerId: activeEditLogicalTariff.providerId,
-        name: activeEditLogicalTariff.name,
-        openedVersions: submission.openedVersions,
-        effectiveFrom: submission.plan.valid_from,
-        validTo: submission.plan.valid_to ?? null,
-        nextName: submission.plan.name,
-        prices,
-        affiliation: submission.plan.affiliation,
-        notes: submission.plan.notes,
-      });
+    switch (submission.intent) {
+      case 'update_current':
+        await changeTariff({
+          kind: 'edit-current', tariff, versionId: plan.id, name: plan.name, validTo: plan.valid_to ?? null, ...details,
+        });
+        break;
+      case 'update_scheduled':
+        await changeTariff({ kind: 'edit-upcoming', tariff, versionId: plan.id, ...details });
+        break;
+      case 'create_successor':
+        await changeTariff({
+          kind: 'add-version', tariff, name: plan.name, validFrom: plan.valid_from, validTo: plan.valid_to ?? null, ...details,
+        });
+        break;
     }
 
     onSaveComplete(getLogicalTariffKey({
@@ -729,12 +690,12 @@ export function TariffList({
         <TemporaryPromotionForm
           versions={activeSurfaceLogicalTariff.versions}
           onSubmit={async (values) => {
-            await schedulePromotion?.({
-              userId: user?.id ?? '',
-              providerId: activeSurfaceLogicalTariff.providerId,
-              name: activeSurfaceLogicalTariff.name,
-              openedVersions: resolvedSurface.openedVersions,
-              ...values,
+            await changeTariff({
+              kind: 'add-promotion',
+              tariff: toOpenedTariff(activeSurfaceLogicalTariff, resolvedSurface.openedVersions),
+              firstDay: values.promoStart,
+              lastDay: values.promoEndInclusive,
+              prices: values.prices,
             });
             setSurface({ kind: 'none' });
           }}
@@ -941,11 +902,9 @@ export function TariffList({
             setIsDeletePending(true);
 
             try {
-              await deleteLogicalTariff?.({
-                userId: user?.id ?? '',
-                providerId: activeSurfaceLogicalTariff.providerId,
-                name: activeSurfaceLogicalTariff.name,
-                openedVersions: resolvedSurface.openedVersions,
+              await changeTariff({
+                kind: 'delete',
+                tariff: toOpenedTariff(activeSurfaceLogicalTariff, resolvedSurface.openedVersions),
               });
               setSurface({ kind: 'none' });
               setDeleteRestoreFocusElement(null);

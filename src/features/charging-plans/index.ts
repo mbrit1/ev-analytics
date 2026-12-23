@@ -3,16 +3,10 @@ export * from './hooks/useChargingPlans'
 export * from './hooks/useChargingPlanHistory'
 export * from './services/providerService'
 export * from './services/planService'
+export { changeTariff } from './services/tariffTimeline'
 export * from './services/providerPlanSelectionService'
 export * from './model/types'
 export * from './model/logicalTariffs'
 export * from './model/chargingPlanInvariants'
-export type {
-  CreateSuccessorTariffVersionInput,
-  LogicalTariffIdentityInput,
-  ScheduleTemporaryPromotionInput,
-  TariffPriceInput,
-  UpdateCurrentTariffVersionInput,
-  UpdateScheduledTariffVersionInput,
-} from './services/planService'
+export type { OpenedTariff, TariffChange } from './model/tariffChanges'
 export { TariffList } from './components/TariffList'

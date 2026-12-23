@@ -9,7 +9,8 @@ import { useUtcToday } from '../hooks/useUtcToday';
 import { useAuth } from '../../auth';
 import type { ChargingPlan, Provider } from '../../../infra/db';
 import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs';
-import { PaidTariffOverlapError, type SwitchActivePaidTariffInput } from '../services/planService';
+import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import type { TariffChange } from '../model/tariffChanges';
 import { DuplicateProviderNameError } from '../services/providerService';
 
 let mockedTariffEditIntent: 'update_current' | 'create_successor' = 'update_current';
@@ -195,29 +196,26 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
 };
 
 type ChargingPlansHookValue = ReturnType<typeof useChargingPlans>;
-type TestChargingPlansHookValue = ChargingPlansHookValue & {
-  addProviderWithFirstTariff?: (input: { provider: Provider; plan: ChargingPlan }) => Promise<void>;
-  switchActivePaidTariff?: (input: SwitchActivePaidTariffInput) => Promise<void>;
-};
+/** The tariff to end in a paid switch, with the versions shown when the switch was offered. */
+const openedIncumbent = (incumbent: ChargingPlan) => ({
+  userId: 'user-1',
+  providerId: incumbent.provider_id,
+  name: incumbent.name,
+  openedVersions: [{
+    id: incumbent.id, updated_at: incumbent.updated_at, valid_from: incumbent.valid_from, valid_to: null,
+  }],
+});
 
 const buildHookValue = (
-  overrides: Partial<TestChargingPlansHookValue> = {},
-): TestChargingPlansHookValue => {
+  overrides: Partial<ChargingPlansHookValue> = {},
+): ChargingPlansHookValue => {
   const logicalTariff = buildLogicalTariff();
 
   return {
     planVersions: overrides.planVersions ?? logicalTariff.versions,
     logicalTariffs: overrides.logicalTariffs ?? [logicalTariff],
     isLoading: overrides.isLoading ?? false,
-    addChargingPlan: overrides.addChargingPlan ?? vi.fn(),
-    addProviderWithFirstTariff: overrides.addProviderWithFirstTariff ?? vi.fn(),
-    updateCurrentVersion: overrides.updateCurrentVersion ?? vi.fn(),
-    updateScheduledVersion: overrides.updateScheduledVersion ?? vi.fn(),
-    createSuccessorVersion: overrides.createSuccessorVersion ?? vi.fn(),
-    schedulePromotion: overrides.schedulePromotion ?? vi.fn(),
-    deleteLogicalTariff: overrides.deleteLogicalTariff ?? vi.fn(),
-    retireLogicalTariff: overrides.retireLogicalTariff ?? vi.fn(),
-    switchActivePaidTariff: overrides.switchActivePaidTariff ?? vi.fn(),
+    changeTariff: overrides.changeTariff ?? vi.fn(),
   };
 };
 
@@ -753,10 +751,10 @@ describe('TariffList', () => {
     expect(latestTariffFormProps?.isDirectlyFollowed).toBe(expected);
   });
 
-  it('dispatches updateCurrentVersion when edit submit keeps valid from unchanged', async () => {
+  it('sends the edit-current change when edit submit keeps valid from unchanged', async () => {
     // Arrange: Render edit mode with a mocked TariffForm submission intent "update_current".
-    const updateCurrentVersion = vi.fn();
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ updateCurrentVersion }));
+    const changeTariff = vi.fn();
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
     renderTariffList({
       tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
       onSaveComplete: vi.fn(),
@@ -765,13 +763,14 @@ describe('TariffList', () => {
     // Act: Submit the mocked edit form.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
 
-    // Assert: updateCurrentVersion receives currentVersionId, dates, prices, nextName, affiliation, and notes.
-    expect(updateCurrentVersion).toHaveBeenCalledWith(
+    // Assert: The change names the edited version and carries every submitted field.
+    expect(changeTariff).toHaveBeenCalledWith(
       expect.objectContaining({
-        currentVersionId: 'baseline',
-        validFrom: utc('2026-01-01'),
+        kind: 'edit-current',
+        tariff: expect.objectContaining({ userId: 'user-1', providerId: 'p1', name: 'Lidl' }),
+        versionId: 'baseline',
         validTo: utc('2026-08-15'),
-        nextName: 'Renamed Tariff',
+        name: 'Renamed Tariff',
         affiliation: 'Family',
         notes: 'Updated note',
         prices: {
@@ -786,11 +785,11 @@ describe('TariffList', () => {
     );
   });
 
-  it('dispatches createSuccessorVersion when edit submit changes valid from', async () => {
+  it('sends the add-version change when edit submit changes valid from', async () => {
     // Arrange: Render edit mode with a mocked TariffForm submission intent "create_successor".
     mockedTariffEditIntent = 'create_successor';
-    const createSuccessorVersion = vi.fn();
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ createSuccessorVersion }));
+    const changeTariff = vi.fn();
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
     renderTariffList({
       tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
       onSaveComplete: vi.fn(),
@@ -799,12 +798,14 @@ describe('TariffList', () => {
     // Act: Submit the mocked edit form.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
 
-    // Assert: createSuccessorVersion receives effectiveFrom, validTo, prices, nextName, affiliation, and notes.
-    expect(createSuccessorVersion).toHaveBeenCalledWith(
+    // Assert: The change starts on the submitted day and carries every submitted field.
+    expect(changeTariff).toHaveBeenCalledWith(
       expect.objectContaining({
-        effectiveFrom: utc('2026-08-15'),
+        kind: 'add-version',
+        tariff: expect.objectContaining({ userId: 'user-1', providerId: 'p1', name: 'Lidl' }),
+        validFrom: utc('2026-08-15'),
         validTo: utc('2026-08-15'),
-        nextName: 'Renamed Tariff',
+        name: 'Renamed Tariff',
         affiliation: 'Family',
         notes: 'Updated note',
         prices: {
@@ -966,13 +967,13 @@ describe('TariffList', () => {
     const scheduled = buildPlan({
       id: 'scheduled', name: 'Lidl', valid_from: utc('2026-09-01'), valid_to: null, updated_at: utc('2026-08-02'),
     });
-    const retireLogicalTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [buildLogicalTariff({
         versions: [historical, current, scheduled], currentVersion: current, nextVersion: scheduled,
         upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'current', finalEffectiveVersion: scheduled, finalActiveDate: null },
       })],
-      retireLogicalTariff,
+      changeTariff,
     }));
     const user = userEvent.setup();
 
@@ -984,16 +985,19 @@ describe('TariffList', () => {
       .getByRole('button', { name: /^retire tariff$/i }));
 
     // Assert: The domain call receives only owner, identity, UTC date, and immutable version fields.
-    expect(retireLogicalTariff).toHaveBeenCalledWith({
-      userId: 'user-1',
-      providerId: 'p1',
-      name: 'Lidl',
-      retirementDate: utc('2026-08-16'),
-      openedVersions: [
-        { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
-        { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
-        { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
-      ],
+    expect(changeTariff).toHaveBeenCalledWith({
+      kind: 'retire',
+      tariff: {
+        userId: 'user-1',
+        providerId: 'p1',
+        name: 'Lidl',
+        openedVersions: [
+          { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
+          { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
+          { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
+        ],
+      },
+      lastDay: utc('2026-08-16'),
     });
   });
 
@@ -1017,10 +1021,10 @@ describe('TariffList', () => {
       versions: [historical, refreshedCurrent, scheduled], currentVersion: refreshedCurrent, nextVersion: scheduled,
       upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'current', finalEffectiveVersion: scheduled, finalActiveDate: null },
     });
-    const retireLogicalTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [originalLogicalTariff],
-      retireLogicalTariff,
+      changeTariff,
     }));
     const user = userEvent.setup();
     const { rerender } = render(tariffListElement());
@@ -1030,19 +1034,21 @@ describe('TariffList', () => {
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [refreshedLogicalTariff],
-      retireLogicalTariff,
+      changeTariff,
     }));
     rerender(tariffListElement());
     await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
       .getByRole('button', { name: /^retire tariff$/i }));
 
     // Assert: The service compares against the exact snapshot the user reviewed, not the refreshed timeline.
-    expect(retireLogicalTariff).toHaveBeenCalledWith(expect.objectContaining({
-      openedVersions: [
-        { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
-        { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
-        { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
-      ],
+    expect(changeTariff).toHaveBeenCalledWith(expect.objectContaining({
+      tariff: expect.objectContaining({
+        openedVersions: [
+          { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
+          { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
+          { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
+        ],
+      }),
     }));
   });
 
@@ -1050,7 +1056,7 @@ describe('TariffList', () => {
     // Arrange: Hold the first service call pending so repeat confirmation is possible to attempt.
     let rejectRetirement: (error: Error) => void = () => undefined;
     const current = buildPlan({ id: 'current', name: 'Lidl', valid_from: utc('2026-01-01') });
-    const retireLogicalTariff = vi.fn(() => new Promise<void>((_, reject) => {
+    const changeTariff = vi.fn(() => new Promise<void>((_, reject) => {
       rejectRetirement = reject;
     }));
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
@@ -1058,7 +1064,7 @@ describe('TariffList', () => {
         versions: [current], currentVersion: current, nextVersion: null, upcomingVisibility: { kind: 'none' },
         lifecycle: { kind: 'current', finalEffectiveVersion: current, finalActiveDate: null },
       })],
-      retireLogicalTariff,
+      changeTariff,
     }));
     const user = userEvent.setup();
 
@@ -1073,7 +1079,7 @@ describe('TariffList', () => {
     await act(async () => rejectRetirement(new Error('Retirement rejected')));
 
     // Assert: The pending button blocks duplicates and failure remains recoverable in the dialog.
-    expect(retireLogicalTariff).toHaveBeenCalledTimes(1);
+    expect(changeTariff).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('Retirement rejected');
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(dialog).toBeInTheDocument();
@@ -1085,7 +1091,7 @@ describe('TariffList', () => {
     const endingToday = buildPlan({
       id: 'current', name: 'Lidl', valid_from: utc('2026-01-01'), valid_to: utc('2026-08-17'),
     });
-    const retireLogicalTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn().mockResolvedValue(undefined);
     const currentLogicalTariff = buildLogicalTariff({
       versions: [current], currentVersion: current, nextVersion: null, upcomingVisibility: { kind: 'none' },
       lifecycle: { kind: 'current', finalEffectiveVersion: current, finalActiveDate: null },
@@ -1095,7 +1101,7 @@ describe('TariffList', () => {
       dateLabel: 'Ends today',
       lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' },
     });
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [currentLogicalTariff], retireLogicalTariff }));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [currentLogicalTariff], changeTariff }));
     const user = userEvent.setup();
     const { rerender } = render(tariffListElement());
     const actionTrigger = screen.getByRole('button', { name: /tariff actions for ionity lidl/i });
@@ -1110,8 +1116,8 @@ describe('TariffList', () => {
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
     await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
       .getByRole('button', { name: /^retire tariff$/i }));
-    await waitFor(() => expect(retireLogicalTariff).toHaveBeenCalledTimes(1));
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [endingTodayLogicalTariff], retireLogicalTariff }));
+    await waitFor(() => expect(changeTariff).toHaveBeenCalledTimes(1));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [endingTodayLogicalTariff], changeTariff }));
     rerender(tariffListElement());
 
     // Assert: Focus returns to the originating action and same-day retirement stays visible until UTC rollover.
@@ -1433,10 +1439,9 @@ describe('TariffList', () => {
       valid_from: utc('2026-08-16'),
       monthly_base_fee: 299,
     });
-    const addChargingPlan = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
-    const createSuccessorVersion = vi.fn();
-    const updateCurrentVersion = vi.fn();
-    const switchActivePaidTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn()
+      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
+      .mockResolvedValue(undefined);
     useInitialValuesForCreateSubmission = true;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       logicalTariffs: [buildLogicalTariff({
@@ -1444,10 +1449,7 @@ describe('TariffList', () => {
         upcomingVisibility: { kind: 'none' },
         lifecycle: { kind: 'retired', finalEffectiveVersion: retiredFinalVersion, finalActiveDate: '2026-08-15' },
       }), ...buildLogicalTariffs([incumbent], utc('2026-08-16'))],
-      addChargingPlan,
-      createSuccessorVersion,
-      updateCurrentVersion,
-      switchActivePaidTariff,
+      changeTariff,
     }));
     const user = userEvent.setup();
 
@@ -1463,29 +1465,21 @@ describe('TariffList', () => {
 
     // Assert: The clone is a new ordinary row, historical versions remain unchanged, and existing paid handling is reused.
     await waitFor(() => {
-      expect(addChargingPlan).toHaveBeenCalledWith(candidate);
-      expect(switchActivePaidTariff).toHaveBeenCalledWith({
-        candidate,
-        incumbent,
-        openedVersions: [{
-          id: incumbent.id, updated_at: incumbent.updated_at, valid_from: incumbent.valid_from, valid_to: null,
-        }],
-      });
+      expect(changeTariff.mock.calls).toEqual([
+        [{ kind: 'add', plan: candidate }],
+        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+      ]);
     });
     expect(candidate.id).not.toBe(retiredFinalVersion.id);
     expect(candidate.valid_from.getTime()).toBeGreaterThan(retiredFinalVersion.valid_to?.getTime() ?? 0);
     expect(retiredFinalVersion).toEqual(retiredSnapshot);
-    expect(createSuccessorVersion).not.toHaveBeenCalled();
-    expect(updateCurrentVersion).not.toHaveBeenCalled();
   });
 
-  it('routes an existing-provider create only through addChargingPlan', async () => {
+  it('adds a tariff to an existing provider without creating one', async () => {
     // Arrange: Submit a create form that keeps the selected existing provider.
-    const addChargingPlan = vi.fn().mockResolvedValue(undefined);
-    const addProviderWithFirstTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan,
-      addProviderWithFirstTariff,
+      changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
@@ -1494,18 +1488,15 @@ describe('TariffList', () => {
 
     // Assert: The regular plan write is the only create operation invoked.
     await waitFor(() => {
-      expect(addChargingPlan).toHaveBeenCalledWith(expect.objectContaining({
-        provider_id: 'p1',
-        user_id: 'user-1',
-      }));
+      expect(changeTariff.mock.calls).toEqual([
+        [{ kind: 'add', plan: expect.objectContaining({ provider_id: 'p1', user_id: 'user-1' }) }],
+      ]);
     });
-    expect(addProviderWithFirstTariff).not.toHaveBeenCalled();
   });
 
-  it('routes a staged provider and first tariff through one combined operation', async () => {
+  it('adds a staged provider and its first tariff in one change', async () => {
     // Arrange: Stage a new provider whose id is already assigned to the submitted tariff.
-    const addChargingPlan = vi.fn().mockResolvedValue(undefined);
-    const addProviderWithFirstTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn<(change: TariffChange) => Promise<void>>().mockResolvedValue(undefined);
     const onSaveComplete = vi.fn();
     mockedStagedProvider = { id: 'staged-provider-1', name: 'New CPO' };
     mockedCreatePlanOverrides = {
@@ -1513,8 +1504,7 @@ describe('TariffList', () => {
       name: 'First Tariff',
     };
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan,
-      addProviderWithFirstTariff,
+      changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' }, onSaveComplete });
 
@@ -1523,8 +1513,9 @@ describe('TariffList', () => {
 
     // Assert: Both records receive the authenticated owner and preserve their shared provider id.
     await waitFor(() => {
-      expect(addProviderWithFirstTariff).toHaveBeenCalledWith({
-        provider: expect.objectContaining({
+      expect(changeTariff).toHaveBeenCalledWith({
+        kind: 'add',
+        newProvider: expect.objectContaining({
           id: 'staged-provider-1',
           name: 'New CPO',
           user_id: 'user-1',
@@ -1536,19 +1527,17 @@ describe('TariffList', () => {
         }),
       });
     });
-    const combinedInput = addProviderWithFirstTariff.mock.calls[0]?.[0];
-    expect(combinedInput?.provider.created_at).toBeInstanceOf(Date);
-    expect(combinedInput?.provider.updated_at).toBe(combinedInput?.provider.created_at);
-    expect(combinedInput?.plan.created_at).toBeInstanceOf(Date);
-    expect(combinedInput?.plan.updated_at).toBeInstanceOf(Date);
-    expect(addChargingPlan).not.toHaveBeenCalled();
+    expect(changeTariff).toHaveBeenCalledTimes(1);
+    const [change] = changeTariff.mock.calls[0]!;
+    const newProvider = change.kind === 'add' ? change.newProvider : undefined;
+    expect(newProvider?.created_at).toBeInstanceOf(Date);
+    expect(newProvider?.updated_at).toBe(newProvider?.created_at);
     expect(onSaveComplete).toHaveBeenCalledWith('staged-provider-1::first tariff');
   });
 
   it('rejects staged provider creation after authentication is lost without local mutation callbacks', async () => {
     // Arrange: Simulate a stale form submit after the authenticated user has signed out.
-    const addChargingPlan = vi.fn().mockResolvedValue(undefined);
-    const addProviderWithFirstTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn().mockResolvedValue(undefined);
     mockedStagedProvider = { id: 'staged-provider-1', name: 'New CPO' };
     mockedCreatePlanOverrides = {
       user_id: 'stale-submission-user',
@@ -1563,8 +1552,7 @@ describe('TariffList', () => {
       signOut: vi.fn(),
     });
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan,
-      addProviderWithFirstTariff,
+      changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
@@ -1573,8 +1561,7 @@ describe('TariffList', () => {
 
     // Assert: The submission is rejected before either local persistence operation starts.
     expect(await screen.findByRole('alert')).toHaveTextContent('You must be signed in to save a tariff.');
-    expect(addProviderWithFirstTariff).not.toHaveBeenCalled();
-    expect(addChargingPlan).not.toHaveBeenCalled();
+    expect(changeTariff).not.toHaveBeenCalled();
   });
 
   it('renders a duplicate staged-provider error in the still-mounted create form', async () => {
@@ -1586,8 +1573,7 @@ describe('TariffList', () => {
       created_at: utc('2026-01-01'),
       updated_at: utc('2026-01-01'),
     };
-    const addChargingPlan = vi.fn().mockResolvedValue(undefined);
-    const addProviderWithFirstTariff = vi.fn()
+    const changeTariff = vi.fn()
       .mockRejectedValue(new DuplicateProviderNameError(conflictingProvider));
     mockedStagedProvider = { id: 'staged-provider-1', name: 'New CPO' };
     mockedCreatePlanOverrides = {
@@ -1595,19 +1581,17 @@ describe('TariffList', () => {
       name: 'First Tariff',
     };
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan,
-      addProviderWithFirstTariff,
+      changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
     // Act: Submit the staged-provider form.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
 
-    // Assert: The typed domain error reaches the mounted form without a standalone plan write.
+    // Assert: The typed domain error reaches the mounted form without a second attempt.
     expect(await screen.findByRole('alert')).toHaveTextContent('Provider name already exists');
     expect(screen.getByText(/tariff form:create/i)).toBeInTheDocument();
-    expect(addProviderWithFirstTariff).toHaveBeenCalledTimes(1);
-    expect(addChargingPlan).not.toHaveBeenCalled();
+    expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
   it('offers a confirmation when create overlaps exactly one earlier paid tariff', async () => {
@@ -1631,10 +1615,10 @@ describe('TariffList', () => {
       monthly_base_fee: 299,
       ac_price_per_kwh: 29,
     });
-    const addChargingPlan = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
+    const changeTariff = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
     const onSaveComplete = vi.fn();
     mockedCreatePlanOverrides = candidate;
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ addChargingPlan }));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
     renderTariffList({ tariffFormState: { mode: 'create' }, onSaveComplete });
 
     // Act: Submit the candidate form.
@@ -1673,7 +1657,7 @@ describe('TariffList', () => {
     replaceSubmitDuringAsyncOpen = true;
     const overlapError = new PaidTariffOverlapError(candidate, [incumbent]);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan: vi.fn<() => Promise<void>>(() => new Promise<void>((_, reject) => {
+      changeTariff: vi.fn<() => Promise<void>>(() => new Promise<void>((_, reject) => {
         setTimeout(() => reject(overlapError), 0);
       })),
     }));
@@ -1703,9 +1687,9 @@ describe('TariffList', () => {
       id: 'incumbent-plan', user_id: 'user-1', provider_id: 'p1', name: 'Current Tariff',
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
-    const addChargingPlan = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
+    const changeTariff = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
     mockedCreatePlanOverrides = candidate;
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ addChargingPlan }));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' })).catch(() => undefined);
 
@@ -1716,7 +1700,7 @@ describe('TariffList', () => {
     // Assert: The form remains available and no additional write occurs.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByText(/tariff form:create/i)).toBeInTheDocument();
-    expect(addChargingPlan).toHaveBeenCalledTimes(1);
+    expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
   it('confirms a paid-tariff switch through the hook before completing the save', async () => {
@@ -1729,12 +1713,13 @@ describe('TariffList', () => {
       id: 'incumbent-plan', user_id: 'user-1', provider_id: 'p1', name: 'Current Tariff',
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
-    const addChargingPlan = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
-    const switchActivePaidTariff = vi.fn().mockResolvedValue(undefined);
+    const changeTariff = vi.fn()
+      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
+      .mockResolvedValue(undefined);
     const onSaveComplete = vi.fn();
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      logicalTariffs: buildLogicalTariffs([incumbent], utc('2026-08-16')), addChargingPlan, switchActivePaidTariff,
+      logicalTariffs: buildLogicalTariffs([incumbent], utc('2026-08-16')), changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' }, onSaveComplete });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' })).catch(() => undefined);
@@ -1743,15 +1728,12 @@ describe('TariffList', () => {
     const dialog = await screen.findByRole('dialog');
     await userEvent.setup().click(within(dialog).getByRole('button', { name: /confirm/i }));
 
-    // Assert: The new hook operation receives candidate, incumbent and its opened versions, then completion fires.
+    // Assert: The refused create is followed by a switch that names the opened incumbent, then completion fires.
     await waitFor(() => {
-      expect(switchActivePaidTariff).toHaveBeenCalledWith({
-        candidate,
-        incumbent,
-        openedVersions: [{
-          id: incumbent.id, updated_at: incumbent.updated_at, valid_from: incumbent.valid_from, valid_to: null,
-        }],
-      });
+      expect(changeTariff.mock.calls).toEqual([
+        [{ kind: 'add', plan: candidate }],
+        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+      ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
   });
@@ -1766,11 +1748,12 @@ describe('TariffList', () => {
       id: 'incumbent-plan', user_id: 'user-1', provider_id: 'p1', name: 'Current Tariff',
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
-    const switchActivePaidTariff = vi.fn().mockRejectedValue(new Error('switch failed'));
+    const changeTariff = vi.fn()
+      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
+      .mockRejectedValue(new Error('switch failed'));
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
-      switchActivePaidTariff,
+      changeTariff,
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' })).catch(() => undefined);
@@ -1796,7 +1779,7 @@ describe('TariffList', () => {
     ];
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      addChargingPlan: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, conflicts)),
+      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, conflicts)),
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 

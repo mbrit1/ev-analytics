@@ -22,6 +22,64 @@ interface Period {
   end: number;
 }
 
+const PRICE_FIELD_LABELS = {
+  ac_price_per_kwh: 'AC price',
+  dc_price_per_kwh: 'DC price',
+  roaming_ac_price_per_kwh: 'Roaming AC price',
+  roaming_dc_price_per_kwh: 'Roaming DC price',
+  monthly_base_fee: 'Monthly base fee',
+  session_fee: 'Session fee',
+} as const;
+
+/** Refuses unreadable dates and an end before the start. */
+export function assertValidInterval(plan: ChargingPlan): void {
+  const validFrom = plan.valid_from.getTime();
+  const validTo = plan.valid_to?.getTime() ?? null;
+
+  if (Number.isNaN(validFrom) || Number.isNaN(validTo)) {
+    throw new TariffChangeRefusedError('dates', 'Enter a valid date.');
+  }
+
+  if (validTo != null && validTo < validFrom) {
+    throw new TariffChangeRefusedError('dates', '“Valid to” must not be before “Valid from”.');
+  }
+}
+
+/** Refuses a tariff version with invalid dates, money or no pricing at all. */
+export function assertValidVersion(plan: ChargingPlan): void {
+  assertValidInterval(plan);
+
+  for (const [field, label] of Object.entries(PRICE_FIELD_LABELS)) {
+    const isFee = field === 'monthly_base_fee' || field === 'session_fee';
+    const cents = plan[field as keyof typeof PRICE_FIELD_LABELS];
+
+    if (cents == null && !isFee) {
+      continue;
+    }
+
+    if (!Number.isInteger(cents)) {
+      throw new TariffChangeRefusedError('prices', `${label} must be a whole number of cents.`);
+    }
+
+    if (cents! < 0) {
+      throw new TariffChangeRefusedError('prices', `${label} must not be negative.`);
+    }
+  }
+
+  const hasMeaningfulPricing = [
+    plan.ac_price_per_kwh,
+    plan.dc_price_per_kwh,
+    plan.roaming_ac_price_per_kwh,
+    plan.roaming_dc_price_per_kwh
+  ].some((value) => value != null)
+    || plan.monthly_base_fee > 0
+    || plan.session_fee > 0;
+
+  if (!hasMeaningfulPricing) {
+    throw new TariffChangeRefusedError('prices', 'Enter at least one price or fee.');
+  }
+}
+
 /** Captures the versions of a tariff at the moment the user opens it. */
 export function snapshotTariffVersions(versions: readonly ChargingPlan[]): TariffVersionSnapshot[] {
   return versions.map((version) => ({

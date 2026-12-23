@@ -188,15 +188,7 @@ describe('SessionForm', () => {
       planVersions: [],
       logicalTariffs: [],
       isLoading: false,
-      addChargingPlan: vi.fn(),
-      addProviderWithFirstTariff: vi.fn(),
-      updateCurrentVersion: vi.fn(),
-      updateScheduledVersion: vi.fn(),
-      createSuccessorVersion: vi.fn(),
-      schedulePromotion: vi.fn(),
-      deleteLogicalTariff: vi.fn(),
-      retireLogicalTariff: vi.fn(),
-      switchActivePaidTariff: vi.fn(),
+      changeTariff: vi.fn(),
       ...overrides,
     };
   }
@@ -2340,7 +2332,7 @@ describe('SessionForm', () => {
       name: 'Live Query Tariff',
     });
     await db.providers.add(liveProvider);
-    await actualChargingPlans.saveChargingPlan(initialLivePlan);
+    await actualChargingPlans.changeTariff({ kind: 'add', plan: initialLivePlan });
     vi.mocked(useProviders).mockImplementation(actualChargingPlans.useProviders);
     vi.mocked(useChargingPlans).mockImplementation(actualChargingPlans.useChargingPlans);
     let unmount: (() => void) | undefined;
@@ -2359,12 +2351,15 @@ describe('SessionForm', () => {
       });
       await waitFor(() => expect(screen.queryByRole('option', { name: 'Live Query Provider' })).not.toBeInTheDocument());
       await act(async () => {
-        await actualChargingPlans.saveChargingPlan(buildPlanFixture({
-          id: 'live-query-plan',
-          user_id: 'user-1',
-          provider_id: liveProvider.id,
-          name: 'Live Query Tariff',
-        }));
+        await actualChargingPlans.changeTariff({
+          kind: 'add',
+          plan: buildPlanFixture({
+            id: 'live-query-plan',
+            user_id: 'user-1',
+            provider_id: liveProvider.id,
+            name: 'Live Query Tariff',
+          }),
+        });
       });
 
       // Assert: The real Dexie live query exposes the same retained provider UUID immediately.
