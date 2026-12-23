@@ -2,12 +2,16 @@
 
 ## Status
 
-Accepted
+Accepted.
 
-[ADR 013](./013-local-data-ownership-and-safe-sign-out.md#partial-supersession)
-partially supersedes the authenticated startup rule. The protected ledger
-also requires lifecycle admission before sync starts or resumes. Implementation
-is pending. The outbox and runtime disposal guarantees remain in force.
+[ADR 013](./013-local-data-ownership-and-safe-sign-out.md),
+amended 2026-12-23, introduces a pending-work check before
+explicit sign-out.
+
+The previously proposed lifecycle admission requirements have
+been deferred. Authenticated startup, synchronization triggers,
+outbox processing, runtime disposal and the existing completion
+barrier remain unchanged.
 
 ## Date
 
@@ -15,7 +19,7 @@ is pending. The outbox and runtime disposal guarantees remain in force.
 
 ## Last updated
 
-2026-12-16
+2026-12-23
 
 ## Context
 
