@@ -149,7 +149,7 @@ User-visible mutations are local-first:
 
 Deletes are soft deletes: services set `deleted_at`, store the changed row locally, and queue the full payload. Active queries filter those rows out while the deletion marker remains available for remote replay.
 
-This is “optimistic” from the user's perspective because remote persistence is deferred, but the UI observes a successful local commit rather than an uncommitted in-memory guess. The authoritative implementation is in the [charging-session service](../src/features/charging-sessions/services/sessionService.ts), [charging-plan service](../src/features/charging-plans/services/planService.ts), and [provider service](../src/features/charging-plans/services/providerService.ts).
+This is “optimistic” from the user's perspective because remote persistence is deferred, but the UI observes a successful local commit rather than an uncommitted in-memory guess. The authoritative implementation is in the [charging-session service](../src/features/charging-sessions/services/sessionService.ts), [charging-plan service](../src/features/charging-plans/services/planService.ts), and [provider service](../src/features/charging-plans/services/providerService.ts). The charging-plan service writes every tariff change through the [tariff timeline module](../src/features/charging-plans/services/tariffTimeline.ts), which saves versions and their queue entries in one transaction.
 
 ## Reads, Hydration, and Reconciliation
 
@@ -360,8 +360,8 @@ rolls back the complete mutation. Retirement does not change charging sessions
 or `provider_plan_selections`: selections remain session-derived history and
 are not authoritative subscription-validity records.
 
-Fully retired timelines are immutable through normal edit, promotion,
-successor, and logical-detail workflows. Creating a tariff from retired history
+Fully retired timelines are immutable through normal edit, promotion, and
+successor workflows. Creating a tariff from retired history
 uses the ordinary create path with a new plan row and ID. It copies the final
 effective version's provider, tariff name, affiliation, notes, and available
 prices and fees, but not ownership, dates, timestamps, deletion state, or

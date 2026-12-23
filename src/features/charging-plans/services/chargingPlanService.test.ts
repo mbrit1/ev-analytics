@@ -10,16 +10,13 @@ import {
 import {
   deleteLogicalTariff,
   getChargingPlanHistory,
-  getChargingPlans,
   getChargingPlanVersions,
-  getEffectiveChargingPlanAt,
   retireLogicalTariff,
   saveChargingPlan,
   createSuccessorTariffVersion,
   scheduleTemporaryPromotion,
   switchActivePaidTariff,
   updateCurrentTariffVersion,
-  updateLogicalTariffDetails,
   updateScheduledTariffVersion,
 } from './planService'
 import { ProviderReferenceUnavailableError } from './providerService'
@@ -740,22 +737,6 @@ describe('planService', () => {
     ])
   })
 
-  it('getEffectiveChargingPlanAt resolves both sides of a boundary', async () => {
-    // Arrange: Seed adjacent versions that meet at a half-open boundary.
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'base', valid_from: utc('2026-01-01'), valid_to: utc('2026-08-15') }),
-      buildPlan({ id: 'next', valid_from: utc('2026-08-15'), valid_to: null, ac_price_per_kwh: 35 }),
-    ])
-
-    // Act: Resolve the effective version before and on the boundary date.
-    const beforeBoundary = await getEffectiveChargingPlanAt('user-1', 'provider-1', 'Lidl', utc('2026-08-14'))
-    const onBoundary = await getEffectiveChargingPlanAt('user-1', 'provider-1', 'Lidl', utc('2026-08-15'))
-
-    // Assert: The effective version switches exactly at the successor start date.
-    expect(beforeBoundary?.id).toBe('base')
-    expect(onBoundary?.id).toBe('next')
-  })
-
   it('rejects a permanent change before an existing scheduled version without writing', async () => {
     // Arrange: Seed a baseline plus a future scheduled successor.
     await seedBaselineAndScheduledSuccessor()
@@ -1153,7 +1134,7 @@ describe('planService', () => {
     })
 
     // Assert: The current row id is preserved, no successor row is created, and the session snapshot stays unchanged.
-    const plans = sortedLogicalRows(await getChargingPlans('user-1'))
+    const plans = sortedLogicalRows(await getChargingPlanVersions('user-1'))
     expect(plans).toHaveLength(1)
     expect(plans[0]?.id).toBe('baseline')
     expect(plans[0]?.name).toBe('Lidl Corrected')
@@ -1438,82 +1419,6 @@ describe('planService', () => {
     expect(plans[1]?.valid_to?.toISOString()).toBe('2026-12-31T00:00:00.000Z')
   })
 
-  it('updates provider, name, affiliation, and notes on every version', async () => {
-    // Arrange: Seed a logical tariff timeline with two versions.
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'base', provider_id: 'provider-1', name: 'Lidl', affiliation: 'member', notes: 'old', valid_from: utc('2026-01-01'), valid_to: utc('2026-08-15') }),
-      buildPlan({ id: 'next', provider_id: 'provider-1', name: 'Lidl', affiliation: 'member', notes: 'old', valid_from: utc('2026-08-15'), valid_to: null }),
-    ])
-
-    // Act: Change the logical tariff identity details.
-    await updateLogicalTariffDetails({
-      userId: 'user-1',
-      providerId: 'provider-1',
-      name: 'Lidl',
-      nextProviderId: 'provider-2',
-      nextName: 'Lidl Plus',
-      affiliation: 'vip',
-      notes: 'updated',
-    })
-
-    // Assert: Every version is updated consistently and each row is queued for sync.
-    const plans = sortedLogicalRows(await db.charging_plans.toArray())
-    expect(plans).toHaveLength(2)
-    expect(plans.every((plan) => plan.provider_id === 'provider-2')).toBe(true)
-    expect(plans.every((plan) => plan.name === 'Lidl Plus')).toBe(true)
-    expect(plans.every((plan) => plan.affiliation === 'vip')).toBe(true)
-    expect(plans.every((plan) => plan.notes === 'updated')).toBe(true)
-    expect(await db.sync_outbox.count()).toBe(2)
-  })
-
-  it('preserves existing affiliation and notes when omitted from logical detail updates', async () => {
-    // Arrange: Seed a logical tariff timeline with existing descriptive fields.
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'base', provider_id: 'provider-1', name: 'Lidl', affiliation: 'member', notes: 'keep me', valid_from: utc('2026-01-01'), valid_to: utc('2026-08-15') }),
-      buildPlan({ id: 'next', provider_id: 'provider-1', name: 'Lidl', affiliation: 'member', notes: 'keep me', valid_from: utc('2026-08-15'), valid_to: null }),
-    ])
-
-    // Act: Change only the logical tariff identity fields.
-    await updateLogicalTariffDetails({
-      userId: 'user-1',
-      providerId: 'provider-1',
-      name: 'Lidl',
-      nextProviderId: 'provider-2',
-      nextName: 'Lidl Plus',
-    })
-
-    // Assert: Omitted descriptive fields remain unchanged on every version.
-    const plans = sortedLogicalRows(await db.charging_plans.toArray())
-    expect(plans).toHaveLength(2)
-    expect(plans.every((plan) => plan.provider_id === 'provider-2')).toBe(true)
-    expect(plans.every((plan) => plan.name === 'Lidl Plus')).toBe(true)
-    expect(plans.every((plan) => plan.affiliation === 'member')).toBe(true)
-    expect(plans.every((plan) => plan.notes === 'keep me')).toBe(true)
-  })
-
-  it('rejects changing identity to one that overlaps an existing logical tariff with no writes', async () => {
-    // Arrange: Seed source versions and an overlapping destination logical tariff.
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'source', provider_id: 'provider-1', name: 'Lidl', valid_from: utc('2026-01-01'), valid_to: null }),
-      buildPlan({ id: 'destination', provider_id: 'provider-2', name: 'Lidl Plus', valid_from: utc('2026-06-01'), valid_to: null }),
-    ])
-    const plansBefore = await db.charging_plans.toArray()
-
-    // Act/Assert: Overlapping destination periods block the identity move.
-    await expect(updateLogicalTariffDetails({
-      userId: 'user-1',
-      providerId: 'provider-1',
-      name: 'Lidl',
-      nextProviderId: 'provider-2',
-      nextName: 'Lidl Plus',
-      affiliation: 'vip',
-      notes: 'updated',
-    })).rejects.toThrow('Tariff identity overlaps an existing active logical tariff for provider-2::lidl plus')
-
-    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
-    expect(await db.sync_outbox.count()).toBe(0)
-  })
-
   it('deleting a logical tariff soft-deletes all versions', async () => {
     // Arrange: Seed two logical tariff versions plus unrelated tariffs and sessions.
     await db.charging_plans.bulkAdd([
@@ -1577,6 +1482,21 @@ describe('planService', () => {
     expect(outbox.filter((entry) => entry.action === 'DELETE' && entry.table_name === 'charging_plans')).toHaveLength(2)
   })
 
+  it('deletes a tariff while another tariff of the provider has an unreadable date', async () => {
+    // Arrange: Seed a healthy tariff next to a corrupt one at the same provider.
+    await db.charging_plans.bulkAdd([
+      buildPlan({ id: 'healthy', name: 'Lidl' }),
+      buildPlan({ id: 'corrupt', name: 'Other', valid_from: 'not a date' as unknown as Date }),
+    ])
+
+    // Act: Delete only the healthy tariff.
+    await deleteLogicalTariff({ userId: 'user-1', providerId: 'provider-1', name: 'Lidl' })
+
+    // Assert: The corrupt row is not read and does not block the delete.
+    expect((await db.charging_plans.get('healthy'))?.deleted_at).toBeInstanceOf(Date)
+    expect((await db.charging_plans.get('corrupt'))?.deleted_at).toBeUndefined()
+  })
+
   it('queues one DELETE outbox entry per version when deleting a logical tariff', async () => {
     // Arrange: Seed a logical tariff with two versions to delete.
     await db.charging_plans.bulkAdd([
@@ -1626,99 +1546,6 @@ describe('planService', () => {
     expect(sessions).toEqual(sessionsBefore)
   })
 
-  it('updates provider plan selections when moving a logical tariff to another provider', async () => {
-    // Arrange: Seed a logical tariff version plus an active selection row that references it.
-    await db.charging_plans.add(
-      buildPlan({ id: 'target-base', provider_id: 'provider-1', name: 'Lidl', valid_from: utc('2026-01-01'), valid_to: null })
-    )
-    await db.provider_plan_selections.add({
-      id: 'selection-1',
-      user_id: 'user-1',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'target-base',
-      valid_from: utc('2026-01-01'),
-      valid_to: null,
-      price_snapshot: { label: 'Lidl', kWhPrice: 49 },
-      created_at: utc('2026-01-01'),
-      updated_at: utc('2026-01-01'),
-    })
-
-    // Act: Move the logical tariff identity to another provider.
-    await updateLogicalTariffDetails({
-      userId: 'user-1',
-      providerId: 'provider-1',
-      name: 'Lidl',
-      nextProviderId: 'provider-2',
-      nextName: 'Lidl Plus',
-    })
-
-    // Assert: Referencing provider selection rows are updated to the new provider as part of the same change.
-    const selection = await db.provider_plan_selections.get('selection-1')
-    expect(selection?.provider_id).toBe('provider-2')
-    const outbox = await db.sync_outbox.toArray()
-    expect(outbox.some((entry) => entry.table_name === 'provider_plan_selections' && entry.action === 'UPDATE')).toBe(true)
-  })
-
-  it('rejects a stale logical-tariff move after reconciliation removes its destination provider without recreating references', async () => {
-    // Arrange: A stale editor has source plans and an active selection pointing at a staged destination provider.
-    const stagedProvider: Provider = {
-      id: 'staged-provider',
-      user_id: 'user-1',
-      name: 'Staged provider',
-      created_at: utc('2026-01-01'),
-      updated_at: utc('2026-01-01'),
-    }
-    await db.providers.add(stagedProvider)
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'stale-base', provider_id: 'provider-1', name: 'Lidl', valid_from: utc('2026-01-01'), valid_to: utc('2026-08-15') }),
-      buildPlan({ id: 'stale-next', provider_id: 'provider-1', name: 'Lidl', valid_from: utc('2026-08-15'), valid_to: null }),
-    ])
-    await db.provider_plan_selections.add({
-      id: 'stale-selection',
-      user_id: 'user-1',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'stale-base',
-      valid_from: utc('2026-01-01'),
-      valid_to: null,
-      price_snapshot: { label: 'Lidl', kWhPrice: 49 },
-      created_at: utc('2026-01-01'),
-      updated_at: utc('2026-01-01'),
-    })
-    const snapshot = async (): Promise<string> => JSON.stringify({
-      chargingPlans: await db.charging_plans.orderBy('id').toArray(),
-      providerPlanSelections: await db.provider_plan_selections.orderBy('id').toArray(),
-      syncOutbox: await db.sync_outbox.orderBy('id').toArray(),
-    })
-    const before = await snapshot()
-
-    const reconciliationRuntime = new EVAnalyticsDB()
-    await reconciliationRuntime.providers.delete(stagedProvider.id)
-    reconciliationRuntime.close()
-
-    // Act/Assert: The stale move must fail before it can mutate local rows or queue orphaning payloads.
-    await expect(updateLogicalTariffDetails({
-      userId: 'user-1',
-      providerId: 'provider-1',
-      name: 'Lidl',
-      nextProviderId: stagedProvider.id,
-      nextName: 'Lidl Plus',
-    })).rejects.toBeInstanceOf(ProviderReferenceUnavailableError)
-
-    // Assert: Every persisted row and queue entry remains byte-for-byte unchanged.
-    expect(await snapshot()).toBe(before)
-    const outbox = await db.sync_outbox.toArray()
-    expect(outbox.some((entry) => (
-      entry.table_name === 'charging_plans'
-      && 'provider_id' in entry.payload
-      && entry.payload.provider_id === stagedProvider.id
-    ))).toBe(false)
-    expect(outbox.some((entry) => (
-      entry.table_name === 'provider_plan_selections'
-      && 'provider_id' in entry.payload
-      && entry.payload.provider_id === stagedProvider.id
-    ))).toBe(false)
-  })
-
   it('soft-deletes provider plan selections that point at a deleted logical tariff', async () => {
     // Arrange: Seed a logical tariff version plus an active selection row that references it.
     await db.charging_plans.add(
@@ -1746,8 +1573,11 @@ describe('planService', () => {
     // Assert: Referencing selection rows are also soft-deleted so active-selection state cannot go stale.
     const selection = await db.provider_plan_selections.get('selection-1')
     expect(selection?.deleted_at).toBeInstanceOf(Date)
-    const outbox = await db.sync_outbox.toArray()
-    expect(outbox.some((entry) => entry.table_name === 'provider_plan_selections' && entry.action === 'DELETE')).toBe(true)
+    const outbox = await db.sync_outbox.orderBy('id').toArray()
+    expect(outbox.map((entry) => [entry.table_name, entry.action])).toEqual([
+      ['provider_plan_selections', 'DELETE'],
+      ['charging_plans', 'DELETE'],
+    ])
   })
 
   it('rejects changing a current tariff to a positive fee that overlaps another paid tariff', async () => {
@@ -1848,42 +1678,6 @@ describe('planService', () => {
     expect(await db.sync_outbox.count()).toBe(0)
   })
 
-  it('rejects moving a paid logical tariff onto another provider paid interval', async () => {
-    // Arrange: Seed paid tariffs under two providers with different names.
-    const moving = buildPlan({
-      id: 'moving-paid-tariff',
-      provider_id: 'provider-1',
-      name: 'Moving tariff',
-      monthly_base_fee: 499,
-    })
-    await db.charging_plans.bulkAdd([
-      moving,
-      buildPlan({
-        id: 'destination-paid-tariff',
-        provider_id: 'provider-2',
-        name: 'Destination tariff',
-        monthly_base_fee: 999,
-      }),
-    ])
-    const plansBefore = await db.charging_plans.toArray()
-
-    // Act: Move the first paid tariff onto the destination provider.
-    const move = updateLogicalTariffDetails({
-      userId: moving.user_id,
-      providerId: moving.provider_id,
-      name: moving.name,
-      nextProviderId: 'provider-2',
-      nextName: moving.name,
-    })
-
-    // Assert: Provider-level paid overlap blocks the move atomically.
-    await expect(move).rejects.toThrow(
-      'Paid tariff validity overlaps with another active paid tariff for this provider',
-    )
-    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
-    expect(await db.sync_outbox.count()).toBe(0)
-  })
-
   it('should save a charging plan and create an outbox entry', async () => {
     // Arrange: Build a charging plan with cents-based pricing.
     const planData: ChargingPlan = {
@@ -1947,28 +1741,10 @@ describe('planService', () => {
     await db.charging_plans.bulkAdd([p1, p2])
 
     // Act: Query active charging plans through the service.
-    const plans = await getChargingPlans('u1')
+    const plans = await getChargingPlanVersions('u1')
     // Assert: Soft-deleted charging plans are excluded from active results.
     expect(plans).toHaveLength(1)
     expect(plans[0].id).toBe('p1')
-  })
-
-  it('returns only the current effective version for each logical tariff in the legacy plans view', async () => {
-    // Arrange: Seed one past, current, and future version around the real current day.
-    const now = new Date()
-    const daysFromNow = (days: number): Date => new Date(now.getTime() + days * 24 * 60 * 60 * 1000)
-    await db.charging_plans.bulkAdd([
-      buildPlan({ id: 'past', user_id: 'u1', provider_id: 'provider-1', name: 'Plan 1', valid_from: daysFromNow(-180), valid_to: daysFromNow(-30) }),
-      buildPlan({ id: 'current', user_id: 'u1', provider_id: 'provider-1', name: 'Plan 1', valid_from: daysFromNow(-30), valid_to: daysFromNow(30) }),
-      buildPlan({ id: 'future', user_id: 'u1', provider_id: 'provider-1', name: 'Plan 1', valid_from: daysFromNow(30), valid_to: null }),
-      buildPlan({ id: 'other-current', user_id: 'u1', provider_id: 'provider-1', name: 'Plan 2', valid_from: daysFromNow(-15), valid_to: null }),
-    ])
-
-    // Act: Read the legacy-safe plans view.
-    const plans = await getChargingPlans('u1')
-
-    // Assert: Only the effective current version for each logical tariff is returned.
-    expect(plans.map((plan) => plan.id)).toEqual(['current', 'other-current'])
   })
 
   it('should allow optional domestic prices and save roaming and fee based charging plan', async () => {
@@ -2816,7 +2592,7 @@ describe('planService', () => {
     await db.charging_plans.add(retired)
     const plansBefore = await db.charging_plans.toArray()
 
-    // Act/Assert: Retired history is immutable through all normal version and detail flows.
+    // Act/Assert: Retired history is immutable through all normal version flows.
     await expect(updateCurrentTariffVersion({
       userId: retired.user_id,
       providerId: retired.provider_id,
@@ -2841,13 +2617,6 @@ describe('planService', () => {
       nextName: retired.name,
       effectiveFrom: utc('2026-09-01'),
       prices: buildPrices({ ac_price_per_kwh: 35 }),
-    })).rejects.toThrow('Cannot modify a retired logical tariff')
-    await expect(updateLogicalTariffDetails({
-      userId: retired.user_id,
-      providerId: retired.provider_id,
-      name: retired.name,
-      nextProviderId: retired.provider_id,
-      nextName: 'Lidl renamed',
     })).rejects.toThrow('Cannot modify a retired logical tariff')
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -2883,6 +2652,23 @@ describe('planService', () => {
       ac_price_per_kwh: 55,
       valid_to: utc('2026-08-01'),
     })).rejects.toThrow('Cannot modify a retired logical tariff')
+    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
+    expect(await db.sync_outbox.count()).toBe(0)
+  })
+
+  it('rejects an ordinary save that moves a fully retired row to another provider', async () => {
+    // Arrange: Seed a retired row under one provider.
+    const retired = buildPlan({
+      id: 'retired-move',
+      valid_from: utc('2026-01-01'),
+      valid_to: utc('2026-07-01'),
+    })
+    await db.charging_plans.add(retired)
+    const plansBefore = await db.charging_plans.toArray()
+
+    // Act/Assert: The stored tariff decides mutability, not the provider on the incoming row.
+    await expect(saveChargingPlan({ ...retired, provider_id: 'provider-2', valid_to: null }))
+      .rejects.toThrow('Cannot modify a retired logical tariff')
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
   })

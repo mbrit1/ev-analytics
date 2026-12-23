@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db, type ChargingPlan } from '../../../infra/db';
 import { useAuth } from '../../auth';
-import { addUtcDays } from '../model/logicalTariffs';
+import { addUtcDays, resolveEffectivePlanForDate } from '../model/logicalTariffs';
 import {
   createSuccessorTariffVersion,
-  getEffectiveChargingPlanAt,
+  getChargingPlanVersions,
   scheduleTemporaryPromotion,
 } from '../services/planService';
 import { TariffList } from './TariffList';
@@ -97,8 +97,9 @@ describe('TariffList scheduled tariff editing', () => {
     expect(after[0]).toEqual(base);
     expect(after[1]).toEqual(promotion);
     expect(after[2]).toMatchObject({ id: restoration.id, valid_from: resumeDate, valid_to: null, dc_price_per_kwh: 49 });
-    expect((await getEffectiveChargingPlanAt('user-1', 'p1', 'Lidl', promoEnd))?.ac_price_per_kwh).toBe(29);
-    expect((await getEffectiveChargingPlanAt('user-1', 'p1', 'Lidl', resumeDate))?.ac_price_per_kwh).toBe(44);
+    const stored = await getChargingPlanVersions('user-1');
+    expect(resolveEffectivePlanForDate(stored, promoEnd)?.ac_price_per_kwh).toBe(29);
+    expect(resolveEffectivePlanForDate(stored, resumeDate)?.ac_price_per_kwh).toBe(44);
     expect(await db.sync_outbox.count()).toBe(queuedBefore + 1);
   });
 
