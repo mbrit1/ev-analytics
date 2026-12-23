@@ -13,7 +13,6 @@ export type {
   ScheduleTemporaryPromotionInput,
   TariffPriceInput,
   UpdateCurrentTariffVersionInput,
-  UpdateLogicalTariffDetailsInput,
   UpdateScheduledTariffVersionInput,
 } from './services/planService'
 export { TariffList } from './components/TariffList'

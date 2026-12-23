@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { clearLocalUserData, db, type ChargingPlan, type ChargingSession, type Provider } from '../../../infra/db';
-import { getProviders, getChargingPlans, getProviderPlanSelections, setActivePlanSelection } from '../../charging-plans';
+import { getProviders, getChargingPlanVersions, getProviderPlanSelections, setActivePlanSelection } from '../../charging-plans';
 import { getSessions } from '../../charging-sessions';
 
 /**
@@ -199,7 +199,7 @@ describe('logoutIsolation', () => {
     });
 
     const providersForUserB = await getProviders('user-b');
-    const plansForUserB = await getChargingPlans('user-b');
+    const plansForUserB = await getChargingPlanVersions('user-b');
     const sessionsForUserB = await getSessions('user-b');
     const selectionsForUserB = await getProviderPlanSelections('provider-b', 'user-b');
 

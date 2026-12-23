@@ -1,9 +1,7 @@
-import { type Table } from 'dexie';
-import { createSyncOutboxEntry, db, type ChargingPlan, type ProviderPlanSelection, type SyncOutbox } from '../../../infra/db';
+import { db, type ChargingPlan } from '../../../infra/db';
 import {
   addUtcDays,
   buildLogicalTariffs,
-  buildCurrentChargingPlans,
   formatLongDisplayDate,
   formatUtcDate,
   getLogicalTariffKey,
@@ -17,7 +15,7 @@ import {
   assertNoPaidTariffOverlap,
   periodsOverlap,
 } from '../model/chargingPlanInvariants';
-import { assertOwnedProviderReference } from './providerService';
+import { applyTariffChange, removeTariff, validatePlan } from './tariffTimeline';
 
 export { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
 
@@ -69,13 +67,6 @@ export interface UpdateScheduledTariffVersionInput extends LogicalTariffIdentity
   notes?: string;
 }
 
-export interface UpdateLogicalTariffDetailsInput extends LogicalTariffIdentityInput {
-  nextProviderId: string;
-  nextName: string;
-  affiliation?: string;
-  notes?: string;
-}
-
 /** Version fields captured when the user opened a form or confirmation, used to detect stale writes. */
 export interface TariffVersionSnapshot {
   id: string;
@@ -97,108 +88,6 @@ export interface RetireLogicalTariffInput extends LogicalTariffIdentityInput {
 export interface SwitchActivePaidTariffInput {
   candidate: ChargingPlan;
   incumbentId: string;
-}
-
-type PlanTable = Table<ChargingPlan, string>;
-type OutboxTable = Table<SyncOutbox, number>;
-type SelectionTable = Table<ProviderPlanSelection, string>;
-
-function assertIntegerCents(value: number, fieldName: string): void {
-  if (!Number.isInteger(value)) {
-    throw new Error(`${fieldName} must be an integer number of cents`);
-  }
-}
-
-function assertNonNegative(value: number, fieldName: string): void {
-  if (value < 0) {
-    throw new Error(`${fieldName} must be non-negative`);
-  }
-}
-
-function assertNonNegativeNullable(value: number | undefined, fieldName: string): void {
-  if (value == null) return;
-  assertIntegerCents(value, fieldName);
-  assertNonNegative(value, fieldName);
-}
-
-function assertValidPlanInterval(plan: ChargingPlan): void {
-  const validFrom = plan.valid_from.getTime();
-  if (Number.isNaN(validFrom)) {
-    throw new Error('valid_from must be a valid date');
-  }
-
-  if (plan.valid_to == null) {
-    return;
-  }
-
-  const validTo = plan.valid_to.getTime();
-  if (Number.isNaN(validTo)) {
-    throw new Error('valid_to must be a valid date');
-  }
-
-  if (validTo < validFrom) {
-    throw new Error('valid_to must be on or after valid_from');
-  }
-}
-
-function validatePlan(plan: ChargingPlan): void {
-  assertValidPlanInterval(plan);
-  assertNonNegativeNullable(plan.ac_price_per_kwh, 'ac_price_per_kwh');
-  assertNonNegativeNullable(plan.dc_price_per_kwh, 'dc_price_per_kwh');
-  assertNonNegativeNullable(plan.roaming_ac_price_per_kwh, 'roaming_ac_price_per_kwh');
-  assertNonNegativeNullable(plan.roaming_dc_price_per_kwh, 'roaming_dc_price_per_kwh');
-  assertIntegerCents(plan.monthly_base_fee, 'monthly_base_fee');
-  assertNonNegative(plan.monthly_base_fee, 'monthly_base_fee');
-  assertIntegerCents(plan.session_fee, 'session_fee');
-  assertNonNegative(plan.session_fee, 'session_fee');
-
-  const hasMeaningfulPricing = [
-    plan.ac_price_per_kwh,
-    plan.dc_price_per_kwh,
-    plan.roaming_ac_price_per_kwh,
-    plan.roaming_dc_price_per_kwh
-  ].some((value) => value != null)
-    || plan.monthly_base_fee > 0
-    || plan.session_fee > 0;
-
-  if (!hasMeaningfulPricing) {
-    throw new Error('charging plan requires at least one price or fee value');
-  }
-}
-
-async function putPlanAndQueue(
-  plans: PlanTable,
-  outbox: OutboxTable,
-  plan: ChargingPlan,
-  action: 'INSERT' | 'UPDATE' | 'DELETE',
-  now: Date,
-  options?: {
-    validatePlan?: boolean;
-  },
-): Promise<void> {
-  if (options?.validatePlan === false) {
-    assertValidPlanInterval(plan);
-  } else {
-    validatePlan(plan);
-  }
-  await plans.put(plan);
-  await outbox.add(createSyncOutboxEntry('charging_plans', action, plan, now));
-}
-
-async function putSelectionAndQueue(
-  selections: SelectionTable,
-  outbox: OutboxTable,
-  selection: ProviderPlanSelection,
-  action: 'INSERT' | 'UPDATE' | 'DELETE',
-  now: Date
-): Promise<void> {
-  await selections.put(selection);
-  await outbox.add(createSyncOutboxEntry(
-    'provider_plan_selections',
-    action,
-    selection,
-    now,
-  ));
 }
 
 function startOfUtcDay(date: Date): Date {
@@ -239,48 +128,6 @@ function findVersionStartingExactlyAt(
   at: Date
 ): ChargingPlan | undefined {
   return versions.find((version) => version.valid_from.getTime() === at.getTime());
-}
-
-async function loadLogicalVersions(
-  userId: string,
-  providerId: string,
-  name: string
-): Promise<ChargingPlan[]> {
-  return loadLogicalVersionsFromTable(db.charging_plans, userId, providerId, name);
-}
-
-async function loadLogicalVersionsFromTable(
-  plans: PlanTable,
-  userId: string,
-  providerId: string,
-  name: string
-): Promise<ChargingPlan[]> {
-  const normalizedName = normalizeTariffName(name);
-  const matchingPlans = await plans
-    .where('provider_id')
-    .equals(providerId)
-    .filter((plan) => (
-      plan.user_id === userId
-      && !plan.deleted_at
-      && normalizeTariffName(plan.name) === normalizedName
-    ))
-    .toArray();
-
-  return sortPlansByStartDate(matchingPlans.map(hydrateChargingPlanDates));
-}
-
-async function loadProviderVersionsFromTable(
-  plans: PlanTable,
-  userId: string,
-  providerId: string,
-): Promise<ChargingPlan[]> {
-  const matchingPlans = await plans
-    .where('provider_id')
-    .equals(providerId)
-    .filter((plan) => plan.user_id === userId && !plan.deleted_at)
-    .toArray();
-
-  return matchingPlans.map(hydrateChargingPlanDates);
 }
 
 function buildPlanFromIdentityAndPrices(
@@ -336,165 +183,122 @@ function buildRestorationFromBaseline(
   };
 }
 
-export async function getEffectiveChargingPlanAt(
-  userId: string,
-  providerId: string,
-  name: string,
-  at: Date
-): Promise<ChargingPlan | null> {
-  const versions = await loadLogicalVersions(userId, providerId, name);
-  return resolveEffectivePlanForDate(versions, at);
-}
-
 export async function saveChargingPlan(plan: ChargingPlan): Promise<void> {
   validatePlan(plan);
+  const incoming = hydrateChargingPlanDates(plan);
 
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    const normalizedIncomingPlan = hydrateChargingPlanDates(plan);
-    await assertOwnedProviderReference(
-      normalizedIncomingPlan.user_id,
-      normalizedIncomingPlan.provider_id,
-    );
-    const existing = await db.charging_plans.get(normalizedIncomingPlan.id);
-    if (existing) {
-      const existingVersions = await loadLogicalVersionsFromTable(
-        db.charging_plans,
-        existing.user_id,
-        existing.provider_id,
-        existing.name,
-      );
-      assertLogicalTariffIsMutable(existingVersions);
-    }
-    const now = new Date();
-    const normalizedPlanName = (normalizedIncomingPlan.name ?? '').trim();
-    const normalizedPlanNameLower = normalizedPlanName.toLowerCase();
+  await applyTariffChange(
+    { userId: incoming.user_id, providerId: incoming.provider_id, versionId: incoming.id },
+    ({ now, storedRow: existing, storedTariffVersions, providerVersions, versionsOf }) => {
+      if (existing) {
+        assertLogicalTariffIsMutable(storedTariffVersions());
+      }
 
-    const overlappingTariffVersion = (await db.charging_plans
-      .where('provider_id')
-      .equals(normalizedIncomingPlan.provider_id)
-      .filter((candidate) => (
-        !hydrateChargingPlanDates(candidate).deleted_at
-        && candidate.id !== normalizedIncomingPlan.id
-        && candidate.user_id === normalizedIncomingPlan.user_id
-        && (candidate.name ?? '').trim().toLowerCase() === normalizedPlanNameLower
-        && periodsOverlap(
-          normalizedIncomingPlan.valid_from,
-          normalizedIncomingPlan.valid_to,
-          hydrateChargingPlanDates(candidate).valid_from,
-          hydrateChargingPlanDates(candidate).valid_to,
-        )
-      ))
-      .first()) ?? undefined;
+      const overlapsOwnTariff = versionsOf(incoming.name).some((version) => (
+        version.id !== incoming.id
+        && periodsOverlap(incoming.valid_from, incoming.valid_to, version.valid_from, version.valid_to)
+      ));
 
-    if (overlappingTariffVersion) {
-      throw new Error('Tariff validity overlaps with an existing active version for this provider and name');
-    }
+      if (overlapsOwnTariff) {
+        throw new Error('Tariff validity overlaps with an existing active version for this provider and name');
+      }
 
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      normalizedIncomingPlan.user_id,
-      normalizedIncomingPlan.provider_id,
-    );
-    assertNoPaidTariffOverlap([normalizedIncomingPlan], providerVersions);
+      assertNoPaidTariffOverlap([incoming], providerVersions());
 
-    const planToSave: ChargingPlan = {
-      ...normalizedIncomingPlan,
-      name: normalizedPlanName,
-      created_at: existing?.created_at || now,
-      updated_at: now
-    };
-
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, planToSave, existing ? 'UPDATE' : 'INSERT', now);
-  });
+      return [{
+        action: existing ? 'UPDATE' : 'INSERT',
+        plan: {
+          ...incoming,
+          name: trimPlanName(incoming.name),
+          created_at: existing?.created_at || now,
+          updated_at: now,
+        },
+      }];
+    },
+  );
 }
 
 export async function switchActivePaidTariff(
   input: SwitchActivePaidTariffInput,
 ): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    const candidate = hydrateChargingPlanDates(input.candidate);
-    validatePlan(candidate);
-    await assertOwnedProviderReference(candidate.user_id, candidate.provider_id);
+  const candidate = hydrateChargingPlanDates(input.candidate);
+  validatePlan(candidate);
 
-    if (candidate.deleted_at || candidate.monthly_base_fee <= 0) {
-      throw new Error('Paid tariff switch requires a positive monthly base fee candidate');
-    }
+  await applyTariffChange(
+    { userId: candidate.user_id, providerId: candidate.provider_id, versionId: candidate.id },
+    ({ now, storedRow, providerVersions }) => {
+      if (candidate.deleted_at || candidate.monthly_base_fee <= 0) {
+        throw new Error('Paid tariff switch requires a positive monthly base fee candidate');
+      }
 
-    if (await db.charging_plans.get(candidate.id)) {
-      throw new Error('Paid tariff switch candidate already exists');
-    }
+      if (storedRow) {
+        throw new Error('Paid tariff switch candidate already exists');
+      }
 
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      candidate.user_id,
-      candidate.provider_id,
-    );
-    const overlappingPaidTariffs = providerVersions.filter((plan) => (
-      plan.monthly_base_fee > 0
-      && periodsOverlap(
-        candidate.valid_from,
-        candidate.valid_to,
-        plan.valid_from,
-        plan.valid_to,
-      )
-    ));
-    const incumbent = overlappingPaidTariffs.find((plan) => plan.id === input.incumbentId);
-
-    if (
-      overlappingPaidTariffs.length !== 1
-      || !incumbent
-      || incumbent.valid_from.getTime() >= candidate.valid_from.getTime()
-    ) {
-      throw new Error(
-        'Paid tariff switch requires one earlier active paid tariff; correct the existing tariff dates',
-      );
-    }
-
-    const incumbentLogicalTariffKey = getLogicalTariffKey(incumbent);
-    assertLogicalTariffIsMutable(providerVersions.filter(
-      (plan) => getLogicalTariffKey(plan) === incumbentLogicalTariffKey,
-    ));
-
-    const now = new Date();
-    const closedIncumbent: ChargingPlan = {
-      ...incumbent,
-      valid_to: candidate.valid_from,
-      updated_at: now,
-    };
-    const candidateToInsert: ChargingPlan = {
-      ...candidate,
-      name: trimPlanName(candidate.name),
-      created_at: now,
-      updated_at: now,
-    };
-    const logicalTariffConflict = providerVersions
-      .map((plan) => plan.id === closedIncumbent.id ? closedIncumbent : plan)
-      .find((plan) => (
-        normalizeTariffName(plan.name) === normalizeTariffName(candidateToInsert.name)
+      const versionsAtProvider = providerVersions();
+      const overlappingPaidTariffs = versionsAtProvider.filter((plan) => (
+        plan.monthly_base_fee > 0
         && periodsOverlap(
-          candidateToInsert.valid_from,
-          candidateToInsert.valid_to,
+          candidate.valid_from,
+          candidate.valid_to,
           plan.valid_from,
           plan.valid_to,
         )
       ));
+      const incumbent = overlappingPaidTariffs.find((plan) => plan.id === input.incumbentId);
 
-    if (logicalTariffConflict) {
-      throw new Error('Tariff validity overlaps with an existing active version for this provider and name');
-    }
+      if (
+        overlappingPaidTariffs.length !== 1
+        || !incumbent
+        || incumbent.valid_from.getTime() >= candidate.valid_from.getTime()
+      ) {
+        throw new Error(
+          'Paid tariff switch requires one earlier active paid tariff; correct the existing tariff dates',
+        );
+      }
 
-    validatePlan(closedIncumbent);
-    validatePlan(candidateToInsert);
-    assertNoPaidTariffOverlap([closedIncumbent, candidateToInsert], providerVersions);
+      const incumbentLogicalTariffKey = getLogicalTariffKey(incumbent);
+      assertLogicalTariffIsMutable(versionsAtProvider.filter(
+        (plan) => getLogicalTariffKey(plan) === incumbentLogicalTariffKey,
+      ));
 
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, closedIncumbent, 'UPDATE', now);
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, candidateToInsert, 'INSERT', now);
-  });
-}
+      const closedIncumbent: ChargingPlan = {
+        ...incumbent,
+        valid_to: candidate.valid_from,
+        updated_at: now,
+      };
+      const candidateToInsert: ChargingPlan = {
+        ...candidate,
+        name: trimPlanName(candidate.name),
+        created_at: now,
+        updated_at: now,
+      };
+      const logicalTariffConflict = versionsAtProvider
+        .map((plan) => plan.id === closedIncumbent.id ? closedIncumbent : plan)
+        .find((plan) => (
+          normalizeTariffName(plan.name) === normalizeTariffName(candidateToInsert.name)
+          && periodsOverlap(
+            candidateToInsert.valid_from,
+            candidateToInsert.valid_to,
+            plan.valid_from,
+            plan.valid_to,
+          )
+        ));
 
-export async function getChargingPlans(userId: string): Promise<ChargingPlan[]> {
-  const versions = await getChargingPlanVersions(userId);
-  return buildCurrentChargingPlans(versions, { at: new Date() });
+      if (logicalTariffConflict) {
+        throw new Error('Tariff validity overlaps with an existing active version for this provider and name');
+      }
+
+      validatePlan(closedIncumbent);
+      validatePlan(candidateToInsert);
+      assertNoPaidTariffOverlap([closedIncumbent, candidateToInsert], versionsAtProvider);
+
+      return [
+        { action: 'UPDATE', plan: closedIncumbent },
+        { action: 'INSERT', plan: candidateToInsert },
+      ];
+    },
+  );
 }
 
 export async function getChargingPlanVersions(userId: string): Promise<ChargingPlan[]> {
@@ -582,14 +386,8 @@ function assertLogicalTariffIsMutable(versions: ChargingPlan[]): void {
  * Retires one user-owned logical tariff without altering selections, sessions, or unrelated plans.
  */
 export async function retireLogicalTariff(input: RetireLogicalTariffInput): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.providerId);
-    const versions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name,
-    );
+  await applyTariffChange(input, ({ now, providerVersions, versionsOf }) => {
+    const versions = versionsOf(input.name);
     assertRetirementSnapshotMatches(versions, input.versionSnapshot);
 
     const retirementDate = startOfUtcDay(input.retirementDate);
@@ -614,7 +412,6 @@ export async function retireLogicalTariff(input: RetireLogicalTariffInput): Prom
       throw new Error('Retirement must not extend an expired tariff version');
     }
 
-    const now = new Date();
     const closedCurrentVersion: ChargingPlan = {
       ...currentVersion,
       valid_to: retirementBoundary,
@@ -641,35 +438,24 @@ export async function retireLogicalTariff(input: RetireLogicalTariffInput): Prom
         : version;
     });
     assertNoLogicalTimelineOverlap(resultingVersions);
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-    );
-    assertNoPaidTariffOverlap([closedCurrentVersion, ...cancelledFutureVersions], providerVersions);
+    assertNoPaidTariffOverlap([closedCurrentVersion, ...cancelledFutureVersions], providerVersions());
 
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, closedCurrentVersion, 'UPDATE', now);
-    for (const cancelledVersion of cancelledFutureVersions) {
-      await putPlanAndQueue(db.charging_plans, db.sync_outbox, cancelledVersion, 'DELETE', now);
-    }
+    return [
+      { action: 'UPDATE', plan: closedCurrentVersion },
+      ...cancelledFutureVersions.map((plan) => ({ action: 'DELETE' as const, plan })),
+    ];
   });
 }
 
 export async function scheduleTemporaryPromotion(
   input: ScheduleTemporaryPromotionInput
 ): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.providerId);
+  await applyTariffChange(input, ({ now, providerVersions, versionsOf }) => {
     if (input.promoEndInclusive.getTime() < input.promoStart.getTime()) {
       throw new Error('promoEndInclusive must be on or after promoStart');
     }
 
-    const versions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
+    const versions = versionsOf(input.name);
     assertLogicalTariffIsMutable(versions);
     const baseline = resolveEffectivePlanForDate(versions, input.promoStart);
 
@@ -699,7 +485,6 @@ export async function scheduleTemporaryPromotion(
       throw new Error('Promotion must leave time to restore the baseline before it ends');
     }
 
-    const now = new Date();
     const closedBaseline: ChargingPlan = {
       ...baseline,
       valid_to: input.promoStart,
@@ -718,19 +503,16 @@ export async function scheduleTemporaryPromotion(
     validatePlan(closedBaseline);
     validatePlan(promotion);
     validatePlan(restoration);
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-    );
     assertNoPaidTariffOverlap(
       [closedBaseline, promotion, restoration],
-      providerVersions,
+      providerVersions(),
     );
 
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, closedBaseline, 'UPDATE', now);
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, promotion, 'INSERT', now);
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, restoration, 'INSERT', now);
+    return [
+      { action: 'UPDATE', plan: closedBaseline },
+      { action: 'INSERT', plan: promotion },
+      { action: 'INSERT', plan: restoration },
+    ];
   });
 }
 
@@ -763,14 +545,8 @@ function assertEndDateKeepsBoundary(
 export async function updateCurrentTariffVersion(
   input: UpdateCurrentTariffVersionInput
 ): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.providerId);
-    const sourceVersions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
+  await applyTariffChange(input, ({ now, providerVersions, versionsOf }) => {
+    const sourceVersions = versionsOf(input.name);
     assertLogicalTariffIsMutable(sourceVersions);
 
     const currentVersion = sourceVersions.find((version) => version.id === input.currentVersionId);
@@ -782,16 +558,9 @@ export async function updateCurrentTariffVersion(
       throw new Error('Current tariff update requires an unchanged valid_from date');
     }
 
-    const destinationVersions = sortPlansByStartDate(
-      (await loadLogicalVersionsFromTable(
-        db.charging_plans,
-        input.userId,
-        input.providerId,
-        input.nextName
-      )).filter((version) => !sourceVersions.some((source) => source.id === version.id))
-    );
+    const destinationVersions = versionsOf(input.nextName)
+      .filter((version) => !sourceVersions.some((source) => source.id === version.id));
 
-    const now = new Date();
     const nextName = trimPlanName(input.nextName);
     const shouldUpdateValidTo = Object.prototype.hasOwnProperty.call(input, 'validTo');
     if (shouldUpdateValidTo) {
@@ -832,16 +601,9 @@ export async function updateCurrentTariffVersion(
       destinationVersions,
       { providerId: input.providerId, name: input.nextName }
     );
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-    );
-    assertNoPaidTariffOverlap(updatedVersions, providerVersions);
+    assertNoPaidTariffOverlap(updatedVersions, providerVersions());
 
-    for (const version of updatedVersions) {
-      await putPlanAndQueue(db.charging_plans, db.sync_outbox, version, 'UPDATE', now);
-    }
+    return updatedVersions.map((plan) => ({ action: 'UPDATE', plan }));
   });
 }
 
@@ -854,21 +616,14 @@ export async function updateCurrentTariffVersion(
 export async function updateScheduledTariffVersion(
   input: UpdateScheduledTariffVersionInput
 ): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.providerId);
-    const versions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
+  await applyTariffChange(input, ({ now, providerVersions, versionsOf }) => {
+    const versions = versionsOf(input.name);
     const scheduledVersion = versions.find((version) => version.id === input.versionSnapshot.id);
 
     if (!scheduledVersion) {
       throw new Error('This scheduled tariff no longer exists. Return to the tariff list and try again.');
     }
 
-    const now = new Date();
     if (scheduledVersion.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
       throw new Error('This tariff has already started. Return to the tariff list and edit the current tariff instead.');
     }
@@ -890,14 +645,9 @@ export async function updateScheduledTariffVersion(
       updated_at: now,
     };
 
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-    );
-    assertNoPaidTariffOverlap([updatedVersion], providerVersions);
+    assertNoPaidTariffOverlap([updatedVersion], providerVersions());
 
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, updatedVersion, 'UPDATE', now);
+    return [{ action: 'UPDATE', plan: updatedVersion }];
   });
 }
 
@@ -915,14 +665,8 @@ function buildOccupiedStartError(existing: ChargingPlan): Error {
 export async function createSuccessorTariffVersion(
   input: CreateSuccessorTariffVersionInput
 ): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.providerId);
-    const versions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
+  await applyTariffChange(input, ({ now, providerVersions, versionsOf }) => {
+    const versions = versionsOf(input.name);
     assertLogicalTariffIsMutable(versions);
     const baseline = resolveEffectivePlanForDate(versions, input.effectiveFrom);
 
@@ -942,7 +686,6 @@ export async function createSuccessorTariffVersion(
       throw buildOccupiedStartError(conflictingVersion);
     }
 
-    const now = new Date();
     const successor = buildPlanFromIdentityAndPrices(
       {
         userId: input.userId,
@@ -961,14 +704,8 @@ export async function createSuccessorTariffVersion(
       }
     );
 
-    const destinationVersions = sortPlansByStartDate(
-      (await loadLogicalVersionsFromTable(
-        db.charging_plans,
-        input.userId,
-        input.providerId,
-        input.nextName
-      )).filter((version) => !versions.some((source) => source.id === version.id))
-    );
+    const destinationVersions = versionsOf(input.nextName)
+      .filter((version) => !versions.some((source) => source.id === version.id));
     const overlappingDestination = destinationVersions.find((destination) => (
       periodsOverlap(successor.valid_from, successor.valid_to, destination.valid_from, destination.valid_to)
     ));
@@ -990,146 +727,15 @@ export async function createSuccessorTariffVersion(
 
     validatePlan(closedBaseline);
     validatePlan(successor);
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-    );
-    assertNoPaidTariffOverlap([closedBaseline, successor], providerVersions);
+    assertNoPaidTariffOverlap([closedBaseline, successor], providerVersions());
 
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, closedBaseline, 'UPDATE', now);
-    await putPlanAndQueue(db.charging_plans, db.sync_outbox, successor, 'INSERT', now);
-  });
-}
-
-export async function updateLogicalTariffDetails(
-  input: UpdateLogicalTariffDetailsInput
-): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.provider_plan_selections, db.sync_outbox, async () => {
-    await assertOwnedProviderReference(input.userId, input.nextProviderId);
-
-    const sourceVersions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
-
-    if (sourceVersions.length === 0) {
-      return;
-    }
-    assertLogicalTariffIsMutable(sourceVersions);
-
-    const destinationVersions = sortPlansByStartDate(
-      (await loadLogicalVersionsFromTable(
-        db.charging_plans,
-        input.userId,
-        input.nextProviderId,
-        input.nextName
-      )).filter((version) => !sourceVersions.some((source) => source.id === version.id))
-    );
-
-    assertNoLogicalIdentityOverlap(
-      sourceVersions,
-      destinationVersions,
-      { providerId: input.nextProviderId, name: input.nextName }
-    );
-
-    const now = new Date();
-    const nextName = trimPlanName(input.nextName);
-    const shouldUpdateAffiliation = Object.prototype.hasOwnProperty.call(input, 'affiliation');
-    const shouldUpdateNotes = Object.prototype.hasOwnProperty.call(input, 'notes');
-    const updatedVersions = sourceVersions.map((version) => ({
-      ...version,
-      provider_id: input.nextProviderId,
-      name: nextName,
-      affiliation: shouldUpdateAffiliation ? input.affiliation : version.affiliation,
-      notes: shouldUpdateNotes ? input.notes : version.notes,
-      updated_at: now
-    }));
-
-    updatedVersions.forEach(validatePlan);
-    const providerVersions = await loadProviderVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.nextProviderId,
-    );
-    assertNoPaidTariffOverlap(updatedVersions, providerVersions);
-
-    for (const version of updatedVersions) {
-      await putPlanAndQueue(db.charging_plans, db.sync_outbox, version, 'UPDATE', now);
-    }
-
-    if (input.nextProviderId !== input.providerId) {
-      const sourceVersionIds = sourceVersions.map((version) => version.id);
-      const linkedSelections = await db.provider_plan_selections
-        .where('tariff_plan_id')
-        .anyOf(sourceVersionIds)
-        .filter((selection) => selection.user_id === input.userId && !selection.deleted_at)
-        .toArray();
-
-      for (const selection of linkedSelections) {
-        await putSelectionAndQueue(
-          db.provider_plan_selections,
-          db.sync_outbox,
-          {
-            ...selection,
-            provider_id: input.nextProviderId,
-            updated_at: now
-          },
-          'UPDATE',
-          now
-        );
-      }
-    }
+    return [
+      { action: 'UPDATE', plan: closedBaseline },
+      { action: 'INSERT', plan: successor },
+    ];
   });
 }
 
 export async function deleteLogicalTariff(input: LogicalTariffIdentityInput): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.provider_plan_selections, db.sync_outbox, async () => {
-    const versions = await loadLogicalVersionsFromTable(
-      db.charging_plans,
-      input.userId,
-      input.providerId,
-      input.name
-    );
-
-    if (versions.length === 0) {
-      return;
-    }
-
-    await assertOwnedProviderReference(input.userId, input.providerId);
-
-    const now = new Date();
-    const sourceVersionIds = versions.map((version) => version.id);
-    const deletedVersions = versions.map((version) => ({
-      ...version,
-      deleted_at: now,
-      updated_at: now
-    }));
-
-    const linkedSelections = await db.provider_plan_selections
-      .where('tariff_plan_id')
-      .anyOf(sourceVersionIds)
-      .filter((selection) => selection.user_id === input.userId && !selection.deleted_at)
-      .toArray();
-
-    for (const selection of linkedSelections) {
-      await putSelectionAndQueue(
-        db.provider_plan_selections,
-        db.sync_outbox,
-        {
-          ...selection,
-          deleted_at: now,
-          updated_at: now
-        },
-        'DELETE',
-        now
-      );
-    }
-
-    for (const version of deletedVersions) {
-      await putPlanAndQueue(db.charging_plans, db.sync_outbox, version, 'DELETE', now, { validatePlan: false });
-    }
-  });
+  await removeTariff(input);
 }
