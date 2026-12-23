@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { isMockMode, MOCK_SUPABASE_URL } from '../mocks';
 
-const mockMode = isMockMode();
+// The direct DEV check lets production builds drop the mock URL and key.
+const mockMode = import.meta.env.DEV && isMockMode();
 const configuredSupabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const configuredSupabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 

@@ -8,6 +8,9 @@ export const MOCK_SUPABASE_URL = 'https://mock.supabase.co';
  *
  * Mock mode is intentionally limited to Vite development and an explicit env
  * flag so production builds cannot accidentally use seeded test data.
+ *
+ * Code that uses mock constants must also test `import.meta.env.DEV` directly:
+ * the bundler does not evaluate this call, so it would keep them in production.
  */
 export const isMockMode = (): boolean => {
   return (
