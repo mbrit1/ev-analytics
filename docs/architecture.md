@@ -328,15 +328,23 @@ versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive final active date.
 
 Only a version starting after the current UTC day counts as upcoming. From its
-effective date a version is current pricing, and a later version is previewed
-against it. The preview appears from seven days before the change and names a
-removed price as no longer available. The tariff card otherwise states only
-known dates (starts, ends, or prices until) and does not infer promotions from
-price matching. The tariff calendar day rolls over at UTC midnight, not local
-midnight, so in Central Europe it changes at 01:00 or 02:00 local time. An open
-app re-reads the day on a timer and again when it becomes visible, is restored,
-or regains focus. Session pricing does not use this day: it resolves the version
-for the date entered on the session.
+effective date a version is current pricing. The tariff card dates price changes,
+not versions: versions that follow each other directly with the same prices and
+fees count as one run, so a change of notes or affiliation alone is not
+announced. "Prices until" names the last day of a run that other prices follow
+directly, "Ends" or "Ends today" the last day of a run that nothing follows
+directly, and a run without an end has no date line. A tariff that has not
+started shows "Starts", lists its first prices at any distance and, when its
+first run ends, adds that run's last day on a second line. A tariff returning
+after a gap shows only "Starts" and lists its prices from seven days before they
+apply. A price change, or different prices resuming after a gap, is previewed
+under "From" and its date from seven days ahead, and a removed price reads as no
+longer available. The card does not infer promotions from price matching. The
+tariff calendar day rolls over at UTC midnight, not local midnight, so in Central
+Europe it changes at 01:00 or 02:00 local time. An open app re-reads the day on a
+timer and again when it becomes visible, is restored, or regains focus. Session
+pricing does not use this day: it resolves the version for the date entered on
+the session.
 
 A start date can hold only one version of a logical tariff, so creating a
 successor on an occupied date is rejected. An existing future version is edited

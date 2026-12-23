@@ -26,6 +26,9 @@ _Avoid_: Current tariff, baseline
 A tariff version that starts after today.
 _Avoid_: Scheduled tariff, scheduled update, next update
 
+**Price change**:
+The start of a tariff version whose prices or fees differ from those of the version directly before it. A missing price counts the same whether it is stored as null or omitted.
+
 **Promotion**:
 A temporary price change entered together with the prices that follow it. Once entered, it is two ordinary tariff versions with no special status.
 _Avoid_: Promo version, restoration

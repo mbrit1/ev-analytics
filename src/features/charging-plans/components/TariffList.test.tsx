@@ -184,7 +184,8 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     versions: overrides.versions ?? [baseline, successor],
     currentVersion: overrides.currentVersion ?? baseline,
     nextVersion: overrides.nextVersion ?? successor,
-    dateLabel: overrides.dateLabel ?? null,
+    shownVersion: overrides.shownVersion ?? overrides.currentVersion ?? baseline,
+    dateLabels: overrides.dateLabels ?? [],
     upcomingVisibility: overrides.upcomingVisibility ?? { kind: 'none' },
     lifecycle: overrides.lifecycle ?? {
       kind: 'current',
@@ -517,7 +518,7 @@ describe('TariffList', () => {
       situation: 'other prices follow directly',
       plans: [
         buildPlan({ id: 'current', provider_id: 'p1', valid_to: utc('2027-01-01') }),
-        buildPlan({ id: 'next', provider_id: 'p1', valid_from: utc('2027-01-01') }),
+        buildPlan({ id: 'next', provider_id: 'p1', valid_from: utc('2027-01-01'), dc_price_per_kwh: 65 }),
       ],
       today: '2026-10-01',
       line: 'Prices until 31 Dec 2026',
@@ -562,6 +563,55 @@ describe('TariffList', () => {
     // Assert: The card states the date without labelling a promotion.
     expect(screen.getByText(line, { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/promo until|update scheduled/i)).not.toBeInTheDocument();
+  });
+
+  it('dates and lists the first prices of a tariff that has not started', () => {
+    // Arrange: A tariff with an end date starts months from now.
+    const today = utc('2026-10-01');
+    vi.mocked(useUtcToday).mockReturnValue(today);
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs([
+        buildPlan({
+          provider_id: 'p1', valid_from: utc('2027-01-10'), valid_to: utc('2027-03-01'), dc_price_per_kwh: 57,
+        }),
+      ], today),
+    }));
+
+    // Act: Render the tariff cards.
+    renderTariffList();
+
+    // Assert: The start leads the end date, and the prices need no "From" heading.
+    const start = screen.getByText('Starts 10 Jan 2027', { exact: true });
+    const end = screen.getByText('Ends 28 Feb 2027', { exact: true });
+    expect(start.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Domestic DC').parentElement).toHaveTextContent('0,57 €');
+    expect(screen.queryByText(/^From /)).not.toBeInTheDocument();
+  });
+
+  it('previews a later price change below the first prices of a tariff that has not started', () => {
+    // Arrange: A tariff starts tomorrow and changes its DC price four days later.
+    const today = utc('2026-07-01');
+    vi.mocked(useUtcToday).mockReturnValue(today);
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs([
+        buildPlan({
+          id: 'first', provider_id: 'p1', valid_from: utc('2026-07-02'), valid_to: utc('2026-07-06'),
+          dc_price_per_kwh: 57,
+        }),
+        buildPlan({ id: 'change', provider_id: 'p1', valid_from: utc('2026-07-06'), dc_price_per_kwh: 65 }),
+      ], today),
+    }));
+
+    // Act: Render the tariff cards.
+    renderTariffList();
+
+    // Assert: The change follows the first prices under its own date.
+    const heading = screen.getByText('From 06 Jul 2026', { exact: true });
+    const firstPrice = screen.getByText('0,57 €', { exact: true });
+    const changedPrice = screen.getByText('0,65 €', { exact: true });
+    expect(firstPrice.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(changedPrice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Prices until 05 Jul 2026', { exact: true })).toBeInTheDocument();
   });
 
   it('keeps display identity deduplicated while preserving empty, distinct, and fallback identities', () => {
@@ -933,7 +983,7 @@ describe('TariffList', () => {
         buildLogicalTariff({ key: 'p1::scheduled-tariff', name: 'Scheduled Tariff', versions: [scheduled], currentVersion: null,
           nextVersion: scheduled, upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'scheduled', finalEffectiveVersion: scheduled, finalActiveDate: null } }),
         buildLogicalTariff({ key: 'p1::ending-today-tariff', name: 'Ending Today Tariff', versions: [endingToday], currentVersion: endingToday,
-          nextVersion: null, upcomingVisibility: { kind: 'none' }, dateLabel: 'Ends today', lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' } }),
+          nextVersion: null, upcomingVisibility: { kind: 'none' }, dateLabels: ['Ends today'], lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' } }),
         buildLogicalTariff({ key: 'p1::retired-tariff', name: 'Retired Tariff', versions: [retired], currentVersion: null,
           nextVersion: null, upcomingVisibility: { kind: 'none' }, lifecycle: { kind: 'retired', finalEffectiveVersion: retired, finalActiveDate: '2026-08-15' } }),
       ],
@@ -1098,7 +1148,7 @@ describe('TariffList', () => {
     });
     const endingTodayLogicalTariff = buildLogicalTariff({
       versions: [endingToday], currentVersion: endingToday, nextVersion: null, upcomingVisibility: { kind: 'none' },
-      dateLabel: 'Ends today',
+      dateLabels: ['Ends today'],
       lifecycle: { kind: 'ending_today', finalEffectiveVersion: endingToday, finalActiveDate: '2026-08-16' },
     });
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [currentLogicalTariff], changeTariff }));

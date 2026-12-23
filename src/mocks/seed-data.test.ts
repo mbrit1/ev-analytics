@@ -227,7 +227,7 @@ describe('seed-data', () => {
     );
 
     // Assert: Mock mode always exposes a running promotion and a matching session.
-    expect(promoTariff?.dateLabel).toMatch(/^Prices until /);
+    expect(promoTariff?.dateLabels).toEqual([expect.stringMatching(/^Prices until /)]);
     expect(promoTariff?.currentVersion).not.toBeNull();
     expect(promoSession?.session_mode).toBe('plan');
   });
