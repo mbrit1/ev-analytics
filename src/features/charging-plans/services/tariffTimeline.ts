@@ -2,20 +2,28 @@ import {
   createSyncOutboxEntry,
   db,
   type ChargingPlan,
+  type Provider,
   type ProviderPlanSelection,
 } from '../../../infra/db';
 import { assertNoPaidTariffOverlap } from '../model/chargingPlanInvariants';
 import { hydrateChargingPlanDates, normalizeTariffName, sortPlansByStartDate } from '../model/logicalTariffs';
-import { TariffChangeRefusedError } from '../model/tariffChangeRefusal';
+import {
+  buildTariffWrites,
+  type DeleteTariffChange,
+  type OpenedTariff,
+  type TariffChange,
+  type TariffVersionWrite,
+} from '../model/tariffChanges';
 import {
   assertNoNewGap,
   assertNoOverlap,
   assertNotRetired,
   assertUnchangedSinceOpened,
+  assertValidInterval,
+  assertValidVersion,
   buildChangedSinceOpenedError,
-  type TariffVersionSnapshot,
 } from '../model/tariffTimelineRules';
-import { assertOwnedProviderReference } from './providerService';
+import { assertOwnedProviderReference, saveProvider } from './providerService';
 
 /*
  * Every change the user makes to their tariffs is checked and written here; sync
@@ -24,42 +32,6 @@ import { assertOwnedProviderReference } from './providerService';
  * their queue entries are read and saved in one transaction, so a refused or
  * failed change leaves nothing behind.
  */
-
-/** Identifies one user's tariffs at one provider. */
-export interface TariffProviderScope {
-  userId: string;
-  providerId: string;
-}
-
-/** Identifies one tariff, whose versions share a user, provider and name. */
-export interface LogicalTariffIdentityInput extends TariffProviderScope {
-  name: string;
-}
-
-/** The existing tariff a change is about, as the user saw it when opening it. */
-export interface OpenedTariff {
-  name: string;
-  openedVersions: readonly TariffVersionSnapshot[];
-}
-
-/** Owner, provider and opened state of the tariff a change is about. */
-export interface OpenedTariffInput extends LogicalTariffIdentityInput, OpenedTariff {}
-
-/** One tariff version to save and queue for sync. */
-export interface TariffVersionWrite {
-  action: 'INSERT' | 'UPDATE' | 'DELETE';
-  plan: ChargingPlan;
-}
-
-/** Stored state a change decides from, read inside its write transaction. */
-export interface TariffChangeContext {
-  /** Time of the change; rows the change stamps must use it, as their queue entries do. */
-  now: Date;
-  /** Non-deleted versions of the opened tariff in date order; empty when adding a tariff. */
-  versions: ChargingPlan[];
-  /** Non-deleted versions of all the user's tariffs at the provider. */
-  providerVersions: () => ChargingPlan[];
-}
 
 /**
  * Dates are converted only for the rows that are asked for, so an unreadable row
@@ -70,64 +42,7 @@ interface StoredTariffs {
   versionsOf: (name: string) => ChargingPlan[];
 }
 
-const PRICE_FIELD_LABELS = {
-  ac_price_per_kwh: 'AC price',
-  dc_price_per_kwh: 'DC price',
-  roaming_ac_price_per_kwh: 'Roaming AC price',
-  roaming_dc_price_per_kwh: 'Roaming DC price',
-  monthly_base_fee: 'Monthly base fee',
-  session_fee: 'Session fee',
-} as const;
-
-function assertValidPlanInterval(plan: ChargingPlan): void {
-  const validFrom = plan.valid_from.getTime();
-  const validTo = plan.valid_to?.getTime() ?? null;
-
-  if (Number.isNaN(validFrom) || Number.isNaN(validTo)) {
-    throw new TariffChangeRefusedError('dates', 'Enter a valid date.');
-  }
-
-  if (validTo != null && validTo < validFrom) {
-    throw new TariffChangeRefusedError('dates', '“Valid to” must not be before “Valid from”.');
-  }
-}
-
-/** Refuses a tariff version with invalid dates, money or no pricing at all. */
-export function validatePlan(plan: ChargingPlan): void {
-  assertValidPlanInterval(plan);
-
-  for (const [field, label] of Object.entries(PRICE_FIELD_LABELS)) {
-    const isFee = field === 'monthly_base_fee' || field === 'session_fee';
-    const cents = plan[field as keyof typeof PRICE_FIELD_LABELS];
-
-    if (cents == null && !isFee) {
-      continue;
-    }
-
-    if (!Number.isInteger(cents)) {
-      throw new TariffChangeRefusedError('prices', `${label} must be a whole number of cents.`);
-    }
-
-    if (cents! < 0) {
-      throw new TariffChangeRefusedError('prices', `${label} must not be negative.`);
-    }
-  }
-
-  const hasMeaningfulPricing = [
-    plan.ac_price_per_kwh,
-    plan.dc_price_per_kwh,
-    plan.roaming_ac_price_per_kwh,
-    plan.roaming_dc_price_per_kwh
-  ].some((value) => value != null)
-    || plan.monthly_base_fee > 0
-    || plan.session_fee > 0;
-
-  if (!hasMeaningfulPricing) {
-    throw new TariffChangeRefusedError('prices', 'Enter at least one price or fee.');
-  }
-}
-
-async function loadStoredTariffs({ userId, providerId }: TariffProviderScope): Promise<StoredTariffs> {
+async function loadStoredTariffs({ userId, providerId }: Pick<OpenedTariff, 'userId' | 'providerId'>): Promise<StoredTariffs> {
   const rows = await db.charging_plans
     .where('provider_id')
     .equals(providerId)
@@ -202,23 +117,34 @@ async function deleteSelection(selection: ProviderPlanSelection, now: Date): Pro
   ));
 }
 
-/**
- * Applies one change to a tariff timeline.
- *
- * `opened` is the existing tariff to change, or null when adding one. `change`
- * returns the versions to save, in the order they must reach the server. It may
- * throw to refuse what only this kind of change can get wrong; the rules shared by
- * all changes are checked here.
- *
- * `allowsGap` is for a change that ends the opened tariff on purpose.
- */
-export async function applyTariffChange(
-  scope: TariffProviderScope,
-  opened: OpenedTariff | null,
-  change: (context: TariffChangeContext) => readonly TariffVersionWrite[],
-  { allowsGap = false }: { allowsGap?: boolean } = {},
-): Promise<void> {
+function assertNewProviderOwnsTariff(newProvider: Provider, plan: ChargingPlan): void {
+  if (newProvider.user_id !== plan.user_id) {
+    throw new Error('Provider and tariff must belong to the same user');
+  }
+
+  if (newProvider.id !== plan.provider_id) {
+    throw new Error('Tariff must reference the provider being created');
+  }
+}
+
+async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Promise<void> {
+  const { scope, opened, newProvider } = change.kind === 'add'
+    ? {
+      scope: { userId: change.plan.user_id, providerId: change.plan.provider_id },
+      opened: null,
+      newProvider: change.newProvider,
+    }
+    : { scope: change.tariff, opened: change.tariff, newProvider: undefined };
+
+  if (change.kind === 'add' && newProvider) {
+    assertNewProviderOwnsTariff(newProvider, change.plan);
+  }
+
   await db.transaction('rw', db.providers, db.charging_plans, db.sync_outbox, async () => {
+    if (newProvider) {
+      await saveProvider(newProvider);
+    }
+
     await assertOwnedProviderReference(scope.userId, scope.providerId);
     const now = new Date();
     const stored = await loadStoredTariffs(scope);
@@ -229,11 +155,12 @@ export async function applyTariffChange(
       assertNotRetired(versions, now);
     }
 
-    const writes = change({ now, versions, providerVersions: stored.providerVersions });
+    const writes = buildTariffWrites(change, { now, versions, providerVersions: stored.providerVersions });
 
-    writes.forEach(({ plan }) => validatePlan(plan));
+    writes.forEach(({ plan }) => assertValidVersion(plan));
     await assertInsertsAreNew(writes);
-    assertResultFollowsRules(writes, opened && { name: opened.name, versions }, stored, now, allowsGap);
+    // A switch ends the opened tariff on purpose, so it may leave a gap there.
+    assertResultFollowsRules(writes, opened && { name: opened.name, versions }, stored, now, change.kind === 'switch-paid');
 
     for (const write of writes) {
       await writeVersion(write, now);
@@ -246,7 +173,7 @@ export async function applyTariffChange(
  * them. Overlaps and prices are not checked, so a broken tariff can be removed.
  * Deleting a tariff that no longer exists does nothing.
  */
-export async function removeTariff(tariff: OpenedTariffInput): Promise<void> {
+async function deleteTariff(tariff: OpenedTariff): Promise<void> {
   await db.transaction('rw', db.providers, db.charging_plans, db.provider_plan_selections, db.sync_outbox, async () => {
     const now = new Date();
     const versions = (await loadStoredTariffs(tariff)).versionsOf(tariff.name);
@@ -271,8 +198,21 @@ export async function removeTariff(tariff: OpenedTariffInput): Promise<void> {
     for (const version of versions) {
       const deletedVersion = { ...version, deleted_at: now, updated_at: now };
 
-      assertValidPlanInterval(deletedVersion);
+      assertValidInterval(deletedVersion);
       await writeVersion({ action: 'DELETE', plan: deletedVersion }, now);
     }
   });
+}
+
+/**
+ * Applies one change to a user's tariffs and queues it for sync, or refuses it and
+ * writes nothing. Works offline.
+ *
+ * A change to an existing tariff names it together with the versions the user saw
+ * when opening it. A change that breaks a tariff rule throws a
+ * `TariffChangeRefusedError`, whose message can be shown as is. The provider checks
+ * throw `DuplicateProviderNameError` or `ProviderReferenceUnavailableError`.
+ */
+export async function changeTariff(change: TariffChange): Promise<void> {
+  await (change.kind === 'delete' ? deleteTariff(change.tariff) : saveChange(change));
 }

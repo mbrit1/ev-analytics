@@ -1,0 +1,400 @@
+import type { ChargingPlan, Provider } from '../../../infra/db';
+import { periodsOverlap } from './chargingPlanInvariants';
+import {
+  addUtcDays,
+  formatLongDisplayDate,
+  hydrateChargingPlanDates,
+  resolveEffectivePlanForDate,
+} from './logicalTariffs';
+import { TariffChangeRefusedError } from './tariffChangeRefusal';
+import { assertValidVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
+
+/*
+ * What each kind of tariff change means: the versions it writes and the mistakes
+ * only it can make. The rules shared by all changes are checked by the caller, the
+ * tariff timeline module.
+ */
+
+/** The existing tariff a change is about, as the user saw it when opening it. */
+export interface OpenedTariff {
+  userId: string;
+  providerId: string;
+  name: string;
+  openedVersions: readonly TariffVersionSnapshot[];
+}
+
+/** Prices and fees of one tariff version in integer cents; a missing price is unavailable, not free. */
+export interface TariffPriceInput {
+  ac_price_per_kwh?: number;
+  dc_price_per_kwh?: number;
+  roaming_ac_price_per_kwh?: number;
+  roaming_dc_price_per_kwh?: number;
+  monthly_base_fee: number;
+  session_fee: number;
+}
+
+/** What the user enters for one version. A missing value is cleared, so callers must name all of them. */
+export interface TariffVersionDetails {
+  prices: TariffPriceInput;
+  affiliation: string | undefined;
+  notes: string | undefined;
+}
+
+/** Adds a tariff, or a further version to one that was retired. Stored versions are never overwritten. */
+export interface AddTariffChange {
+  kind: 'add';
+  plan: ChargingPlan;
+  /** Provider to create together with its first tariff. */
+  newProvider?: Provider;
+}
+
+/** Edits the prices that apply today; a new name applies to all versions of the tariff. */
+export interface EditCurrentChange extends TariffVersionDetails {
+  kind: 'edit-current';
+  tariff: OpenedTariff;
+  versionId: string;
+  name: string;
+  /** First day after the version, or null for no end. */
+  validTo: Date | null;
+}
+
+/**
+ * Edits prices that have not started yet. Name and dates stay fixed: renaming one
+ * version would split it from its tariff, and moving it would open a gap or overlap.
+ */
+export interface EditUpcomingChange extends TariffVersionDetails {
+  kind: 'edit-upcoming';
+  tariff: OpenedTariff;
+  versionId: string;
+}
+
+/**
+ * Adds prices that replace the ones applying on their first day. A missing
+ * affiliation or note is taken over from the replaced version.
+ */
+export interface AddVersionChange extends TariffVersionDetails {
+  kind: 'add-version';
+  tariff: OpenedTariff;
+  /** Name of the new version; another name continues the prices as another tariff. */
+  name: string;
+  validFrom: Date;
+  /** First day after the version, or null for no end. */
+  validTo: Date | null;
+}
+
+/** Adds temporary prices and, after their last day, the prices they interrupt. */
+export interface AddPromotionChange {
+  kind: 'add-promotion';
+  tariff: OpenedTariff;
+  firstDay: Date;
+  lastDay: Date;
+  prices: TariffPriceInput;
+}
+
+/** Ends the tariff after today and cancels its upcoming prices. */
+export interface RetireTariffChange {
+  kind: 'retire';
+  tariff: OpenedTariff;
+  /** The day the user confirmed, which must still be today. */
+  lastDay: Date;
+}
+
+/** Ends the only tariff with a monthly fee where another one with a monthly fee starts. */
+export interface SwitchPaidTariffChange {
+  kind: 'switch-paid';
+  /** The tariff to end. */
+  tariff: OpenedTariff;
+  /** The tariff that replaces it. */
+  plan: ChargingPlan;
+}
+
+/** Deletes all versions of a tariff and the plan selections that point at them. */
+export interface DeleteTariffChange {
+  kind: 'delete';
+  tariff: OpenedTariff;
+}
+
+/** Everything a user can do to a tariff timeline. */
+export type TariffChange =
+  | AddTariffChange
+  | EditCurrentChange
+  | EditUpcomingChange
+  | AddVersionChange
+  | AddPromotionChange
+  | RetireTariffChange
+  | SwitchPaidTariffChange
+  | DeleteTariffChange;
+
+/** One tariff version to save and queue for sync. */
+export interface TariffVersionWrite {
+  action: 'INSERT' | 'UPDATE' | 'DELETE';
+  plan: ChargingPlan;
+}
+
+/** Stored state a change decides from. */
+export interface TariffChangeContext {
+  /** Time of the change; rows the change stamps must use it, as their queue entries do. */
+  now: Date;
+  /** Non-deleted versions of the opened tariff in date order; empty when adding a tariff. */
+  versions: readonly ChargingPlan[];
+  /** Non-deleted versions of all the user's tariffs at the provider. */
+  providerVersions: () => readonly ChargingPlan[];
+}
+
+function startOfUtcDay(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function buildNewVersion(plan: ChargingPlan, now: Date): ChargingPlan {
+  return { ...plan, name: (plan.name ?? '').trim(), created_at: now, updated_at: now };
+}
+
+/** Copies a version under a new ID, with its name, dates and prices open to change. */
+function buildVersionFrom(
+  source: ChargingPlan,
+  changes: Partial<ChargingPlan> & Pick<ChargingPlan, 'valid_from'>,
+  now: Date,
+): ChargingPlan {
+  return buildNewVersion({ ...source, ...changes, id: crypto.randomUUID() }, now);
+}
+
+/** Names every price, so that one left out is cleared instead of kept from another version. */
+export function toPriceFields(prices: TariffPriceInput): TariffPriceInput {
+  return {
+    ac_price_per_kwh: prices.ac_price_per_kwh,
+    dc_price_per_kwh: prices.dc_price_per_kwh,
+    roaming_ac_price_per_kwh: prices.roaming_ac_price_per_kwh,
+    roaming_dc_price_per_kwh: prices.roaming_dc_price_per_kwh,
+    monthly_base_fee: prices.monthly_base_fee,
+    session_fee: prices.session_fee,
+  };
+}
+
+function editVersion(version: ChargingPlan, details: TariffVersionDetails, now: Date): ChargingPlan {
+  return {
+    ...version,
+    ...toPriceFields(details.prices),
+    affiliation: details.affiliation,
+    notes: details.notes,
+    updated_at: now,
+  };
+}
+
+function findVersion(versions: readonly ChargingPlan[], id: string): ChargingPlan {
+  const version = versions.find((other) => other.id === id);
+
+  if (!version) {
+    throw new Error('This tariff version no longer exists.');
+  }
+
+  return version;
+}
+
+function findReplacedVersion(versions: readonly ChargingPlan[], start: Date): ChargingPlan {
+  const replaced = resolveEffectivePlanForDate([...versions], start);
+
+  if (!replaced) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      `This tariff is not active on ${formatLongDisplayDate(start)}. Pick a start date within its validity.`,
+    );
+  }
+
+  return replaced;
+}
+
+function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const current = findVersion(versions, change.versionId);
+  const name = change.name.trim();
+
+  return versions.map((version) => ({
+    action: 'UPDATE',
+    plan: version.id === current.id
+      ? { ...editVersion(version, change, now), name, valid_to: change.validTo }
+      : { ...version, name, updated_at: now },
+  }));
+}
+
+function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const upcoming = findVersion(versions, change.versionId);
+
+  if (upcoming.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      'This tariff has already started. Return to the tariff list and edit the current tariff instead.',
+    );
+  }
+
+  return [{ action: 'UPDATE', plan: editVersion(upcoming, change, now) }];
+}
+
+/** Explains why a version cannot start on an occupied date and what to do instead. */
+function buildOccupiedStartError(existing: ChargingPlan, now: Date): TariffChangeRefusedError {
+  const start = formatLongDisplayDate(existing.valid_from);
+
+  return new TariffChangeRefusedError(
+    'dates',
+    existing.valid_from.getTime() > startOfUtcDay(now).getTime()
+      ? `A tariff update is already scheduled for ${start}. To change it, choose “Edit scheduled tariff” from the tariff’s actions menu, or pick a later start date.`
+      : `A tariff version already starts on ${start}. Pick a later start date.`,
+  );
+}
+
+function addVersion(change: AddVersionChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const replaced = findReplacedVersion(versions, change.validFrom);
+  const occupant = change.validFrom.getTime() <= replaced.valid_from.getTime()
+    ? replaced
+    : versions.find((version) => version.valid_from.getTime() >= change.validFrom.getTime());
+
+  if (occupant) {
+    throw buildOccupiedStartError(occupant, now);
+  }
+
+  return [
+    { action: 'UPDATE', plan: { ...replaced, valid_to: change.validFrom, updated_at: now } },
+    {
+      action: 'INSERT',
+      plan: buildVersionFrom(replaced, {
+        ...toPriceFields(change.prices),
+        name: change.name,
+        valid_from: change.validFrom,
+        valid_to: change.validTo,
+        affiliation: change.affiliation ?? replaced.affiliation,
+        notes: change.notes ?? replaced.notes,
+      }, now),
+    },
+  ];
+}
+
+function addPromotion(change: AddPromotionChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const { firstDay, lastDay } = change;
+
+  if (lastDay.getTime() < firstDay.getTime()) {
+    throw new TariffChangeRefusedError('dates', 'The promotion must not end before it starts.');
+  }
+
+  const { name } = change.tariff;
+  const replaced = findReplacedVersion(versions, firstDay);
+
+  if (firstDay.getTime() <= replaced.valid_from.getTime()) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      `The promotion must start after ${formatLongDisplayDate(replaced.valid_from)}, when the prices it replaces begin.`,
+    );
+  }
+
+  const resumesOn = addUtcDays(lastDay, 1);
+  const occupant = versions.find(({ valid_from: start }) => (
+    start.getTime() >= firstDay.getTime() && start.getTime() <= resumesOn.getTime()
+  ));
+
+  if (occupant) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      `Other prices start on ${formatLongDisplayDate(occupant.valid_from)}. The promotion must end at least two days before.`,
+    );
+  }
+
+  if (replaced.valid_to != null && resumesOn.getTime() >= replaced.valid_to.getTime()) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      `The prices it replaces end on ${formatLongDisplayDate(addUtcDays(replaced.valid_to, -1))}. The promotion must end before that day.`,
+    );
+  }
+
+  return [
+    { action: 'UPDATE', plan: { ...replaced, valid_to: firstDay, updated_at: now } },
+    {
+      action: 'INSERT',
+      plan: buildVersionFrom(replaced, { ...toPriceFields(change.prices), name, valid_from: firstDay, valid_to: resumesOn }, now),
+    },
+    { action: 'INSERT', plan: buildVersionFrom(replaced, { name, valid_from: resumesOn }, now) },
+  ];
+}
+
+function retire(change: RetireTariffChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const today = startOfUtcDay(now);
+
+  if (startOfUtcDay(change.lastDay).getTime() !== today.getTime()) {
+    throw new TariffChangeRefusedError(
+      'changed',
+      'A new day has started since you opened this. Return to the tariff list and try again.',
+    );
+  }
+
+  const current = resolveEffectivePlanForDate([...versions], today);
+
+  if (!current) {
+    throw new TariffChangeRefusedError('dates', 'This tariff has no prices today, so it cannot be retired.');
+  }
+
+  return [
+    { action: 'UPDATE', plan: { ...current, valid_to: addUtcDays(today, 1), updated_at: now } },
+    ...versions
+      .filter((version) => version.valid_from.getTime() > today.getTime())
+      .map((version) => ({ action: 'DELETE' as const, plan: { ...version, deleted_at: now, updated_at: now } })),
+  ];
+}
+
+function switchPaid(change: SwitchPaidTariffChange, { now, versions, providerVersions }: TariffChangeContext): TariffVersionWrite[] {
+  const replacement = hydrateChargingPlanDates(change.plan);
+
+  if (replacement.user_id !== change.tariff.userId || replacement.provider_id !== change.tariff.providerId) {
+    throw new Error('A paid tariff switch must stay with one user and provider');
+  }
+
+  // Which tariffs conflict can only be told from readable dates.
+  assertValidVersion(replacement);
+
+  if (replacement.deleted_at || replacement.monthly_base_fee <= 0) {
+    throw new Error('A paid tariff switch requires a replacement with a monthly fee');
+  }
+
+  const conflicts = providerVersions().filter((version) => (
+    version.monthly_base_fee > 0
+    && periodsOverlap(replacement.valid_from, replacement.valid_to, version.valid_from, version.valid_to)
+  ));
+  const [ended] = conflicts;
+
+  if (
+    conflicts.length !== 1
+    || !versions.some((version) => version.id === ended.id)
+    || ended.valid_from.getTime() >= replacement.valid_from.getTime()
+  ) {
+    throw new TariffChangeRefusedError(
+      'paid-overlap',
+      'Switching needs exactly one earlier tariff with a monthly fee. Correct the existing tariff dates first.',
+    );
+  }
+
+  return [
+    { action: 'UPDATE', plan: { ...ended, valid_to: replacement.valid_from, updated_at: now } },
+    { action: 'INSERT', plan: buildNewVersion(replacement, now) },
+  ];
+}
+
+/**
+ * Returns the versions a change saves, in the order they must reach the server.
+ * Throws to refuse what only this kind of change can get wrong.
+ */
+export function buildTariffWrites(
+  change: Exclude<TariffChange, DeleteTariffChange>,
+  context: TariffChangeContext,
+): TariffVersionWrite[] {
+  switch (change.kind) {
+    case 'add':
+      return [{ action: 'INSERT', plan: buildNewVersion(hydrateChargingPlanDates(change.plan), context.now) }];
+    case 'edit-current':
+      return editCurrent(change, context);
+    case 'edit-upcoming':
+      return editUpcoming(change, context);
+    case 'add-version':
+      return addVersion(change, context);
+    case 'add-promotion':
+      return addPromotion(change, context);
+    case 'retire':
+      return retire(change, context);
+    case 'switch-paid':
+      return switchPaid(change, context);
+  }
+}

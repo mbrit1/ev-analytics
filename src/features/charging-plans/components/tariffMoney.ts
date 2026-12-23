@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import { formatCentsToDecimal } from '../../../shared/lib';
-import type { TariffPriceInput } from '../services/planService';
+import type { TariffPriceInput } from '../model/tariffChanges';
 
 /** Form fields shared by tariff price-entry workflows. */
 export interface TariffMoneyFormFields {

@@ -66,6 +66,27 @@ const buildPromotionChain = (): ChargingPlan[] => [
 
 /** Test suite for logical tariff grouping and date-derived version roles. */
 describe('logicalTariffs', () => {
+  it('preserves canonical keys for duplicate, empty, distinct, and fallback display identities', () => {
+    // Arrange: Use identities whose card presentation may change without changing domain ownership.
+    const identities = [
+      { provider_id: 'provider-1', name: '  Lidl  ' },
+      { provider_id: 'provider-1', name: '' },
+      { provider_id: 'provider-2', name: 'Lidl' },
+      { provider_id: 'missing-provider', name: 'Fallback tariff' },
+    ]
+
+    // Act: Derive the persisted logical keys used by navigation and mutation services.
+    const keys = identities.map(getLogicalTariffKey)
+
+    // Assert: Display deduplication never conflates an empty, distinct-provider, or ID-fallback tariff.
+    expect(keys).toEqual([
+      'provider-1::lidl',
+      'provider-1::',
+      'provider-2::lidl',
+      'missing-provider::fallback tariff',
+    ])
+  })
+
   it('groups provider plus normalized name and resolves the effective boundary', () => {
     // Arrange: Build two adjacent versions whose names differ only by normalization.
     const versions = [

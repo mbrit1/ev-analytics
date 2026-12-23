@@ -15,7 +15,7 @@ import {
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
-import { createSuccessorTariffVersion, scheduleTemporaryPromotion, setActivePlanSelection } from '../../charging-plans'
+import { changeTariff, setActivePlanSelection } from '../../charging-plans'
 import { getSessions, saveSession, updateSession } from '../../charging-sessions'
 
 // Bind service calls to the authenticated fixture owner, including the original loss witness.
@@ -2540,22 +2540,31 @@ describe('syncEngine', () => {
 
     await db.charging_plans.bulkAdd(remotePlans)
 
-    await scheduleTemporaryPromotion({
-      userId: 'user-1',
-      providerId: 'provider-lidl',
-      name: 'Lidl',
-      openedVersions: [{ id: 'lidl-baseline', updated_at: remotePlans[0].updated_at, valid_from: utc('2026-01-01'), valid_to: null }],
-      promoStart: utc('2026-06-01'),
-      promoEndInclusive: utc('2026-06-30'),
+    await changeTariff({
+      kind: 'add-promotion',
+      tariff: {
+        userId: 'user-1',
+        providerId: 'provider-lidl',
+        name: 'Lidl',
+        openedVersions: [{ id: 'lidl-baseline', updated_at: remotePlans[0].updated_at, valid_from: utc('2026-01-01'), valid_to: null }],
+      },
+      firstDay: utc('2026-06-01'),
+      lastDay: utc('2026-06-30'),
       prices: buildPrices({ ac_price_per_kwh: 39 }),
     })
-    await createSuccessorTariffVersion({
-      userId: 'user-1',
-      providerId: 'provider-swm',
+    await changeTariff({
+      kind: 'add-version',
+      tariff: {
+        userId: 'user-1',
+        providerId: 'provider-swm',
+        name: 'SWM',
+        openedVersions: [{ id: 'swm-baseline', updated_at: remotePlans[1].updated_at, valid_from: utc('2026-01-01'), valid_to: null }],
+      },
       name: 'SWM',
-      openedVersions: [{ id: 'swm-baseline', updated_at: remotePlans[1].updated_at, valid_from: utc('2026-01-01'), valid_to: null }],
-      nextName: 'SWM',
-      effectiveFrom: utc('2026-07-01'),
+      validFrom: utc('2026-07-01'),
+      validTo: null,
+      affiliation: undefined,
+      notes: undefined,
       prices: buildPrices({ ac_price_per_kwh: 65 }),
     })
 
