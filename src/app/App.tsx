@@ -241,13 +241,12 @@ function App() {
   }, [applyTariffLocation, loading, userId])
 
   useEffect(() => {
-    // Runtime is auth-gated and manages initial hydration plus background outbox
-    // processing for online and newly queued local writes.
-    const disposeSyncRuntime = startSyncRuntime({ userId: user?.id });
+    // A token refresh can replace the user object while the same owner is syncing.
+    const disposeSyncRuntime = startSyncRuntime({ userId });
     return () => {
       void disposeSyncRuntime();
     };
-  }, [user]);
+  }, [userId]);
 
   const handleTabChange = (tab: NavigationTab) => {
     if (tab === activeTab) return

@@ -1,11 +1,12 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { User, Session, AuthError } from '@supabase/supabase-js';
 import { supabase } from '../../../infra/supabase';
 import { isMockMode } from '../../../infra/mocks';
 import { MOCK_AUTH_CREDENTIALS, MOCK_AUTH_SESSION, MOCK_AUTH_USER } from '../../../infra/mocks/mockAuth';
 import { clearLocalUserData } from '../../../infra/db';
 import { disposeActiveSyncRuntime } from '../../offline-sync';
+import { guardSignOut, uncertainSignOut, type SignOutResult } from '../services/signOutGuard';
 
 interface AuthContextType {
   /** The current Supabase user, or the local mock user when mock mode is active. */
@@ -16,8 +17,8 @@ interface AuthContextType {
   loading: boolean;
   /** Signs a user in via email/password; mock mode accepts any credentials. */
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
-  /** Signs the current user out and clears their local data. */
-  signOut: () => Promise<{ error: AuthError | null }>;
+  /** Checks for unsynced changes before signing out and clearing local data. */
+  signOut: () => Promise<SignOutResult>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -52,6 +53,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [loading, setLoading] = useState(!isMockMode());
 
+  // Invalidate even a change away and back during one read, before React rerenders.
+  const identity = useRef({ id: user?.id });
+  const activeSignOut = useRef<{ owner: typeof identity.current; promise: Promise<SignOutResult> } | null>(null);
+
+  function observeIdentity(id: string | undefined) {
+    if (identity.current.id !== id) identity.current = { id };
+  }
+
   const signIn = async (email: string, password: string): Promise<{ error: AuthError | null }> => {
     if (import.meta.env.DEV && isMockMode()) {
       // Setting the user starts sync work that relies on the client's identity.
@@ -59,6 +68,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (error) {
         return { error };
       }
+      observeIdentity(MOCK_AUTH_USER.id);
       setSession(MOCK_AUTH_SESSION);
       setUser(MOCK_AUTH_USER);
       return { error: null };
@@ -68,7 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { error };
   };
 
-  const signOut = async (): Promise<{ error: AuthError | null }> => {
+  const executeSignOut = async (): Promise<{ error: AuthError | null }> => {
     if (isMockMode()) {
       try {
         await disposeActiveSyncRuntime();
@@ -78,6 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (error) {
           return { error };
         }
+        observeIdentity(undefined);
         setSession(null);
         setUser(null);
         return { error: null };
@@ -104,38 +115,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  useEffect(() => {
-    if (import.meta.env.DEV && isMockMode()) {
-      // Security-sensitive mock-mode flows use getUser(), so mirror the local
-      // context identity into the shared client rather than only React state.
-      void supabase.auth.setSession(MOCK_AUTH_CREDENTIALS);
-      return;
+  const signOut = (): Promise<SignOutResult> => {
+    const owner = identity.current;
+    if (
+      loading || typeof owner.id !== 'string' || !owner.id.trim()
+      || user?.id !== owner.id || session?.user?.id !== owner.id
+    ) {
+      return Promise.resolve(uncertainSignOut());
     }
 
-    // Hydrate persisted auth state before rendering protected application
-    // content. Supabase may restore this from browser storage.
-    supabase.auth.getSession()
-      .then(({ data: { session: hydratedSession } }) => {
-        setSession(hydratedSession);
-        setUser(hydratedSession?.user ?? null);
-      })
-      .catch(() => {
-        setSession(null);
-        setUser(null);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
+    const active = activeSignOut.current;
+    if (active) return active.owner === owner ? active.promise : Promise.resolve(uncertainSignOut());
 
-    // Keep React context aligned with Supabase events such as sign-in, sign-out,
-    // token refresh, and password recovery.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    const promise = guardSignOut(owner.id, () => identity.current === owner, executeSignOut)
+      .finally(() => { activeSignOut.current = null; });
+    activeSignOut.current = { owner, promise };
+    return promise;
+  };
+
+  useEffect(() => {
+    let hydrating = true;
+    const mock = import.meta.env.DEV && isMockMode();
+
+    function applySession(next: Session | null) {
+      observeIdentity(next?.user?.id);
+      // Mock UI state still changes only after its explicit sign-in/out completes.
+      if (mock) return;
+      setSession(next);
+      setUser(next?.user ?? null);
       setLoading(false);
+    }
+
+    if (import.meta.env.DEV && mock) {
+      observeIdentity(MOCK_AUTH_USER.id);
+      void supabase.auth.setSession(MOCK_AUTH_CREDENTIALS);
+    } else {
+      // A late hydration result must not supersede a newer auth event.
+      void supabase.auth.getSession()
+        .then(({ data }) => { if (hydrating) applySession(data.session); })
+        .catch(() => { if (hydrating) applySession(null); });
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => {
+      hydrating = false;
+      applySession(next);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      hydrating = false;
+      observeIdentity(undefined);
+      subscription.unsubscribe();
+    };
   }, []);
 
   return (

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AuthError } from '@supabase/supabase-js';
 import { supabase } from '../../../infra/supabase';
+import { MOCK_AUTH_SESSION } from '../../../infra/mocks/mockAuth';
 import { AuthProvider, useAuth } from './useAuth';
 
 const mockIsMockMode = vi.hoisted(() => vi.fn());
@@ -35,6 +36,7 @@ vi.mock('../../../infra/supabase', () => ({
 
 vi.mock('../../../infra/db', () => ({
   clearLocalUserData: mockClearLocalUserData,
+  db: { sync_outbox: { toArray: async () => [] } },
 }));
 
 vi.mock('../../offline-sync', () => ({
@@ -53,7 +55,7 @@ describe('useAuth', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockGetSession.mockResolvedValue({ data: { session: null } });
+    mockGetSession.mockResolvedValue({ data: { session: MOCK_AUTH_SESSION }, error: null });
     mockOnAuthStateChange.mockReturnValue({
       data: {
         subscription: {
@@ -132,6 +134,50 @@ describe('useAuth', () => {
 
     // Assert: The Supabase auth error is returned unchanged.
     expect(response.error).toBe(authError);
+  });
+
+  it('blocks before hydration and while signed out, even with an empty outbox', async () => {
+    // Arrange
+    mockIsMockMode.mockReturnValue(false);
+    mockGetSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    // Act
+    const loadingAttempt = result.current.signOut();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const signedOutAttempt = result.current.signOut();
+
+    // Assert
+    await expect(loadingAttempt).resolves.toMatchObject({ blocked: 'uncertain' });
+    await expect(signedOutAttempt).resolves.toMatchObject({ blocked: 'uncertain' });
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(mockDisposeActiveSyncRuntime).not.toHaveBeenCalled();
+    expect(mockClearLocalUserData).not.toHaveBeenCalled();
+  });
+
+  it('keeps a newer auth event authoritative over delayed hydration', async () => {
+    // Arrange
+    mockIsMockMode.mockReturnValue(false);
+    let finishHydration!: () => void;
+    mockGetSession.mockImplementationOnce(() => new Promise((resolve) => {
+      finishHydration = () => resolve({ data: { session: MOCK_AUTH_SESSION }, error: null });
+    }));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    const next = { ...MOCK_AUTH_SESSION, user: { ...MOCK_AUTH_SESSION.user, id: 'new-owner' } };
+
+    // Act
+    await act(async () => {
+      mockOnAuthStateChange.mock.calls[0][0]('SIGNED_IN', next);
+      finishHydration();
+    });
+    const response = await result.current.signOut();
+
+    // Assert: the client still reports the old identity.
+    expect(result.current.user?.id).toBe('new-owner');
+    expect(response).toMatchObject({ blocked: 'uncertain' });
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(mockDisposeActiveSyncRuntime).not.toHaveBeenCalled();
+    expect(mockClearLocalUserData).not.toHaveBeenCalled();
   });
 
   it('calls Supabase signOut in normal mode', async () => {
