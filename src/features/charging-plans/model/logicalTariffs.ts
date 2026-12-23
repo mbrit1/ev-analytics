@@ -34,6 +34,7 @@ export interface LogicalTariffLifecycle {
   finalActiveDate: string | null
 }
 
+/** All versions of one tariff with what the tariff screen derives from them. */
 export interface LogicalTariff {
   key: string
   providerId: string
@@ -42,8 +43,10 @@ export interface LogicalTariff {
   currentVersion: ChargingPlan | null
   nextVersion: ChargingPlan | null
   lifecycle: LogicalTariffLifecycle
-  /** Card copy for the known start or end of the prices; null when neither applies. */
-  dateLabel: string | null
+  /** The version whose prices the card lists; null when it lists none. */
+  shownVersion: ChargingPlan | null
+  /** Card copy for the known start and end of the prices, one line each. */
+  dateLabels: string[]
   upcomingVisibility: LogicalTariffUpcomingVisibility
   history: LogicalTariffHistoryRow[]
 }
@@ -149,35 +152,63 @@ const getDaysUntilChange = (effectiveDate: Date, today: Date): number => {
 /** Formats a UTC calendar day for user-facing tariff copy, such as `01 Jan 2027`. */
 export const formatLongDisplayDate = (date: Date): string => FULL_DATE_FORMATTER.format(date)
 
+const isWithinPreviewWindow = (effectiveDate: Date, today: Date): boolean => {
+  const daysUntilChange = getDaysUntilChange(effectiveDate, today)
+
+  // Upcoming prices start after today; anything effective by now is not upcoming.
+  return daysUntilChange > 0 && daysUntilChange <= PREVIEW_THRESHOLD_DAYS
+}
+
 const buildUpcomingChangePreview = (
-  currentVersion: ChargingPlan | null,
+  currentVersion: ChargingPlan,
   nextVersion: ChargingPlan,
 ): UpcomingTariffChange[] =>
   PRICE_PREVIEW_FIELDS.flatMap(([field, label]) => {
     // Synced rows can hold null where local rows omit a price; both mean unavailable.
-    const currentValue = currentVersion?.[field] ?? null
+    const currentValue = currentVersion[field] ?? null
     const nextValue = nextVersion[field] ?? null
 
     return currentValue === nextValue ? [] : [{ label, valueCents: nextValue }]
   })
 
+const hasSamePrices = (left: ChargingPlan, right: ChargingPlan): boolean =>
+  buildUpcomingChangePreview(left, right).length === 0
+
+const followsDirectly = (earlier: ChargingPlan, later: ChargingPlan): boolean =>
+  earlier.valid_to?.getTime() === later.valid_from.getTime()
+
+// Matches by ID because the effective version is a hydrated copy of its list entry.
+const getLaterVersions = (versions: ChargingPlan[], version: ChargingPlan): ChargingPlan[] =>
+  versions.slice(versions.findIndex((other) => other.id === version.id) + 1)
+
+/**
+ * Finds the last version of the run that starts with `first`: the versions that
+ * follow each other directly with the same prices and fees.
+ */
+const findLastOfPriceRun = (versions: ChargingPlan[], first: ChargingPlan): ChargingPlan => {
+  let last = first
+
+  for (const version of getLaterVersions(versions, first)) {
+    if (!followsDirectly(last, version) || !hasSamePrices(last, version)) {
+      break
+    }
+
+    last = version
+  }
+
+  return last
+}
+
 export const getTariffUpdateVisibility = (
-  currentVersion: ChargingPlan | null,
-  nextVersion: ChargingPlan | null,
+  fromVersion: ChargingPlan | null,
+  toVersion: ChargingPlan | null,
   today: Date,
 ): LogicalTariffUpcomingVisibility => {
-  if (!nextVersion) {
+  if (!fromVersion || !toVersion || !isWithinPreviewWindow(toVersion.valid_from, today)) {
     return { kind: 'none' }
   }
 
-  const daysUntilChange = getDaysUntilChange(nextVersion.valid_from, today)
-
-  // Upcoming prices start after today; anything effective by now is not upcoming.
-  if (daysUntilChange <= 0 || daysUntilChange > PREVIEW_THRESHOLD_DAYS) {
-    return { kind: 'none' }
-  }
-
-  const changes = buildUpcomingChangePreview(currentVersion, nextVersion)
+  const changes = buildUpcomingChangePreview(fromVersion, toVersion)
 
   if (changes.length === 0) {
     return { kind: 'none' }
@@ -185,31 +216,25 @@ export const getTariffUpdateVisibility = (
 
   return {
     kind: 'preview',
-    effectiveDate: formatUtcDate(nextVersion.valid_from),
-    label: `From ${formatLongDisplayDate(nextVersion.valid_from)}`,
+    effectiveDate: formatUtcDate(toVersion.valid_from),
+    label: `From ${formatLongDisplayDate(toVersion.valid_from)}`,
     changes,
   }
 }
 
-/** Describes only known dates; it never infers why prices change. */
-const getTariffDateLabel = (
+const getRunEndLabel = (
   versions: ChargingPlan[],
-  currentVersion: ChargingPlan | null,
-  nextVersion: ChargingPlan | null,
+  lastOfRun: ChargingPlan,
   today: Date,
 ): string | null => {
-  if (!currentVersion) {
-    return nextVersion ? `Starts ${formatLongDisplayDate(nextVersion.valid_from)}` : null
-  }
-
-  const end = currentVersion.valid_to
+  const end = lastOfRun.valid_to
   if (!end) {
     return null
   }
 
   const lastDay = addUtcDays(end, -1)
 
-  if (versions.some((version) => version.valid_from.getTime() === end.getTime())) {
+  if (versions.some((version) => followsDirectly(lastOfRun, version))) {
     return `Prices until ${formatLongDisplayDate(lastDay)}`
   }
 
@@ -262,6 +287,40 @@ const deriveLogicalTariffLifecycle = (
   }
 }
 
+/** Derives what the card states: the listed prices, their known dates and the next change. */
+const deriveCardPrices = (
+  versions: ChargingPlan[],
+  currentVersion: ChargingPlan | null,
+  nextVersion: ChargingPlan | null,
+  today: Date,
+): Pick<LogicalTariff, 'shownVersion' | 'dateLabels' | 'upcomingVisibility'> => {
+  // The card dates the price run that applies now, or the one that applies first.
+  const hasNeverApplied = versions[0].valid_from.getTime() > today.getTime()
+  const datedVersion = currentVersion ?? (hasNeverApplied ? versions[0] : null)
+  // A tariff returning after a gap lists its prices only shortly before they apply.
+  const returningVersion = !datedVersion && nextVersion && isWithinPreviewWindow(nextVersion.valid_from, today)
+    ? nextVersion
+    : null
+  // A same-price version may start first; the preview skips to the end of the run.
+  const lastOfRun = datedVersion && findLastOfPriceRun(versions, datedVersion)
+  const versionAfterRun = lastOfRun
+    ? getLaterVersions(versions, lastOfRun)
+      .find((plan) => plan.valid_from.getTime() > today.getTime()) ?? null
+    : null
+
+  // Only known dates are stated; the card never infers why prices change.
+  const startLabel = !currentVersion && nextVersion
+    ? `Starts ${formatLongDisplayDate(nextVersion.valid_from)}`
+    : null
+  const endLabel = lastOfRun && getRunEndLabel(versions, lastOfRun, today)
+
+  return {
+    shownVersion: datedVersion ?? returningVersion,
+    dateLabels: [startLabel, endLabel].filter((label): label is string => Boolean(label)),
+    upcomingVisibility: getTariffUpdateVisibility(datedVersion, versionAfterRun, today),
+  }
+}
+
 export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): LogicalTariff[] => {
   const groups = new Map<string, ChargingPlan[]>()
 
@@ -296,7 +355,6 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
         endDateInclusive: plan.valid_to ? formatUtcDate(addUtcDays(plan.valid_to, -1)) : null,
       }))
 
-      const upcomingVisibility = getTariffUpdateVisibility(currentVersion, nextVersion, today)
       const lifecycle = deriveLogicalTariffLifecycle(versions, currentVersion, nextVersion, today)
 
       return {
@@ -307,8 +365,7 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
         currentVersion,
         nextVersion,
         lifecycle,
-        dateLabel: getTariffDateLabel(versions, currentVersion, nextVersion, today),
-        upcomingVisibility,
+        ...deriveCardPrices(versions, currentVersion, nextVersion, today),
         history,
       }
     })

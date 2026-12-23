@@ -107,7 +107,7 @@ describe('logicalTariffs', () => {
     expect(onBoundary?.id).toBe('next')
     expect(logicalTariffs).toHaveLength(1)
     expect(logicalTariffs[0]?.name).toBe('Lidl')
-    expect(logicalTariffsBeforeBoundary[0]?.dateLabel).toBe('Prices until 14 Aug 2026')
+    expect(logicalTariffsBeforeBoundary[0]?.dateLabels).toEqual([])
     expect(logicalTariffsBeforeBoundary[0]?.upcomingVisibility).toEqual({ kind: 'none' })
   })
 
@@ -123,7 +123,7 @@ describe('logicalTariffs', () => {
 
     // Assert: Only the date line announces the change.
     expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
-    expect(logical.dateLabel).toBe('Prices until 08 Jul 2026')
+    expect(logical.dateLabels).toEqual(['Prices until 08 Jul 2026'])
   })
 
   it('exposes a preview with only changed price categories inside the preview window', () => {
@@ -289,34 +289,38 @@ describe('logicalTariffs', () => {
     expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
   })
 
-  it('shows upcoming visibility for a first version starting in three days', () => {
-    // Arrange: Build a tariff whose first version starts in three days and has no predecessor.
+  it.each(['2026-01-01', '2026-07-01'])(
+    'lists the first prices of a tariff that has not started on %s',
+    (today) => {
+      // Arrange: A tariff whose only version starts on 4 July.
+      const versions = [buildPlan({ id: 'first', valid_from: utc('2026-07-04') })]
+
+      // Act: Build the logical tariff six months and three days ahead.
+      const [logical] = buildLogicalTariffs(versions, utc(today))
+
+      // Assert: The first prices are listed themselves, not previewed as a change.
+      expect(logical.shownVersion?.id).toBe('first')
+      expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
+    },
+  )
+
+  it.each([
+    { today: '2026-04-23', shown: undefined },
+    { today: '2026-04-24', shown: 'late' },
+  ])('lists the returning prices after a gap only in the last seven days, on $today', ({ today, shown }) => {
+    // Arrange: A tariff that applied before and returns on 1 May.
     const versions = [
-      buildPlan({
-        id: 'first',
-        valid_from: utc('2026-07-04'),
-        valid_to: null,
-        dc_price_per_kwh: 59,
-      }),
+      buildPlan({ id: 'early', valid_to: utc('2026-03-01') }),
+      buildPlan({ id: 'late', valid_from: utc('2026-05-01') }),
     ]
 
-    // Act: Build logical tariffs before the first version becomes effective.
-    const [logical] = buildLogicalTariffs(versions, utc('2026-07-01'))
+    // Act: Build the logical tariff during the gap.
+    const [logical] = buildLogicalTariffs(versions, utc(today))
 
-    // Assert: The first upcoming version is still surfaced as preview visibility.
-    expect(logical.upcomingVisibility).toEqual({
-      kind: 'preview',
-      effectiveDate: '2026-07-04',
-      label: 'From 04 Jul 2026',
-      changes: [
-        { label: 'Domestic AC', valueCents: 49 },
-        { label: 'Domestic DC', valueCents: 59 },
-        { label: 'Roaming AC', valueCents: 69 },
-        { label: 'Roaming DC', valueCents: 79 },
-        { label: 'Monthly Base Fee', valueCents: 0 },
-        { label: 'Session Fee', valueCents: 0 },
-      ],
-    })
+    // Assert: Prices that do not apply yet are listed only shortly before they do.
+    expect(logical.dateLabels).toEqual(['Starts 01 May 2026'])
+    expect(logical.shownVersion?.id).toBe(shown)
+    expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
   })
 
   it('falls through to a later future version when the first same-day version has no predecessor', () => {
@@ -385,7 +389,7 @@ describe('logicalTariffs', () => {
       // Assert: The successor is current, nothing is upcoming, and history is intact.
       expect(logical.currentVersion?.id).toBe('successor')
       expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
-      expect(logical.dateLabel).toBeNull()
+      expect(logical.dateLabels).toEqual([])
       expect(logical.history.map((row) => row.plan.id)).toEqual(['current', 'successor'])
     },
   )
@@ -435,7 +439,7 @@ describe('logicalTariffs', () => {
       situation: 'other prices follow directly after the last day',
       plans: [
         buildPlan({ id: 'current', valid_to: utc('2027-01-01') }),
-        buildPlan({ id: 'next', valid_from: utc('2027-01-01') }),
+        buildPlan({ id: 'next', valid_from: utc('2027-01-01'), dc_price_per_kwh: 65 }),
       ],
       today: '2026-12-31',
       expected: 'Prices until 31 Dec 2026',
@@ -479,7 +483,7 @@ describe('logicalTariffs', () => {
     const [logical] = buildLogicalTariffs(plans, utc(today))
 
     // Assert: The date line states only known dates.
-    expect(logical.dateLabel).toBe(expected)
+    expect(logical.dateLabels).toEqual(expected ? [expected] : [])
   })
 
   it('keeps the end date of an active promotion after the following prices are edited', () => {
@@ -491,7 +495,7 @@ describe('logicalTariffs', () => {
     const [logical] = buildLogicalTariffs(versions, utc('2026-08-20'))
 
     // Assert: The date line does not depend on price matching.
-    expect(logical.dateLabel).toBe('Prices until 31 Aug 2026')
+    expect(logical.dateLabels).toEqual(['Prices until 31 Aug 2026'])
   })
 
   it('describes the normal prices while a promotion has not started', () => {
@@ -503,7 +507,7 @@ describe('logicalTariffs', () => {
 
     // Assert: The line dates the prices on show, not the later promotion.
     expect(logical.currentVersion?.id).toBe('base')
-    expect(logical.dateLabel).toBe('Prices until 31 Jul 2026')
+    expect(logical.dateLabels).toEqual(['Prices until 31 Jul 2026'])
   })
 
   it('treats an increase that later returns like any other price change', () => {
@@ -518,8 +522,159 @@ describe('logicalTariffs', () => {
     const [logical] = buildLogicalTariffs(versions, utc('2026-08-20'))
 
     // Assert: No version role is inferred from the prices.
-    expect(logical.dateLabel).toBe('Prices until 31 Aug 2026')
+    expect(logical.dateLabels).toEqual(['Prices until 31 Aug 2026'])
     expect(logical.history.map((row) => row.labels)).toEqual([['Past'], ['Current'], ['Scheduled']])
+  })
+
+  it.each([
+    { change: 'only the notes', next: { notes: 'New contract text' } },
+    { change: 'only the affiliation', next: { affiliation: 'fleet' } },
+    {
+      change: 'only how a missing price is stored',
+      next: { roaming_ac_price_per_kwh: null as unknown as undefined },
+    },
+  ])('does not end the date line when $change changes', ({ next }) => {
+    // Arrange: Two adjacent versions that cost the same.
+    const versions = [
+      buildPlan({ id: 'current', valid_to: utc('2027-01-01'), roaming_ac_price_per_kwh: undefined }),
+      buildPlan({ id: 'next', valid_from: utc('2027-01-01'), roaming_ac_price_per_kwh: undefined, ...next }),
+    ]
+
+    // Act: Build the logical tariff shortly before the second version starts.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-12-28'))
+
+    // Assert: The prices have no known end and nothing about them is announced.
+    expect(logical.dateLabels).toEqual([])
+    expect(logical.upcomingVisibility).toEqual({ kind: 'none' })
+  })
+
+  it.each([
+    {
+      situation: 'other prices follow the run',
+      plans: [buildPlan({ id: 'later', valid_from: utc('2027-03-01'), dc_price_per_kwh: 65 })],
+      expected: 'Prices until 28 Feb 2027',
+    },
+    { situation: 'nothing follows the run', plans: [], expected: 'Ends 28 Feb 2027' },
+  ])('dates the last day of a run when $situation', ({ plans, expected }) => {
+    // Arrange: Two versions with the same prices form one run until 1 March.
+    const versions = [
+      buildPlan({ id: 'current', valid_to: utc('2027-01-01') }),
+      buildPlan({ id: 'same-prices', valid_from: utc('2027-01-01'), valid_to: utc('2027-03-01') }),
+      ...plans,
+    ]
+
+    // Act: Build the logical tariff while the first version of the run applies.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-10-01'))
+
+    // Assert: The date line skips the boundary where nothing changes.
+    expect(logical.dateLabels).toEqual([expected])
+  })
+
+  it.each([
+    { today: '2027-02-21', expected: { kind: 'none' } },
+    {
+      today: '2027-02-22',
+      expected: {
+        kind: 'preview',
+        effectiveDate: '2027-03-01',
+        label: 'From 01 Mar 2027',
+        changes: [{ label: 'Domestic DC', valueCents: 65 }],
+      },
+    },
+  ])('previews a price change behind a same-price version on $today', ({ today, expected }) => {
+    // Arrange: A same-price version starts before the price change on 1 March.
+    const versions = [
+      buildPlan({ id: 'current', valid_to: utc('2027-02-26') }),
+      buildPlan({ id: 'same-prices', valid_from: utc('2027-02-26'), valid_to: utc('2027-03-01') }),
+      buildPlan({ id: 'change', valid_from: utc('2027-03-01'), dc_price_per_kwh: 65 }),
+    ]
+
+    // Act: Build the logical tariff on either side of the seven-day window.
+    const [logical] = buildLogicalTariffs(versions, utc(today))
+
+    // Assert: The preview announces the change on the day after the date line's last day.
+    expect(logical.dateLabels).toEqual(['Prices until 28 Feb 2027'])
+    expect(logical.upcomingVisibility).toEqual(expected)
+  })
+
+  it.each([
+    {
+      situation: 'other prices follow the first run',
+      following: [buildPlan({ id: 'higher', valid_from: utc('2027-03-01'), dc_price_per_kwh: 65 })],
+      expected: ['Starts 10 Jan 2027', 'Prices until 28 Feb 2027'],
+    },
+    {
+      situation: 'nothing follows the first run',
+      following: [],
+      expected: ['Starts 10 Jan 2027', 'Ends 28 Feb 2027'],
+    },
+  ])('adds the end of the first run before the start when $situation', ({ following, expected }) => {
+    // Arrange: A tariff that has not started, with one price run of two versions.
+    const versions = [
+      buildPlan({ id: 'first', valid_from: utc('2027-01-10'), valid_to: utc('2027-02-01') }),
+      buildPlan({ id: 'same-prices', valid_from: utc('2027-02-01'), valid_to: utc('2027-03-01') }),
+      ...following,
+    ]
+
+    // Act: Build the logical tariff months before it starts.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-10-01'))
+
+    // Assert: The start leads and the run's last day follows.
+    expect(logical.dateLabels).toEqual(expected)
+  })
+
+  it('states only the start of a tariff that returns after a gap, even when it ends', () => {
+    // Arrange: A tariff that applied before and returns for a limited time.
+    const versions = [
+      buildPlan({ id: 'early', valid_to: utc('2026-03-01') }),
+      buildPlan({ id: 'late', valid_from: utc('2026-05-01'), valid_to: utc('2026-06-01') }),
+    ]
+
+    // Act: Build the logical tariff during the gap.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-04-01'))
+
+    // Assert: A returning tariff states no end date.
+    expect(logical.dateLabels).toEqual(['Starts 01 May 2026'])
+  })
+
+  it('previews a later price change of a tariff that has not started', () => {
+    // Arrange: A tariff starts tomorrow and changes its DC price four days later.
+    const versions = [
+      buildPlan({ id: 'first', valid_from: utc('2026-07-02'), valid_to: utc('2026-07-06') }),
+      buildPlan({ id: 'change', valid_from: utc('2026-07-06'), dc_price_per_kwh: 65 }),
+    ]
+
+    // Act: Build the logical tariff the day before it starts.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-07-01'))
+
+    // Assert: The first prices are listed and only the change is previewed.
+    expect(logical.shownVersion?.id).toBe('first')
+    expect(logical.upcomingVisibility).toEqual({
+      kind: 'preview',
+      effectiveDate: '2026-07-06',
+      label: 'From 06 Jul 2026',
+      changes: [{ label: 'Domestic DC', valueCents: 65 }],
+    })
+  })
+
+  it('does not let a run skip over an overlapping version with other prices', () => {
+    // Arrange: Stored versions overlap, and the later one repeats the current prices.
+    const versions = [
+      buildPlan({ id: 'current', valid_to: utc('2026-07-01') }),
+      buildPlan({ id: 'overlapping', valid_from: utc('2026-06-01'), dc_price_per_kwh: 99 }),
+      buildPlan({ id: 'same-prices', valid_from: utc('2026-07-01') }),
+    ]
+
+    // Act: Build the logical tariff four days before the overlapping prices start.
+    const [logical] = buildLogicalTariffs(versions, utc('2026-05-28'))
+
+    // Assert: The upcoming price change stays visible.
+    expect(logical.upcomingVisibility).toEqual({
+      kind: 'preview',
+      effectiveDate: '2026-06-01',
+      label: 'From 01 Jun 2026',
+      changes: [{ label: 'Domestic DC', valueCents: 99 }],
+    })
   })
 
   it('does not report a removal for a price that neither version has', () => {

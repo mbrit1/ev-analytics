@@ -720,9 +720,6 @@ export function TariffList({
         const preview = logicalTariff.upcomingVisibility.kind === 'preview'
           ? logicalTariff.upcomingVisibility
           : null;
-        // A tariff that has not started has no prices to replace: its first prices
-        // appear under "Starts" without a second heading or date.
-        const shownPlan = logicalTariff.currentVersion ?? (preview ? logicalTariff.nextVersion : null);
 
         return (
           <EntitySlab
@@ -747,13 +744,13 @@ export function TariffList({
                       {identity.tariff && (
                         <p className="text-sm text-secondary">{identity.tariff}</p>
                       )}
-                      {logicalTariff.dateLabel && (
-                        <p className="text-sm font-medium text-primary">{logicalTariff.dateLabel}</p>
-                      )}
+                      {logicalTariff.dateLabels.map((dateLabel) => (
+                        <p key={dateLabel} className="text-sm font-medium text-primary">{dateLabel}</p>
+                      ))}
                     </div>
-                    {shownPlan && <CurrentPricingRows plan={shownPlan} />}
+                    {logicalTariff.shownVersion && <CurrentPricingRows plan={logicalTariff.shownVersion} />}
                   </div>
-                  {preview && logicalTariff.currentVersion && (
+                  {preview && (
                     <div className="space-y-4 pt-1">
                       <div className="h-px bg-transparent before:pointer-events-none before:absolute before:inset-x-0 before:h-px before:bg-secondary/20 before:content-['']" />
                       <p className="text-sm font-semibold tabular-nums text-slab-secondary">{preview.label}</p>
