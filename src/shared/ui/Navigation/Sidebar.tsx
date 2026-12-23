@@ -94,7 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
               aria-current={isActive ? 'page' : undefined}
               className={`group relative flex min-h-[44px] w-full items-center justify-center rounded-xl py-[12px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                 isActive 
-                  ? 'bg-accent/10 text-accent hover:bg-accent/20' 
+                  ? 'bg-accent/10 text-accent-text hover:bg-accent/15'
                   : 'text-secondary hover:bg-secondary/5 hover:text-primary focus-visible:bg-secondary/5 focus-visible:text-primary'
               }`}
             >

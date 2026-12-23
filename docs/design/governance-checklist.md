@@ -5,7 +5,7 @@ Use this checklist for every UI-facing change. The default baseline is
 
 ## 1) Token usage
 - Surface/background uses sandbox roles (`bg-environment`, `surface-slab`) or their mapped Tailwind tokens (`bg-surface`, etc.).
-- Accent interactions use `accent` token family, not ad-hoc hues. Small accent-colored text on slabs uses `accent-text` in new and changed UI, which keeps at least 4.5:1 on surfaces and on the `accent/10` tint in both themes.
+- Accent interactions use `accent` token family, not ad-hoc hues. Small accent-colored text on slabs uses `accent-text`, which keeps at least 4.5:1 on surfaces and on accent tints up to 15% in both themes. Icons may keep `accent`.
 - Typography roles are consistent: primary text for value/headline, secondary text for metadata/labels.
 - Use `text-slab-secondary` for secondary labels and notes on `bg-surface`. Maintain at least 4.5:1 for small text. The shared pair is `#6E6E73` on `#FFFFFF` in light mode (5.07:1) and `#8E8E93` on `#1C1C1E` in dark mode (5.22:1).
 
