@@ -15,15 +15,15 @@ import {
   assertNoPaidTariffOverlap,
   periodsOverlap,
 } from '../model/chargingPlanInvariants';
-import { applyTariffChange, removeTariff, validatePlan } from './tariffTimeline';
+import {
+  applyTariffChange,
+  removeTariff,
+  validatePlan,
+  type LogicalTariffIdentityInput,
+} from './tariffTimeline';
 
 export { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
-
-export interface LogicalTariffIdentityInput {
-  userId: string;
-  providerId: string;
-  name: string;
-}
+export type { LogicalTariffIdentityInput } from './tariffTimeline';
 
 export interface TariffPriceInput {
   ac_price_per_kwh?: number;
@@ -226,7 +226,7 @@ export async function switchActivePaidTariff(
 
   await applyTariffChange(
     { userId: candidate.user_id, providerId: candidate.provider_id, versionId: candidate.id },
-    ({ now, storedRow, providerVersions }) => {
+    ({ now, storedRow, providerVersions, versionsOf }) => {
       if (candidate.deleted_at || candidate.monthly_base_fee <= 0) {
         throw new Error('Paid tariff switch requires a positive monthly base fee candidate');
       }
@@ -257,10 +257,7 @@ export async function switchActivePaidTariff(
         );
       }
 
-      const incumbentLogicalTariffKey = getLogicalTariffKey(incumbent);
-      assertLogicalTariffIsMutable(versionsAtProvider.filter(
-        (plan) => getLogicalTariffKey(plan) === incumbentLogicalTariffKey,
-      ));
+      assertLogicalTariffIsMutable(versionsOf(incumbent.name));
 
       const closedIncumbent: ChargingPlan = {
         ...incumbent,
