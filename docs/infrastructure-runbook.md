@@ -53,6 +53,11 @@ data without a live backend. Generic REST `POST` writes receive a success
 acknowledgement but do not persist changes in the mock backend; the app still
 uses its real Dexie database and outbox for local writes and replay.
 
+Mock responses are produced inside the page by wrapping `fetch`, so mock mode
+needs no service worker and also runs in embedded browsers that cannot register
+one. Mocked requests never reach the network and do not appear in the browser's
+Network panel.
+
 The seeded analytics scenarios are `ready`, `empty`, `missing-history`, and
 `overlap`. Select one with `VITE_MOCK_ANALYTICS_SCENARIO` when starting Vite.
 Before switching fixtures, clear `EVAnalyticsDB` only on a dedicated mock-mode

@@ -75,8 +75,6 @@ export default defineConfig(({ mode }) => {
       'icons/icon-maskable-512x512.png',
     ],
     workbox: {
-      // The worker is served from public/ for local mock mode only.
-      globIgnores: ['**/mockServiceWorker.js'],
       navigateFallbackDenylist: [NAVIGATION_FALLBACK_DENYLIST],
     },
     manifest: {
