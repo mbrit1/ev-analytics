@@ -15,13 +15,18 @@ import { assertOwnedProviderReference } from './providerService';
  */
 
 /** Identifies one user's tariffs at one provider. */
-export interface TariffOwner {
+export interface TariffProviderScope {
   userId: string;
   providerId: string;
 }
 
+/** Identifies one tariff, whose versions share a user, provider and name. */
+export interface LogicalTariffIdentityInput extends TariffProviderScope {
+  name: string;
+}
+
 /** What a change is about, used to decide which stored rows to read. */
-export interface TariffChangeTarget extends TariffOwner {
+export interface TariffChangeTarget extends TariffProviderScope {
   /** Row the change names, read even if it is deleted or stored under another provider. */
   versionId?: string;
 }
@@ -126,13 +131,13 @@ async function loadStoredTariffs(target: TariffChangeTarget): Promise<StoredTari
     .filter((plan) => !plan.deleted_at)
     .toArray();
 
-  const ownedBy = ({ userId, providerId }: TariffOwner): ChargingPlan[] => rows.filter((plan) => (
+  const versionsIn = ({ userId, providerId }: TariffProviderScope): ChargingPlan[] => rows.filter((plan) => (
     plan.user_id === userId && plan.provider_id === providerId
   ));
-  const tariffVersions = (owner: TariffOwner, name: string): ChargingPlan[] => {
+  const tariffVersions = (scope: TariffProviderScope, name: string): ChargingPlan[] => {
     const normalizedName = normalizeTariffName(name);
 
-    return ownedBy(owner)
+    return versionsIn(scope)
       .filter((plan) => normalizeTariffName(plan.name) === normalizedName)
       .map(hydrateChargingPlanDates)
       .sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime());
@@ -144,7 +149,7 @@ async function loadStoredTariffs(target: TariffChangeTarget): Promise<StoredTari
     storedTariffVersions: () => (storedRow
       ? tariffVersions({ userId: storedRow.user_id, providerId: storedRow.provider_id }, storedRow.name)
       : []),
-    providerVersions: () => ownedBy(target).map(hydrateChargingPlanDates),
+    providerVersions: () => versionsIn(target).map(hydrateChargingPlanDates),
     versionsOf: (name) => tariffVersions(target, name),
   };
 }
@@ -192,7 +197,7 @@ export async function applyTariffChange(
  * them. Only dates are validated, so a tariff with bad prices can be removed.
  * Deleting a tariff that no longer exists does nothing.
  */
-export async function removeTariff(tariff: TariffOwner & { name: string }): Promise<void> {
+export async function removeTariff(tariff: LogicalTariffIdentityInput): Promise<void> {
   await db.transaction('rw', db.providers, db.charging_plans, db.provider_plan_selections, db.sync_outbox, async () => {
     const { now, versionsOf } = await loadStoredTariffs(tariff);
     const versions = versionsOf(tariff.name);
