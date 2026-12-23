@@ -5,7 +5,7 @@ import {
   type ProviderPlanSelection,
 } from '../../../infra/db';
 import { assertNoPaidTariffOverlap } from '../model/chargingPlanInvariants';
-import { hydrateChargingPlanDates, normalizeTariffName } from '../model/logicalTariffs';
+import { hydrateChargingPlanDates, normalizeTariffName, sortPlansByStartDate } from '../model/logicalTariffs';
 import { TariffChangeRefusedError } from '../model/tariffChangeRefusal';
 import {
   assertNoNewGap,
@@ -136,10 +136,9 @@ async function loadStoredTariffs({ userId, providerId }: TariffProviderScope): P
 
   return {
     providerVersions: () => rows.map(hydrateChargingPlanDates),
-    versionsOf: (name) => rows
+    versionsOf: (name) => sortPlansByStartDate(rows
       .filter((plan) => normalizeTariffName(plan.name) === normalizeTariffName(name))
-      .map(hydrateChargingPlanDates)
-      .sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime()),
+      .map(hydrateChargingPlanDates)),
   };
 }
 
@@ -157,7 +156,6 @@ function assertResultFollowsRules(
     ...versions.filter((version) => !writtenIds.has(version.id)),
     ...added.filter((plan) => !plan.deleted_at),
   ];
-  const openedIds = new Set(opened?.versions.map((version) => version.id));
   const touchedNames = new Set([...(opened ? [opened.name] : []), ...written.map((plan) => plan.name)].map(normalizeTariffName));
 
   for (const name of touchedNames) {
@@ -166,7 +164,7 @@ function assertResultFollowsRules(
     assertNoOverlap({
       stored,
       resulting: applyTo(stored, written.filter((plan) => normalizeTariffName(plan.name) === name)),
-      openedIds,
+      opened: opened?.versions ?? [],
       now,
     });
   }

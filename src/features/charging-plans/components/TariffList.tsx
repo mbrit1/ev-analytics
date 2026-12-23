@@ -19,7 +19,7 @@ import { TariffVersionActionMenu } from './TariffVersionActionMenu';
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
-import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
+import { findFollowingVersion, snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 import { PaidTariffOverlapError } from '../services/planService';
 
 type TariffFormState =
@@ -135,8 +135,7 @@ function CurrentPricingRows({ plan }: CurrentPricingRowsProps) {
 function isCurrentVersionDirectlyFollowed({ versions, currentVersion }: LogicalTariff): boolean {
   if (!currentVersion?.valid_to) return false;
 
-  const following = versions.find((version) => version.valid_from.getTime() > currentVersion.valid_from.getTime());
-  return following?.valid_from.getTime() === currentVersion.valid_to.getTime();
+  return findFollowingVersion(versions, currentVersion)?.valid_from.getTime() === currentVersion.valid_to.getTime();
 }
 
 function getLogicalTariffLabel(providerName: string, tariffName: string): string {
@@ -476,12 +475,7 @@ export function TariffList({
         && incumbent != null
         && incumbent.monthly_base_fee > 0
         && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
-      if (!canSwitch) {
-        throw new Error(
-          'This paid tariff overlaps ambiguously with existing tariffs. Correct the existing tariff dates manually.',
-          { cause: error },
-        );
-      }
+      if (!canSwitch) throw error;
       setPaidTariffSwitchError(null);
       setSuppressPaidTariffSwitchFocusRestore(false);
       setPendingPaidTariffSwitch({
