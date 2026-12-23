@@ -33,8 +33,9 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     // Mock mode represents a signed-in user from the first render, avoiding a
-    // loading flash in local/offline development.
-    if (isMockMode()) {
+    // loading flash in local/offline development. The direct DEV checks here and
+    // below let production builds drop the mock identity.
+    if (import.meta.env.DEV && isMockMode()) {
       return MOCK_AUTH_USER;
     }
     return null;
@@ -43,7 +44,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [session, setSession] = useState<Session | null>(() => {
     // Supabase's Session shape is preserved here so downstream code can rely on
     // the same fields in mock and live modes.
-    if (isMockMode()) {
+    if (import.meta.env.DEV && isMockMode()) {
       return MOCK_AUTH_SESSION;
     }
     return null;
@@ -90,7 +91,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    if (isMockMode()) {
+    if (import.meta.env.DEV && isMockMode()) {
       // Security-sensitive mock-mode flows use getUser(), so mirror the local
       // context identity into the shared client rather than only React state.
       void supabase.auth.setSession(MOCK_AUTH_CREDENTIALS);
