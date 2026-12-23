@@ -20,12 +20,16 @@ interface DatePickerProps {
   min?: string;
   /** Latest selectable `YYYY-MM-DD` date. */
   max?: string;
+  /** Hint below the field, such as which dates can be chosen. */
+  description?: string;
   /** Accessible validation message. */
   error?: string;
   /** Prevents the picker from opening or changing values. */
   disabled?: boolean;
   /** Explicit id for label and error wiring. */
   id?: string;
+  /** Receives the button that opens the picker, for example to focus an invalid field. */
+  ref?: React.Ref<HTMLButtonElement>;
 }
 
 const WEEKDAY_LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -138,13 +142,16 @@ export function DatePicker({
   emptyLabel = 'No date',
   min,
   max,
+  description,
   error,
   disabled = false,
   id,
+  ref,
 }: DatePickerProps): React.ReactElement {
   const reactId = React.useId();
   const inputId = id ?? `${reactId}-date-picker`;
   const errorId = `${inputId}-error`;
+  const descriptionId = `${inputId}-description`;
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
@@ -158,8 +165,10 @@ export function DatePicker({
   const [dateGridGap, setDateGridGap] = React.useState(4);
   const canUseWideGrid = dateGridWidth >= 7 * 44 + 6 * dateGridGap;
   const displayValue = value ? formatDateLabel(value) : emptyLabel;
-  const describedBy = error ? errorId : undefined;
+  const describedBy = [error && errorId, description && descriptionId].filter(Boolean).join(' ') || undefined;
   const isEmptyMode = allowEmpty && stagedMode === 'empty';
+
+  React.useImperativeHandle(ref, () => triggerRef.current as HTMLButtonElement, []);
 
   const closePicker = React.useCallback((options: { restoreFocus?: boolean } = {}) => {
     const { restoreFocus = true } = options;
@@ -387,6 +396,11 @@ export function DatePicker({
       {error && (
         <p id={errorId} className="text-sm text-red-500 font-medium mt-1.5">
           {error}
+        </p>
+      )}
+      {description && (
+        <p id={descriptionId} className="mt-1.5 text-sm text-slab-secondary">
+          {description}
         </p>
       )}
 

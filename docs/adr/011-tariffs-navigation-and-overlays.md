@@ -368,6 +368,44 @@ The editor changes prices, fees, affiliation, and notes. It shows the tariff's
 identity and validity as fixed text. Labels stay neutral because the data does
 not record whether a version came from a promotion or was scheduled manually.
 
+### Version list in the editor (2026-12-23)
+
+Issue #379 replaces the overflow entries from the previous refinement. The
+editor now starts with a list of the current and upcoming prices, so all
+prices of a tariff are reached from its card. The addresses of upcoming
+versions stay the same.
+
+- The list is a labeled navigation of links in date order, with the open version
+  marked as `aria-current="page"`. Its last row, `Add upcoming prices`, opens
+  a new location: `#tariffs/edit/<encoded logical key>/new`. It follows the same
+  history, authentication, hydration, scroll, and focus rules. When no day is
+  left before the tariff ends, a text gives the reason instead of the link, and
+  the location shows the unavailable state.
+- `#tariffs/edit/<encoded logical key>` opens the current prices, or the first
+  upcoming ones while none apply.
+- Switching replaces the history entry and keeps its marker, because the versions
+  are parts of one editing task. Cancel, save, and Back therefore return to
+  the list and never to a version visited before.
+- Switching with unsaved changes asks first in a modal dialog that follows
+  the overlay rules above. Cancel still closes without asking.
+- After a switch, focus moves to the heading of the opened prices.
+- A tariff has one name for all versions. It can be changed from the current
+  prices or, while none apply, from the first upcoming ones.
+- An open form keeps the prices it was opened with, together with the user's input,
+  until the user opens others. If a UTC day change or a sync ends or changes
+  them meanwhile, saving is refused with the reason. Rule 9 still replaces the
+  form when its address no longer leads to any editable prices, for example
+  because upcoming prices have started.
+- The end date of the current prices is fixed text only when other prices follow
+  directly. After a gap or an overlap it stays editable, because correcting it
+  is the way to repair the timeline.
+
+The action list again starts with Promotion.
+
+Whether a version is a promotion is still not stored, and the list does not guess
+it from prices or dates. Storing it would need a schema and sync change that
+only a label would use. The dates already tell the versions apart.
+
 ## Preserved Product and Data Contracts
 
 - Creation and editing remain available offline and persist through existing

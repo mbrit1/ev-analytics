@@ -172,6 +172,21 @@ describe('tariff changes', () => {
   });
 
   describe('editing current prices', () => {
+    it('refuses prices that have ended since', async () => {
+      // Arrange: Open the current prices, then let the upcoming ones begin.
+      await seedCurrentAndUpcoming();
+      const tariff = await openTariff();
+      vi.setSystemTime(utc('2026-09-01'));
+
+      // Act and Assert: Prices of past days stay as they were.
+      await expectNothingWritten(
+        () => changeTariff({
+          kind: 'edit-current', tariff, versionId: 'current', name: 'Lidl', validTo: utc('2026-09-01'), ...details,
+        }),
+        'These prices have ended.',
+      );
+    });
+
     it('edits the version in place and renames the whole tariff', async () => {
       // Arrange: The tariff has current and upcoming prices.
       await seedCurrentAndUpcoming();
@@ -216,7 +231,7 @@ describe('tariff changes', () => {
       const current = await db.charging_plans.get('current');
 
       // Act: Change the upcoming prices.
-      await changeTariff({ kind: 'edit-upcoming', tariff: await openTariff(), versionId: 'upcoming', ...details, affiliation: 'vip' });
+      await changeTariff({ kind: 'edit-upcoming', tariff: await openTariff(), versionId: 'upcoming', name: 'Lidl', ...details, affiliation: 'vip' });
 
       // Assert: One row and one queue entry change; notes are cleared.
       expect(await db.charging_plans.get('current')).toEqual(current);
@@ -232,12 +247,12 @@ describe('tariff changes', () => {
       // Arrange: Add a version while offline.
       await db.charging_plans.add(buildPlan());
       await changeTariff({
-        kind: 'add-version', tariff: await openTariff(), name: 'Lidl', validFrom: utc('2026-10-01'), validTo: null, ...details,
+        kind: 'add-version', tariff: await openTariff(), validFrom: utc('2026-10-01'), validTo: null, ...details,
       });
       const added = (await db.charging_plans.toArray()).find((plan) => plan.id !== 'current')!;
 
       // Act: Edit it before anything is uploaded.
-      await changeTariff({ kind: 'edit-upcoming', tariff: await openTariff(), versionId: added.id, ...details });
+      await changeTariff({ kind: 'edit-upcoming', tariff: await openTariff(), versionId: added.id, name: 'Lidl', ...details });
 
       // Assert: The server sees the version before its update.
       expect((await queued()).filter(([, , id]) => id === added.id).map(([, action]) => action)).toEqual(['INSERT', 'UPDATE']);
@@ -251,8 +266,52 @@ describe('tariff changes', () => {
 
       // Act and Assert: They are current prices now.
       await expectNothingWritten(
-        () => changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'upcoming', ...details }),
+        () => changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'upcoming', name: 'Lidl', ...details }),
         'This tariff has already started.',
+      );
+    });
+
+    it.each([
+      ['has not started', []],
+      ['has only past prices so far', [buildPlan({ id: 'past', valid_to: utc('2026-03-01') })]],
+    ])('renames every version from the first upcoming prices when the tariff %s', async (_case, past) => {
+      // Arrange: No prices apply today.
+      await db.charging_plans.bulkAdd([
+        ...past,
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: utc('2026-10-01') }),
+        buildPlan({ id: 'later', valid_from: utc('2026-10-01') }),
+      ]);
+
+      // Act: Give the first upcoming prices another name.
+      await changeTariff({
+        kind: 'edit-upcoming', tariff: await openTariff(), versionId: 'upcoming', name: ' Lidl Plus ', ...details,
+      });
+
+      // Assert: All versions keep one name, and only the edited one gets the new price.
+      const versions = await timeline();
+      expect(versions.map(([name]) => name)).toEqual(versions.map(() => 'Lidl Plus'));
+      expect(versions.map(([, , , price]) => price)).toEqual([...past.map(() => 49), 39, 49]);
+      expect(await queued()).toEqual(
+        [...past.map(({ id }) => id), 'upcoming', 'later'].map((id) => ['charging_plans', 'UPDATE', id]),
+      );
+    });
+
+    it.each([
+      ['the tariff has current prices', 'upcoming', [buildPlan({ valid_to: utc('2026-09-01') })]],
+      ['other upcoming prices start first', 'later', []],
+    ])('refuses a new name when %s', async (_case, versionId, current) => {
+      // Arrange: The opened prices are not the ones that name the tariff.
+      await db.charging_plans.bulkAdd([
+        ...current,
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: utc('2026-10-01') }),
+        buildPlan({ id: 'later', valid_from: utc('2026-10-01') }),
+      ]);
+      const tariff = await openTariff();
+
+      // Act and Assert: One version cannot be split from its tariff.
+      await expectNothingWritten(
+        () => changeTariff({ kind: 'edit-upcoming', tariff, versionId, name: 'Lidl Plus', ...details }),
+        'The tariff can only be renamed from its',
       );
     });
   });
@@ -262,36 +321,67 @@ describe('tariff changes', () => {
       // Arrange: The current prices have no end.
       await db.charging_plans.add(buildPlan());
 
-      // Act: Continue under another name with an end date.
+      // Act: Add prices with an end date, another affiliation and no notes.
       await changeTariff({
-        kind: 'add-version', tariff: await openTariff(), name: ' Lidl Plus ', validFrom: utc('2026-10-01'),
+        kind: 'add-version', tariff: await openTariff(), validFrom: utc('2026-10-01'),
         validTo: utc('2027-01-01'), ...details, affiliation: 'vip',
       });
 
-      // Assert: The end is queued first, and missing notes are taken over.
+      // Assert: The end is queued first, and emptied notes stay empty.
       expect(await timeline()).toEqual([
         ['Lidl', utc('2026-01-01'), utc('2026-10-01'), 49],
-        ['Lidl Plus', utc('2026-10-01'), utc('2027-01-01'), 39],
+        ['Lidl', utc('2026-10-01'), utc('2027-01-01'), 39],
       ]);
       const added = (await db.charging_plans.toArray()).find((plan) => plan.id !== 'current')!;
-      expect(added).toMatchObject({ affiliation: 'vip', notes: 'fixture', created_at: now });
+      expect(added).toMatchObject({ affiliation: 'vip', created_at: now });
+      expect(added.notes).toBeUndefined();
       expect(added.dc_price_per_kwh).toBeUndefined();
       expect(await queued()).toEqual([['charging_plans', 'UPDATE', 'current'], ['charging_plans', 'INSERT', added.id]]);
     });
 
+    it('leaves an emptied affiliation empty', async () => {
+      // Arrange: The current prices have an affiliation.
+      await db.charging_plans.add(buildPlan());
+
+      // Act: Add prices without one.
+      await changeTariff({
+        kind: 'add-version', tariff: await openTariff(), validFrom: utc('2026-10-01'), validTo: null, ...details, notes: 'new',
+      });
+
+      // Assert: It is not taken from the replaced prices.
+      const added = (await db.charging_plans.toArray()).find((plan) => plan.id !== 'current')!;
+      expect(added.affiliation).toBeUndefined();
+      expect(added.notes).toBe('new');
+    });
+
+    it('refuses a start date that became today while the form was open', async () => {
+      // Arrange: Open the form on the day before the chosen start date.
+      await db.charging_plans.add(buildPlan());
+      const tariff = await openTariff();
+      vi.setSystemTime(utc('2026-08-17'));
+
+      // Act and Assert: The day changed at UTC midnight.
+      await expectNothingWritten(
+        () => changeTariff({ kind: 'add-version', tariff, validFrom: utc('2026-08-17'), validTo: null, ...details }),
+        'New prices must start after today.',
+      );
+    });
+
     it.each([
-      ['its first day is taken by upcoming prices', '2026-09-01', '“Edit scheduled tariff”'],
-      ['upcoming prices start after it', '2026-08-20', 'A tariff update is already scheduled for'],
-      ['its first day is taken by current prices', '2026-01-01', 'A tariff version already starts on 01 Jan 2026.'],
-      ['the tariff is not active then', '2025-12-31', 'This tariff is not active on 31 Dec 2025.'],
+      ['its first day is taken by upcoming prices', '2026-09-01', 'Other prices already start on 01 Sept 2026.'],
+      ['upcoming prices start after it', '2026-08-20', 'Other prices already start on 01 Sept 2026.'],
+      ['it starts today', '2026-08-16', 'New prices must start after today.'],
+      ['it starts in the past', '2025-12-31', 'New prices must start after today.'],
+      ['the tariff has ended by then', '2026-12-01', 'This tariff is not active on 01 Dec 2026.'],
     ])('is refused when %s', async (_case, start, message) => {
-      // Arrange: The tariff has current and upcoming prices.
+      // Arrange: The tariff has current and upcoming prices, and ends with November.
       await seedCurrentAndUpcoming();
+      await db.charging_plans.update('upcoming', { valid_to: utc('2026-12-01') });
       const tariff = await openTariff();
 
       // Act and Assert: The refusal names the occupied date or the way on.
       await expectNothingWritten(
-        () => changeTariff({ kind: 'add-version', tariff, name: 'Lidl', validFrom: utc(start), validTo: null, ...details }),
+        () => changeTariff({ kind: 'add-version', tariff, validFrom: utc(start), validTo: null, ...details }),
         message,
       );
     });

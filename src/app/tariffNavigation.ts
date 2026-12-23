@@ -1,11 +1,11 @@
 import type { NavigationTab } from '../shared/ui/Navigation/types';
-import type { MouseEvent } from 'react';
+import type { TariffEditTarget } from '../features/charging-plans';
 
 /** Parsed browser location for the app-owned Tariffs namespace. */
 export type TariffLocation =
   | { kind: 'unknown' }
   | { kind: 'list' }
-  | { kind: 'edit'; logicalTariffKey: string; scheduledVersionId?: string }
+  | { kind: 'edit'; logicalTariffKey: string; target: TariffEditTarget }
   | { kind: 'malformed' };
 
 /** Namespaced state stored on browser history entries owned by Tariffs. */
@@ -18,29 +18,44 @@ export interface TariffHistoryMarker {
 
 let entrySequence = 0;
 
+/** Reads what follows the tariff key; undefined means that the address is not one of ours. */
+function parseEditTarget(segments: readonly string[]): TariffEditTarget | undefined {
+  const [kind, rawVersionId] = segments;
+  if (segments.length === 0) return { kind: 'default' };
+  if (segments.length === 1 && kind === 'new') return { kind: 'new' };
+  if (segments.length === 2 && kind === 'scheduled' && rawVersionId) {
+    return { kind: 'upcoming', versionId: decodeURIComponent(rawVersionId) };
+  }
+  return undefined;
+}
+
 /** Parses a Tariffs hash without claiming unrelated browser locations. */
 export function parseTariffLocation(hash: string): TariffLocation {
   if (hash === '#tariffs') return { kind: 'list' };
   const prefix = '#tariffs/edit/';
   if (!hash.startsWith(prefix)) return { kind: 'unknown' };
-  const [rawKey, scheduledSegment, rawVersionId, ...extra] = hash.slice(prefix.length).split('/');
-  const isScheduledEdit = scheduledSegment === 'scheduled' && Boolean(rawVersionId) && extra.length === 0;
-  if (!rawKey || (scheduledSegment !== undefined && !isScheduledEdit)) return { kind: 'malformed' };
+  const [rawKey, ...targetSegments] = hash.slice(prefix.length).split('/');
   try {
-    return {
-      kind: 'edit',
-      logicalTariffKey: decodeURIComponent(rawKey),
-      ...(isScheduledEdit ? { scheduledVersionId: decodeURIComponent(rawVersionId) } : {}),
-    };
+    const target = parseEditTarget(targetSegments);
+    return rawKey && target
+      ? { kind: 'edit', logicalTariffKey: decodeURIComponent(rawKey), target }
+      : { kind: 'malformed' };
   } catch {
     return { kind: 'malformed' };
   }
 }
 
-/** Produces the loadable hash destination for a current or scheduled tariff editor. */
-export function tariffEditHref(logicalTariffKey: string, scheduledVersionId?: string): string {
+/** Produces the loadable address of a tariff editor. */
+export function tariffEditHref(logicalTariffKey: string, target: TariffEditTarget = { kind: 'default' }): string {
   const href = `#tariffs/edit/${encodeURIComponent(logicalTariffKey)}`;
-  return scheduledVersionId == null ? href : `${href}/scheduled/${encodeURIComponent(scheduledVersionId)}`;
+  switch (target.kind) {
+    case 'default':
+      return href;
+    case 'upcoming':
+      return `${href}/scheduled/${encodeURIComponent(target.versionId)}`;
+    case 'new':
+      return `${href}/new`;
+  }
 }
 
 /** Creates a unique history marker, optionally with Tariffs-specific state. */
@@ -73,12 +88,4 @@ export function withoutTariffHistoryMarker(state: unknown): Record<string, unkno
   return Object.fromEntries(
     Object.entries(base).filter(([key]) => key !== 'evAnalytics'),
   );
-}
-
-/** Returns whether an anchor event should remain in the current app context. */
-export function isOrdinaryTariffActivation(event: MouseEvent<HTMLAnchorElement>): boolean {
-  if (!event) return true;
-  const anchor = event.currentTarget;
-  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-    && !anchor.download && (!anchor.target || anchor.target === '_self');
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db, type ChargingPlan } from '../../../infra/db';
 import { useAuth } from '../../auth';
@@ -29,11 +29,9 @@ function Harness() {
       getTariffEditHref={(key) => `#tariffs/edit/${encodeURIComponent(key)}`}
       onEditTariff={(logicalTariffKey, event) => {
         event.preventDefault();
-        setFormState({ mode: 'edit', logicalTariffKey });
+        setFormState({ mode: 'edit', logicalTariffKey, target: { kind: 'default' } });
       }}
-      onEditScheduledTariff={(logicalTariffKey, scheduledVersionId) => (
-        setFormState({ mode: 'edit', logicalTariffKey, scheduledVersionId })
-      )}
+      onSwitchTariffPrices={(logicalTariffKey, target) => setFormState({ mode: 'edit', logicalTariffKey, target })}
       tariffLocationHydration={{
         providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
       }}
@@ -55,6 +53,12 @@ const openTariffAction = async (user: UserEvent, action: RegExp): Promise<void> 
   await user.click(screen.getByRole('button', { name: action }));
 };
 
+/** Opens the editor from the card, then other prices from its list. */
+const openPrices = async (user: UserEvent, name: RegExp): Promise<void> => {
+  await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+  await user.click(within(await screen.findByRole('navigation', { name: 'Prices' })).getByRole('link', { name }));
+};
+
 /** Picks a day in the current or a neighboring month. */
 const pickDay = (label: RegExp, date: Date): void => {
   const day = formatUtcDate(date);
@@ -69,13 +73,15 @@ const pickDay = (label: RegExp, date: Date): void => {
 };
 
 /**
- * Integration suite for editing scheduled versions and for refused changes.
+ * Integration suite for editing and adding upcoming prices and for refused changes.
  *
  * Runs the real list, form, hook, and service against IndexedDB so routing the
  * edit to the wrong version, creating a duplicate, or saving over a tariff that
  * changed after it was opened cannot pass unnoticed.
  */
 describe('TariffList with stored tariffs', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(async () => {
     await Promise.all([db.providers.clear(), db.charging_plans.clear(), db.sync_outbox.clear()]);
     vi.mocked(useAuth).mockReturnValue({
@@ -101,13 +107,12 @@ describe('TariffList with stored tariffs', () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    // Act: Open the scheduled version from the card menu and change one price.
-    await user.click(await screen.findByRole('button', { name: /tariff actions for lidl/i }));
-    await user.click(screen.getByRole('button', { name: /edit scheduled tariff/i }));
+    // Act: Open the upcoming prices from the version list and change one price.
+    await openPrices(user, /^upcoming/i);
     expect(await screen.findByLabelText('AC Price')).toHaveValue('0,39');
     expect(screen.getByLabelText('DC Price')).toHaveValue('0,49');
     fireEvent.change(screen.getByLabelText('AC Price'), { target: { value: '0,44' } });
-    await user.click(screen.getByRole('button', { name: /save tariff/i }));
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
 
     // Assert: Only the scheduled row changes, and prices switch exactly at its start date.
     await waitFor(async () => expect((await db.charging_plans.get(restoration.id))?.ac_price_per_kwh).toBe(44));
@@ -125,15 +130,14 @@ describe('TariffList with stored tariffs', () => {
   it('rejects a save based on values another change has since replaced and keeps the typed input', async () => {
     // Arrange: Open the editor for a manually scheduled successor.
     await changeTariff({
-      kind: 'add-version', tariff: await openTariff(), name: 'Lidl', validFrom: resumeDate, validTo: null,
+      kind: 'add-version', tariff: await openTariff(), validFrom: resumeDate, validTo: null,
       affiliation: undefined, notes: undefined,
       prices: { ac_price_per_kwh: 45, monthly_base_fee: 0, session_fee: 0 },
     });
     const scheduled = (await plansByStart())[1];
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(await screen.findByRole('button', { name: /tariff actions for lidl/i }));
-    await user.click(screen.getByRole('button', { name: /edit scheduled tariff/i }));
+    await openPrices(user, /^upcoming/i);
     fireEvent.change(await screen.findByLabelText('AC Price'), { target: { value: '0,51' } });
 
     // Act: Replace the row elsewhere (for example through sync), let the live query settle, then save.
@@ -141,7 +145,7 @@ describe('TariffList with stored tariffs', () => {
       ...scheduled, dc_price_per_kwh: 60, updated_at: new Date(scheduled.updated_at.getTime() + 1000),
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    await user.click(screen.getByRole('button', { name: /save tariff/i }));
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
 
     // Assert: The newer row survives and the user can see why and what to do.
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed since you opened it/i);
@@ -149,12 +153,12 @@ describe('TariffList with stored tariffs', () => {
     expect(await db.charging_plans.get(scheduled.id)).toMatchObject({ ac_price_per_kwh: 45, dc_price_per_kwh: 60 });
   });
 
-  it('closes the editor once the scheduled version has started', async () => {
+  it('closes the editor once the upcoming prices have started', async () => {
     // Arrange: Address a version that is already in effect as if it were scheduled.
     render(
       <TariffList
-        tariffFormState={{ mode: 'edit', logicalTariffKey: 'p1::lidl', scheduledVersionId: 'base' }}
-        onCreateTariff={vi.fn()} getTariffEditHref={() => '#'} onEditTariff={vi.fn()} onEditScheduledTariff={vi.fn()}
+        tariffFormState={{ mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'upcoming', versionId: 'base' } }}
+        onCreateTariff={vi.fn()} getTariffEditHref={() => '#'} onEditTariff={vi.fn()} onSwitchTariffPrices={vi.fn()}
         tariffLocationHydration={{
           providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
         }}
@@ -163,12 +167,12 @@ describe('TariffList with stored tariffs', () => {
     );
 
     // Assert: No writable form is offered for it.
-    expect(await screen.findByText(/scheduled tariff is no longer available/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /save tariff/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/upcoming prices are no longer available/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^save/i })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['editing current prices', 'Save Tariff', async (user: UserEvent) => {
+    ['editing current prices', 'Save current prices', async (user: UserEvent) => {
       await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
       fireEvent.change(await screen.findByLabelText('AC Price'), { target: { value: '0,51' } });
     }],
@@ -208,15 +212,65 @@ describe('TariffList with stored tariffs', () => {
     await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
 
     // Act: Save unchanged, then set the end date that the refusal asks for.
-    await user.click(await screen.findByRole('button', { name: 'Save Tariff' }));
+    await user.click(await screen.findByRole('button', { name: 'Save current prices' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       `set “Valid to” to ${formatLongDisplayDate(addUtcDays(today, -1))}`,
     );
     pickDay(/valid to/i, addUtcDays(today, -1));
-    await user.click(screen.getByRole('button', { name: 'Save Tariff' }));
+    await user.click(screen.getByRole('button', { name: 'Save current prices' }));
 
     // Assert: The corrected end date is stored and queued.
     await waitFor(async () => expect((await db.charging_plans.get('base'))?.valid_to).toEqual(today));
     expect(await db.sync_outbox.count()).toBeGreaterThan(0);
+  });
+
+  it('adds upcoming prices offline and ends the current ones the day before', async () => {
+    // Arrange: Open the form for new prices of a tariff with only current ones.
+    await db.charging_plans.update('base', { affiliation: 'Lidl Plus', notes: 'With the app' });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPrices(user, /add upcoming prices/i);
+
+    // Act: Change one price, clear the notes, pick the start and save without a connection.
+    expect(await screen.findByLabelText('AC Price')).toHaveValue('0,39');
+    fireEvent.change(screen.getByLabelText('AC Price'), { target: { value: '0,44' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: '' } });
+    pickDay(/valid from/i, resumeDate);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+
+    // Assert: Both versions are stored and queued, the cleared note stays empty and the list is back.
+    expect(await screen.findByRole('link', { name: /open tariff lidl/i })).toBeInTheDocument();
+    const [base, added] = await plansByStart();
+    expect(base).toMatchObject({ id: 'base', valid_to: resumeDate, notes: 'With the app' });
+    expect(added).toMatchObject({
+      name: 'Lidl', valid_from: resumeDate, valid_to: null, ac_price_per_kwh: 44, dc_price_per_kwh: 49, affiliation: 'Lidl Plus',
+    });
+    expect(added.notes).toBeUndefined();
+    expect((await db.sync_outbox.toArray()).map(({ table_name }) => table_name)).toEqual(['charging_plans', 'charging_plans']);
+  });
+
+  it('edits and renames a tariff that has not started from its first upcoming prices', async () => {
+    // Arrange: Keep only prices that start later, in two versions.
+    const base = (await db.charging_plans.get('base'))!;
+    await db.charging_plans.bulkPut([
+      { ...base, valid_from: promoEnd, valid_to: resumeDate },
+      { ...base, id: 'second', valid_from: resumeDate },
+    ]);
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    // Act: Tap the card, change the name and a price, and save.
+    await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+    expect(await screen.findByRole('heading', { name: 'Upcoming prices' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/tariff name/i), { target: { value: 'eCharge' } });
+    fireEvent.change(screen.getByLabelText('AC Price'), { target: { value: '0,44' } });
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+
+    // Assert: Every version has the new name, and only the edited one has the new price.
+    await waitFor(async () => expect(await plansByStart()).toMatchObject([
+      { id: 'base', name: 'eCharge', ac_price_per_kwh: 44 },
+      { id: 'second', name: 'eCharge', ac_price_per_kwh: 39 },
+    ]));
   });
 });

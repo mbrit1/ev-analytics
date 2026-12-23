@@ -9,25 +9,26 @@ import { useChargingPlans } from '../hooks/useChargingPlans';
 import { useUtcToday } from '../hooks/useUtcToday';
 import { useProviders } from '../hooks/useProviders';
 import {
-  formatLongDisplayDate,
   getLogicalTariffKey,
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
-import { toPriceFields, type OpenedTariff } from '../model/tariffChanges';
+import type { OpenedTariff } from '../model/tariffChanges';
+import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
 import { TariffForm, type TariffFormSubmit } from './TariffForm';
 import { TariffVersionActionMenu } from './TariffVersionActionMenu';
+import { TariffVersionEditor, type TariffPricesChange } from './TariffVersionEditor';
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
-import { findFollowingVersion, snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
+import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 
 type TariffFormState =
   | { mode: 'closed' }
   | { mode: 'create' }
-  | { mode: 'edit'; logicalTariffKey: string; scheduledVersionId?: string };
+  | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget };
 
 type TariffRestoreRequest =
   | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
@@ -69,9 +70,10 @@ interface TariffListProps {
   tariffFormState: TariffFormState;
   restorationRequest?: TariffRestoreRequest;
   onCreateTariff: () => void;
-  getTariffEditHref: (logicalTariffKey: string) => string;
+  getTariffEditHref: (logicalTariffKey: string, target?: TariffEditTarget) => string;
   onEditTariff: (logicalTariffKey: string, event: React.MouseEvent<HTMLAnchorElement>) => void;
-  onEditScheduledTariff: (logicalTariffKey: string, scheduledVersionId: string) => void;
+  /** Shows other prices of the tariff that is being edited. */
+  onSwitchTariffPrices: (logicalTariffKey: string, target: TariffEditTarget) => void;
   tariffLocationHydration: {
     providers: HydrationTableState;
     chargingPlans: HydrationTableState;
@@ -176,13 +178,6 @@ function CurrentPricingRows({ plan }: CurrentPricingRowsProps) {
   );
 }
 
-/** False when versions overlap, so that the end date can be corrected. */
-function isCurrentVersionDirectlyFollowed({ versions, currentVersion }: LogicalTariff): boolean {
-  if (!currentVersion?.valid_to) return false;
-
-  return findFollowingVersion(versions, currentVersion)?.valid_from.getTime() === currentVersion.valid_to.getTime();
-}
-
 function getLogicalTariffLabel(providerName: string, tariffName: string): string {
   const provider = providerName.trim();
   const tariff = tariffName.trim();
@@ -195,6 +190,28 @@ function getDisplayIdentity(providerName: string, tariffName: string): { provide
   const tariff = tariffName.trim();
   return { provider, tariff: tariff === provider ? '' : tariff };
 }
+
+/** Names the tariff on one line below the editor title. */
+function getEditorLabel(providerName: string, tariffName: string): string {
+  const { provider, tariff } = getDisplayIdentity(providerName, tariffName);
+  return tariff ? `${provider} · ${tariff}` : provider;
+}
+
+/** What to say when an address no longer leads to prices that can be edited. */
+const UNAVAILABLE_COPY: Record<TariffEditTarget['kind'], { title: string; description: string }> = {
+  default: {
+    title: 'Tariff is no longer available',
+    description: 'The tariff you started editing could not be found. Return to the list and choose an available tariff.',
+  },
+  upcoming: {
+    title: 'Upcoming prices are no longer available',
+    description: 'They may have started or been removed. Return to the list to edit the current prices.',
+  },
+  new: {
+    title: 'Upcoming prices can’t be added',
+    description: 'No day is left for them before this tariff ends. Return to the list to edit its other prices.',
+  },
+};
 
 function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> | null {
   const finalVersion = logicalTariff.lifecycle.finalEffectiveVersion;
@@ -229,7 +246,7 @@ export function TariffList({
   restorationRequest,
   onCreateTariff,
   onEditTariff,
-  onEditScheduledTariff,
+  onSwitchTariffPrices,
   getTariffEditHref,
   tariffLocationHydration,
   onCloseForm,
@@ -264,6 +281,7 @@ export function TariffList({
   const [suppressPaidTariffSwitchFocusRestore, setSuppressPaidTariffSwitchFocusRestore] = useState(false);
   const [paidTariffSwitchPending, setPaidTariffSwitchPending] = useState(false);
   const [paidTariffSwitchError, setPaidTariffSwitchError] = useState<string | null>(null);
+  const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false);
   const editButtonElementsRef = useRef<Record<string, HTMLAnchorElement | null>>({});
   const tariffActionTriggerElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const retiredCreateButtonElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -293,25 +311,22 @@ export function TariffList({
     ? logicalTariffsByKey.get(tariffFormState.logicalTariffKey) ?? null
     : null;
   const isRetiredEditTarget = activeEditLogicalTariff?.lifecycle.kind === 'retired';
-  const scheduledEditVersionId = tariffFormState.mode === 'edit' ? tariffFormState.scheduledVersionId : undefined;
-  const activeScheduledVersion = scheduledEditVersionId == null
-    ? null
-    : activeEditLogicalTariff?.versions.find((version) => (
-      version.id === scheduledEditVersionId && version.valid_from.getTime() > utcToday.getTime()
-    )) ?? null;
-  const isEditableTarget = activeEditLogicalTariff != null && !isRetiredEditTarget;
+  const editTarget = tariffFormState.mode === 'edit' ? tariffFormState.target : null;
+  const openedPrices = activeEditLogicalTariff && editTarget && !isRetiredEditTarget
+    ? resolveOpenedPrices(activeEditLogicalTariff, editTarget, utcToday)
+    : null;
   const hasLogicalTariffs = (logicalTariffs ?? []).length > 0;
   const mainLogicalTariffs = (logicalTariffs ?? []).filter((logicalTariff) => logicalTariff.lifecycle.kind !== 'retired');
   const retiredLogicalTariffs = (logicalTariffs ?? []).filter((logicalTariff) => logicalTariff.lifecycle.kind === 'retired');
-  const isAbsentEditTarget = tariffFormState.mode === 'edit'
-    && (activeEditLogicalTariff == null || (scheduledEditVersionId != null && activeScheduledVersion == null));
+  const isAbsentEditTarget = tariffFormState.mode === 'edit' && !isRetiredEditTarget && openedPrices == null;
   const hasFailedTariffHydration = tariffLocationHydration.providers.status === 'failed'
     || tariffLocationHydration.chargingPlans.status === 'failed';
   const isTariffHydrationReady = tariffLocationHydration.providers.status === 'ready'
     && tariffLocationHydration.chargingPlans.status === 'ready';
   const isTariffConfirmationOpen = (!isShellOwnedFormVisible && resolvedSurface.kind === 'retire' && pendingTariffRetirement != null)
     || (!isShellOwnedFormVisible && resolvedSurface.kind === 'delete' && activeSurfaceLogicalTariff != null)
-    || pendingPaidTariffSwitch != null;
+    || pendingPaidTariffSwitch != null
+    || isDiscardDialogOpen;
   const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
@@ -493,7 +508,7 @@ export function TariffList({
       createTariffFormRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? null
     );
     try {
-      const stagedProvider = submission.intent === 'create' ? submission.stagedProvider : undefined;
+      const { stagedProvider } = submission;
       const now = new Date();
       const newProvider: Provider | undefined = stagedProvider && {
         id: stagedProvider.id,
@@ -551,36 +566,19 @@ export function TariffList({
     }
   };
 
-  const handleEditSubmit = async (submission: TariffFormSubmit) => {
-    if (submission.intent === 'create' || activeEditLogicalTariff == null) {
-      return;
-    }
-
-    const { plan } = submission;
-    const tariff = toOpenedTariff(activeEditLogicalTariff, submission.openedVersions);
-    const details = { prices: toPriceFields(plan), affiliation: plan.affiliation, notes: plan.notes };
-
-    switch (submission.intent) {
-      case 'update_current':
-        await changeTariff({
-          kind: 'edit-current', tariff, versionId: plan.id, name: plan.name, validTo: plan.valid_to ?? null, ...details,
-        });
-        break;
-      case 'update_scheduled':
-        await changeTariff({ kind: 'edit-upcoming', tariff, versionId: plan.id, ...details });
-        break;
-      case 'create_successor':
-        await changeTariff({
-          kind: 'add-version', tariff, name: plan.name, validFrom: plan.valid_from, validTo: plan.valid_to ?? null, ...details,
-        });
-        break;
-    }
-
+  const handlePricesSubmit = async (
+    logicalTariff: LogicalTariff,
+    change: TariffPricesChange,
+    openedVersions: readonly TariffVersionSnapshot[],
+  ) => {
+    await changeTariff({ ...change, tariff: toOpenedTariff(logicalTariff, openedVersions) });
     onSaveComplete(getLogicalTariffKey({
-      provider_id: submission.plan.provider_id,
-      name: submission.plan.name,
+      provider_id: logicalTariff.providerId,
+      name: change.kind === 'add-version' ? logicalTariff.name : change.name,
     }));
   };
+
+  const unavailableCopy = UNAVAILABLE_COPY[activeEditLogicalTariff && !isRetiredEditTarget ? editTarget?.kind ?? 'default' : 'default'];
 
   if (isLoading) {
     return <div>Loading tariffs...</div>;
@@ -612,7 +610,6 @@ export function TariffList({
       {isCreateOpen && (
         <div ref={createTariffFormRef}>
           <TariffForm
-            mode="create"
             onSubmit={handleCreateSubmit}
             onCancel={() => {
               if (retiredTariffCloneDraft) {
@@ -663,31 +660,23 @@ export function TariffList({
         />
       )}
 
-      {isEditableTarget && activeScheduledVersion && (
-        <TariffForm
-          key={activeScheduledVersion.id}
-          mode="edit-scheduled"
-          onSubmit={handleEditSubmit}
+      {tariffFormState.mode === 'edit' && activeEditLogicalTariff && openedPrices && (
+        <TariffVersionEditor
+          key={activeEditLogicalTariff.key}
+          tariff={activeEditLogicalTariff}
+          tariffLabel={getEditorLabel(
+            providerNameById.get(activeEditLogicalTariff.providerId) ?? activeEditLogicalTariff.providerId,
+            activeEditLogicalTariff.name,
+          )}
+          target={tariffFormState.target}
+          opened={openedPrices}
+          today={utcToday}
+          getHref={(target) => getTariffEditHref(activeEditLogicalTariff.key, target)}
+          onSwitch={(target) => onSwitchTariffPrices(activeEditLogicalTariff.key, target)}
+          onSubmit={(change, openedVersions) => handlePricesSubmit(activeEditLogicalTariff, change, openedVersions)}
           onCancel={onCloseForm}
-          initialValues={activeScheduledVersion}
-          tariffVersions={activeEditLogicalTariff.versions}
-        />
-      )}
-
-      {!isCreateOpen && activeEditLogicalTariff && isEditableTarget && scheduledEditVersionId == null && (
-        <TariffForm
-          mode="edit"
-          tariffVersions={activeEditLogicalTariff.versions}
-          isDirectlyFollowed={isCurrentVersionDirectlyFollowed(activeEditLogicalTariff)}
-          onSubmit={handleEditSubmit}
-          onCancel={onCloseForm}
-          initialValues={{
-            ...activeEditLogicalTariff.currentVersion,
-            provider_id: activeEditLogicalTariff.currentVersion?.provider_id ?? activeEditLogicalTariff.providerId,
-            name: activeEditLogicalTariff.currentVersion?.name ?? activeEditLogicalTariff.name,
-            affiliation: activeEditLogicalTariff.currentVersion?.affiliation,
-            notes: activeEditLogicalTariff.currentVersion?.notes,
-          }}
+          isDialogBlocked={recoveryExclusion}
+          onDialogOpenChange={setIsDiscardDialogOpen}
         />
       )}
 
@@ -712,12 +701,10 @@ export function TariffList({
         <Slab className="space-y-4 p-6">
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-primary">
-              {scheduledEditVersionId == null ? 'Tariff is no longer available' : 'Scheduled tariff is no longer available'}
+              {unavailableCopy.title}
             </h2>
-            <p className="text-sm text-secondary">
-              {scheduledEditVersionId == null
-                ? 'The tariff you started editing could not be found. Return to the list and choose an available tariff.'
-                : 'It may have already started or been removed. Return to the list to edit the current tariff.'}
+            <p className="text-sm text-slab-secondary">
+              {unavailableCopy.description}
             </p>
           </div>
           <button
@@ -815,13 +802,6 @@ export function TariffList({
                   label={logicalTariffLabel}
                   displayIdentity={identity.provider}
                   disabled={recoveryExclusion}
-                  scheduledEdits={logicalTariff.versions
-                    .filter((version) => version.valid_from.getTime() > utcToday.getTime())
-                    .map((version) => ({
-                      versionId: version.id,
-                      startLabel: formatLongDisplayDate(version.valid_from),
-                    }))}
-                  onEditScheduled={(versionId) => onEditScheduledTariff(logicalTariff.key, versionId)}
                   onOpenChange={(isOpen) => handleTariffActionOverlayChange(logicalTariff.key, isOpen)}
                   onTriggerRefChange={(element) => {
                     tariffActionTriggerElementsRef.current[logicalTariff.key] = element;

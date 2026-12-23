@@ -1,7 +1,7 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth, LoginForm } from '../features/auth'
-import { TariffList } from '../features/charging-plans'
+import { TariffList, type TariffEditTarget } from '../features/charging-plans'
 import {
   ChargingHistory,
   SessionForm,
@@ -20,11 +20,11 @@ import {
   useSyncStatus,
 } from '../features/offline-sync'
 import { type ChargingSession } from '../infra/db'
+import { isOrdinaryLinkActivation } from '../shared/lib'
 import { Navigation, PageActionSlab } from '../shared/ui'
 import { type NavigationTab } from '../shared/ui/Navigation/types'
 import { AnalyticsPage } from '../features/analytics'
 import {
-  isOrdinaryTariffActivation,
   newTariffMarker,
   parseTariffLocation,
   readTariffHistoryMarker,
@@ -45,7 +45,7 @@ type HistoryRestoreRequest =
 type TariffFormState =
   | { mode: 'closed' }
   | { mode: 'create' }
-  | { mode: 'edit'; logicalTariffKey: string; scheduledVersionId?: string }
+  | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget }
 
 type TariffRestoreRequest =
   | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
@@ -136,7 +136,7 @@ function App() {
       setTariffFormState({
         mode: 'edit',
         logicalTariffKey: location.logicalTariffKey,
-        scheduledVersionId: location.scheduledVersionId,
+        target: location.target,
       })
       return
     }
@@ -374,7 +374,7 @@ function App() {
     setTariffFormState({ mode: 'create' })
   }
 
-  const handleOpenEditTariff = (logicalTariffKey: string, scheduledVersionId?: string) => {
+  const handleOpenEditTariff = (logicalTariffKey: string) => {
     const currentMarker = readTariffHistoryMarker(window.history.state)
     const listMarker = currentMarker?.tab === 'tariffs'
       ? { ...currentMarker, tariffListScrollY: window.scrollY }
@@ -393,14 +393,20 @@ function App() {
         }),
       ),
       '',
-      tariffEditHref(logicalTariffKey, scheduledVersionId),
+      tariffEditHref(logicalTariffKey),
     )
     tariffScrollSnapshotRef.current = window.scrollY
     activeTariffEditKeyRef.current = logicalTariffKey
     tariffListEntryIdRef.current = listMarker.entryId
     isTariffListVisibleRef.current = false
     setTariffRestoreRequest(null)
-    setTariffFormState({ mode: 'edit', logicalTariffKey, scheduledVersionId })
+    setTariffFormState({ mode: 'edit', logicalTariffKey, target: { kind: 'default' } })
+  }
+
+  /** Reuses the history entry, so that closing the editor never returns to other prices. */
+  const handleSwitchTariffPrices = (logicalTariffKey: string, target: TariffEditTarget) => {
+    window.history.replaceState(window.history.state, '', tariffEditHref(logicalTariffKey, target))
+    setTariffFormState({ mode: 'edit', logicalTariffKey, target })
   }
 
   const handleCloseTariffForm = (intent?: 'create-cancel') => {
@@ -430,6 +436,8 @@ function App() {
     const replacementMarker = newTariffMarker('tariffs', { tariffListPredecessorId: null })
     window.history.replaceState(withTariffHistoryMarker(window.history.state, replacementMarker), '', '#tariffs')
     tariffListEntryIdRef.current = replacementMarker.entryId
+    // A rename changes the key, and going back to the earlier list entry focuses this tariff again.
+    activeTariffEditKeyRef.current = logicalTariffKey
     setTariffFormState({ mode: 'closed' })
     setTariffRestoreRequest({ type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
@@ -556,11 +564,11 @@ function App() {
                   tariffFormState={tariffFormState}
                   restorationRequest={tariffRestoreRequest ?? undefined}
                   onCreateTariff={handleOpenCreateTariff}
-                  getTariffEditHref={(logicalTariffKey) => tariffEditHref(logicalTariffKey)}
-                  onEditScheduledTariff={handleOpenEditTariff}
+                  getTariffEditHref={tariffEditHref}
+                  onSwitchTariffPrices={handleSwitchTariffPrices}
                   onEditTariff={(logicalTariffKey, event) => {
-                    if (!isOrdinaryTariffActivation(event)) return
-                    event?.preventDefault()
+                    if (!isOrdinaryLinkActivation(event)) return
+                    event.preventDefault()
                     handleOpenEditTariff(logicalTariffKey)
                   }}
                   tariffLocationHydration={{

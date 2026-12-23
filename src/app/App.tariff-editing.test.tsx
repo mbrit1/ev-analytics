@@ -4,6 +4,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { useAuth } from '../features/auth';
+import type { TariffEditTarget } from '../features/charging-plans';
 import { useSyncStatus } from '../features/offline-sync';
 
 vi.mock('../features/auth', () => ({
@@ -16,6 +17,7 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
     restorationRequest,
     onCreateTariff,
     onEditTariff,
+    onSwitchTariffPrices,
     onCloseForm,
     onSaveComplete,
     onRestorationComplete,
@@ -25,6 +27,7 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
     restorationRequest?: { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' } | { type: 'tariff'; tariffKey: string };
     onCreateTariff: () => void;
     onEditTariff: (logicalTariffKey: string, event: React.MouseEvent<HTMLAnchorElement>) => void;
+    onSwitchTariffPrices: (logicalTariffKey: string, target: TariffEditTarget) => void;
     onCloseForm: (intent?: 'create-cancel') => void;
     onSaveComplete: (logicalTariffKey: string) => void;
     onRestorationComplete: () => void;
@@ -95,6 +98,12 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
               }}
             >
               Save Tariff
+            </button>
+            <button type="button" onClick={() => onSwitchTariffPrices(currentTariffKey, { kind: 'upcoming', versionId: 'version-2' })}>
+              Upcoming prices
+            </button>
+            <button type="button" onClick={() => onSwitchTariffPrices(currentTariffKey, { kind: 'new' })}>
+              Add upcoming prices
             </button>
             <button type="button" onClick={() => onCloseForm(tariffFormState.mode === 'create' ? 'create-cancel' : undefined)}>
               Cancel
@@ -550,6 +559,54 @@ describe('App tariff editing', () => {
       expect(mockScrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
       expect(screen.getByRole('link', { name: 'Open tariff Ionity Lidl Plus' })).toHaveFocus();
     });
+  });
+
+  it('returns to the list, not to other prices, after switching between prices', async () => {
+    // Arrange: Open the editor from the list.
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Tariffs' }));
+    await user.click(screen.getByRole('link', { name: 'Open tariff Ionity Lidl' }));
+    const { length, state } = window.history;
+
+    // Act: Open upcoming prices, then the form for new ones.
+    await user.click(screen.getByRole('button', { name: 'Upcoming prices' }));
+    const upcomingHash = window.location.hash;
+    await user.click(screen.getByRole('button', { name: 'Add upcoming prices' }));
+
+    // Assert: The address follows, but the history entry stays the same one.
+    expect(upcomingHash).toBe('#tariffs/edit/provider-1%3A%3Alidl/scheduled/version-2');
+    expect(window.location.hash).toBe('#tariffs/edit/provider-1%3A%3Alidl/new');
+    expect(window.history.length).toBe(length);
+    expect(window.history.state).toEqual(state);
+
+    // Act: Close the editor.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert: One step back is the list, with focus on the tariff.
+    await waitFor(() => expect(window.location.hash).toBe('#tariffs'));
+    expect(screen.queryByRole('heading', { name: 'Edit Tariff' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open tariff Ionity Lidl' })).toHaveFocus();
+  });
+
+  it('goes back to the renamed tariff in the list instead of its old address', async () => {
+    // Arrange: Save a rename from the editor.
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Tariffs' }));
+    await user.click(screen.getByRole('link', { name: 'Open tariff Ionity Lidl' }));
+    await user.click(screen.getByRole('button', { name: 'Save Tariff' }));
+    screen.getByRole('link', { name: 'Open tariff Ionity Lidl Plus' }).blur();
+
+    // Act: Go back in the browser.
+    const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+    act(() => { window.history.back(); });
+    await act(async () => { await popped; });
+
+    // Assert: The earlier list entry opens and focuses the tariff under its new name.
+    expect(window.location.hash).toBe('#tariffs');
+    expect(screen.queryByRole('heading', { name: 'Edit Tariff' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Open tariff Ionity Lidl Plus' })).toHaveFocus());
   });
 
   it('closes an editor and clears pending tariff restoration when the user leaves the Tariffs tab', async () => {

@@ -12,17 +12,13 @@ import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
 import type { TariffChange } from '../model/tariffChanges';
 import { DuplicateProviderNameError } from '../services/providerService';
+import type { TariffVersionEditorProps } from './TariffVersionEditor';
 
-let mockedTariffEditIntent: 'update_current' | 'create_successor' = 'update_current';
 let mockedCreatePlanOverrides: Partial<ChargingPlan> = {};
 let mockedStagedProvider: { id: string; name: string } | undefined;
 let replaceSubmitDuringAsyncOpen = false;
 let useInitialValuesForCreateSubmission = false;
-let latestTariffFormProps: {
-  mode?: 'create' | 'edit';
-  initialValues?: Partial<ChargingPlan>;
-  isDirectlyFollowed?: boolean;
-} | null = null;
+let latestInitialValues: Partial<ChargingPlan> | undefined;
 
 vi.mock('../hooks/useChargingPlans');
 vi.mock('../hooks/useProviders');
@@ -31,17 +27,11 @@ vi.mock('../../auth');
 vi.mock('./TariffForm', () => ({
   TariffForm: (props: unknown) => {
     const resolved = props as {
-      mode?: 'create' | 'edit';
       initialValues?: Partial<ChargingPlan>;
-      isDirectlyFollowed?: boolean;
       onCancel?: () => void;
       onSubmit?: (submission: unknown) => Promise<void>;
     };
-    latestTariffFormProps = {
-      mode: resolved.mode,
-      initialValues: resolved.initialValues,
-      isDirectlyFollowed: resolved.isDirectlyFollowed,
-    };
+    latestInitialValues = resolved.initialValues;
     const [error, setError] = useState<string | null>(null);
     const [submitVersion, setSubmitVersion] = useState(0);
 
@@ -50,39 +40,8 @@ vi.mock('./TariffForm', () => ({
         setSubmitVersion((version) => version + 1);
       }
       try {
-        if (resolved.mode === 'edit') {
-          await resolved.onSubmit?.({
-            intent: mockedTariffEditIntent,
-            plan: buildPlan({
-              id: mockedTariffEditIntent === 'update_current'
-                ? resolved.initialValues?.id ?? 'baseline'
-                : 'successor-created',
-              user_id: resolved.initialValues?.user_id ?? 'user-1',
-              provider_id: resolved.initialValues?.provider_id ?? 'p1',
-              name: 'Renamed Tariff',
-              valid_from: mockedTariffEditIntent === 'update_current'
-                ? resolved.initialValues?.valid_from ?? utc('2026-01-01')
-                : utc('2026-08-15'),
-              valid_to: resolved.initialValues?.valid_to ?? null,
-              ac_price_per_kwh: 31,
-              dc_price_per_kwh: 51,
-              roaming_ac_price_per_kwh: 61,
-              roaming_dc_price_per_kwh: 71,
-              monthly_base_fee: 299,
-              session_fee: 99,
-              affiliation: 'Family',
-              notes: 'Updated note',
-            }),
-            logicalIdentity: {
-              providerId: resolved.initialValues?.provider_id ?? 'p1',
-              name: resolved.initialValues?.name ?? 'Lidl',
-            },
-            originalValidFrom: resolved.initialValues?.valid_from ?? utc('2026-01-01'),
-          });
-        } else {
           const initialValues = useInitialValuesForCreateSubmission ? resolved.initialValues : undefined;
           const submission = {
-            intent: 'create',
             plan: buildPlan({
               id: initialValues ? 'cloned-created-plan' : 'created-plan',
               user_id: '',
@@ -102,7 +61,6 @@ vi.mock('./TariffForm', () => ({
             ...(mockedStagedProvider ? { stagedProvider: mockedStagedProvider } : {}),
           } as const;
           await resolved.onSubmit?.(submission);
-        }
       } catch (submissionError) {
         setError(submissionError instanceof Error ? submissionError.message : 'Failed');
       }
@@ -111,7 +69,6 @@ vi.mock('./TariffForm', () => ({
     return (
       <div>
         Tariff Form
-        {resolved.mode ? `:${resolved.mode}` : ''}
         {resolved.initialValues?.name ? `:${resolved.initialValues.name}` : ''}
         {error && <div role="alert">{error}</div>}
         <button key={submitVersion} type="submit" onClick={handleSubmit}>Submit</button>
@@ -119,6 +76,14 @@ vi.mock('./TariffForm', () => ({
       </div>
     );
   },
+}));
+vi.mock('./TariffVersionEditor', () => ({
+  TariffVersionEditor: ({ opened, tariffLabel, onCancel }: TariffVersionEditorProps) => (
+    <div>
+      Tariff Editor:{opened.kind}:{opened.version.id}:{tariffLabel}
+      <button type="button" onClick={onCancel}>Cancel</button>
+    </div>
+  ),
 }));
 vi.mock('./TemporaryPromotionForm', () => ({
   TemporaryPromotionForm: (props: unknown) => {
@@ -230,7 +195,7 @@ const renderTariffList = (
     onCreateTariff={props.onCreateTariff ?? vi.fn()}
     getTariffEditHref={props.getTariffEditHref ?? ((key) => `#tariffs/edit/${encodeURIComponent(key)}`)}
     onEditTariff={props.onEditTariff ?? vi.fn()}
-    onEditScheduledTariff={props.onEditScheduledTariff ?? vi.fn()}
+    onSwitchTariffPrices={props.onSwitchTariffPrices ?? vi.fn()}
     tariffLocationHydration={props.tariffLocationHydration ?? {
       providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
     }}
@@ -252,7 +217,7 @@ const tariffListElement = (
     onCreateTariff={props.onCreateTariff ?? vi.fn()}
     getTariffEditHref={props.getTariffEditHref ?? ((key) => `#tariffs/edit/${encodeURIComponent(key)}`)}
     onEditTariff={props.onEditTariff ?? vi.fn()}
-    onEditScheduledTariff={props.onEditScheduledTariff ?? vi.fn()}
+    onSwitchTariffPrices={props.onSwitchTariffPrices ?? vi.fn()}
     tariffLocationHydration={props.tariffLocationHydration ?? {
       providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
     }}
@@ -274,7 +239,7 @@ function TariffListCreateHarness(): React.ReactElement {
       onCreateTariff={() => setTariffFormState({ mode: 'create' })}
       getTariffEditHref={(key) => `#tariffs/edit/${encodeURIComponent(key)}`}
       onEditTariff={vi.fn()}
-      onEditScheduledTariff={vi.fn()}
+      onSwitchTariffPrices={vi.fn()}
       tariffLocationHydration={{ providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn() }}
       onCloseForm={() => setTariffFormState({ mode: 'closed' })}
       onSaveComplete={vi.fn()}
@@ -298,12 +263,11 @@ async function openMenuAndChoose(label: string): Promise<void> {
 describe('TariffList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockedTariffEditIntent = 'update_current';
     mockedCreatePlanOverrides = {};
     mockedStagedProvider = undefined;
     replaceSubmitDuringAsyncOpen = false;
     useInitialValuesForCreateSubmission = false;
-    latestTariffFormProps = null;
+    latestInitialValues = undefined;
     vi.mocked(useUtcToday).mockReturnValue(utc('2026-08-16'));
     vi.stubGlobal('scrollTo', vi.fn());
     vi.mocked(useProviders).mockReturnValue({
@@ -728,12 +692,12 @@ describe('TariffList', () => {
   });
 
   it('hides the list while app-owned edit form is visible', () => {
-    // Arrange: Render TariffList with tariffFormState { mode: "edit", logicalTariffKey: "p1::lidl" }.
+    // Arrange: Render TariffList with the edit form open.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
-    renderTariffList({ tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' } });
+    renderTariffList({ tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'default' } } });
 
-    // Assert: "Edit Tariff" is visible and the tariff card is not visible.
-    expect(screen.getByText(/tariff form:edit:lidl/i)).toBeInTheDocument();
+    // Assert: The editor shows the current prices and the tariff card is not visible.
+    expect(screen.getByText('Tariff Editor:current:baseline:Ionity · Lidl')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /open tariff ionity lidl/i })).not.toBeInTheDocument();
   });
 
@@ -762,93 +726,6 @@ describe('TariffList', () => {
 
     // Assert: The form owns the focused surface, so no list create action remains available.
     expect(screen.queryByRole('button', { name: 'Add tariff' })).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['starts where the current version ends', utc('2026-08-15'), true],
-    ['starts after a gap', utc('2026-08-01'), false],
-  ])('tells the edit form whether the next version %s', (_case, currentEnd, expected) => {
-    // Arrange: End the current version relative to the 15 August successor.
-    const [baseline, successor] = buildLogicalTariff().versions;
-    const current = { ...baseline, valid_to: currentEnd };
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      logicalTariffs: [buildLogicalTariff({ versions: [current, successor], currentVersion: current })],
-    }));
-
-    // Act: Open the current-price editor.
-    renderTariffList({ tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' } });
-
-    // Assert: Only a directly following version fixes the end date.
-    expect(latestTariffFormProps?.isDirectlyFollowed).toBe(expected);
-  });
-
-  it('sends the edit-current change when edit submit keeps valid from unchanged', async () => {
-    // Arrange: Render edit mode with a mocked TariffForm submission intent "update_current".
-    const changeTariff = vi.fn();
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
-    renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
-      onSaveComplete: vi.fn(),
-    });
-
-    // Act: Submit the mocked edit form.
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
-
-    // Assert: The change names the edited version and carries every submitted field.
-    expect(changeTariff).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'edit-current',
-        tariff: expect.objectContaining({ userId: 'user-1', providerId: 'p1', name: 'Lidl' }),
-        versionId: 'baseline',
-        validTo: utc('2026-08-15'),
-        name: 'Renamed Tariff',
-        affiliation: 'Family',
-        notes: 'Updated note',
-        prices: {
-          ac_price_per_kwh: 31,
-          dc_price_per_kwh: 51,
-          roaming_ac_price_per_kwh: 61,
-          roaming_dc_price_per_kwh: 71,
-          monthly_base_fee: 299,
-          session_fee: 99,
-        },
-      }),
-    );
-  });
-
-  it('sends the add-version change when edit submit changes valid from', async () => {
-    // Arrange: Render edit mode with a mocked TariffForm submission intent "create_successor".
-    mockedTariffEditIntent = 'create_successor';
-    const changeTariff = vi.fn();
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
-    renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
-      onSaveComplete: vi.fn(),
-    });
-
-    // Act: Submit the mocked edit form.
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
-
-    // Assert: The change starts on the submitted day and carries every submitted field.
-    expect(changeTariff).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'add-version',
-        tariff: expect.objectContaining({ userId: 'user-1', providerId: 'p1', name: 'Lidl' }),
-        validFrom: utc('2026-08-15'),
-        validTo: utc('2026-08-15'),
-        name: 'Renamed Tariff',
-        affiliation: 'Family',
-        notes: 'Updated note',
-        prices: {
-          ac_price_per_kwh: 31,
-          dc_price_per_kwh: 51,
-          roaming_ac_price_per_kwh: 61,
-          roaming_dc_price_per_kwh: 71,
-          monthly_base_fee: 299,
-          session_fee: 99,
-        },
-      }),
-    );
   });
 
   it('keeps current, scheduled, and ending-today tariffs in the main overview while retired tariffs are collapsed', async () => {
@@ -1271,7 +1148,7 @@ describe('TariffList', () => {
     const onCloseForm = vi.fn();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [] }));
     renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing', target: { kind: 'default' } },
       onCloseForm,
     });
 
@@ -1287,7 +1164,7 @@ describe('TariffList', () => {
     // Arrange: Resolve an absent target while the provider cache is not settled.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [] }));
     renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing', target: { kind: 'default' } },
       tariffLocationHydration: {
           providers: { status: 'loading' },
           chargingPlans: { status: 'ready' },
@@ -1305,7 +1182,7 @@ describe('TariffList', () => {
     const onRetry = vi.fn();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [] }));
     renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::missing', target: { kind: 'default' } },
       tariffLocationHydration: {
         providers: { status: 'failed', failureKind: 'network' },
         chargingPlans: { status: 'ready' },
@@ -1334,18 +1211,18 @@ describe('TariffList', () => {
     });
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [currentTariff] }));
     const { rerender } = render(tariffListElement({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'default' } },
     }));
-    expect(screen.getByText(/tariff form:edit:lidl/i)).toBeInTheDocument();
+    expect(screen.getByText('Tariff Editor:current:baseline:Ionity · Lidl')).toBeInTheDocument();
 
     // Act: Simulate the live-query lifecycle update after retirement.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [retiredTariff] }));
     rerender(tariffListElement({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'default' } },
     }));
 
     // Assert: A retired target loses its writable form immediately.
-    expect(screen.queryByText(/tariff form:edit:lidl/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tariff editor/i)).not.toBeInTheDocument();
     expect(screen.getByText(/tariff is no longer available/i)).toBeInTheDocument();
   });
 
@@ -1391,18 +1268,15 @@ describe('TariffList', () => {
     await user.click(screen.getByRole('button', { name: /create new from retired/i }));
 
     // Assert: Only safe display and pricing fields are passed to the ordinary create form.
-    expect(latestTariffFormProps).toEqual({
-      mode: 'create',
-      initialValues: {
-        provider_id: 'p1',
-        name: 'Retired Tariff',
-        ac_price_per_kwh: 47,
-        roaming_dc_price_per_kwh: 89,
-        monthly_base_fee: 599,
-        session_fee: 99,
-        affiliation: 'Family',
-        notes: 'Grandfathered plan',
-      },
+    expect(latestInitialValues).toEqual({
+      provider_id: 'p1',
+      name: 'Retired Tariff',
+      ac_price_per_kwh: 47,
+      roaming_dc_price_per_kwh: 89,
+      monthly_base_fee: 599,
+      session_fee: 99,
+      affiliation: 'Family',
+      notes: 'Grandfathered plan',
     });
   });
 
@@ -1432,14 +1306,14 @@ describe('TariffList', () => {
     expect(screen.getByRole('region', { name: /retired tariffs/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /create new from retired/i })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: /add tariff/i }));
-    expect(latestTariffFormProps).toEqual({ mode: 'create', initialValues: undefined });
+    expect(latestInitialValues).toBeUndefined();
 
     // Act: Simulate an externally opened mobile create state after leaving the clone workflow.
     unmount();
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
     // Assert: Shell-owned creation is clean too.
-    expect(latestTariffFormProps).toEqual({ mode: 'create', initialValues: undefined });
+    expect(latestInitialValues).toBeUndefined();
   });
 
   it('keeps cloned paid-tariff saves on the ordinary create and forward-switch paths', async () => {
@@ -1488,7 +1362,7 @@ describe('TariffList', () => {
     render(<TariffListCreateHarness />);
     await user.click(screen.getByRole('button', { name: /retired tariffs \(1\)/i }));
     await user.click(screen.getByRole('button', { name: /create new from retired/i }));
-    expect(latestTariffFormProps?.initialValues).toEqual(expect.objectContaining({
+    expect(latestInitialValues).toEqual(expect.objectContaining({
       provider_id: 'p1', name: 'Retired Tariff', ac_price_per_kwh: 47, monthly_base_fee: 499,
     }));
     await user.click(screen.getByRole('button', { name: 'Submit' }));
@@ -1621,7 +1495,7 @@ describe('TariffList', () => {
 
     // Assert: The typed domain error reaches the mounted form without a second attempt.
     expect(await screen.findByRole('alert')).toHaveTextContent('Provider name already exists');
-    expect(screen.getByText(/tariff form:create/i)).toBeInTheDocument();
+    expect(screen.getByText(/tariff form/i)).toBeInTheDocument();
     expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
@@ -1730,7 +1604,7 @@ describe('TariffList', () => {
 
     // Assert: The form remains available and no additional write occurs.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText(/tariff form:create/i)).toBeInTheDocument();
+    expect(screen.getByText(/tariff form/i)).toBeInTheDocument();
     expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
@@ -1829,11 +1703,11 @@ describe('TariffList', () => {
       : { status };
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [retired] }));
     renderTariffList({
-      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl' },
+      tariffFormState: { mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'default' } },
       tariffLocationHydration: { providers: hydration, chargingPlans: hydration, onRetry: vi.fn() },
     });
     expect(screen.getByText(/tariff is no longer available/i)).toBeInTheDocument();
     expect(screen.queryByText(/temporarily unavailable/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/tariff form:edit/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tariff editor/i)).not.toBeInTheDocument();
   });
 });

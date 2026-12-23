@@ -1,3 +1,4 @@
+import { createRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatePicker } from './DatePicker';
@@ -687,5 +688,22 @@ describe('DatePicker', () => {
     // Assert: Unmount also releases viewport listeners and the active observer.
     expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function), true);
     expect(disconnect.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('describes the trigger with its hint and error and lets a form focus it', () => {
+    // Arrange: Keep the handle that a form uses to focus its first invalid field.
+    const ref = createRef<HTMLButtonElement>();
+    render(
+      <DatePicker ref={ref} label="Valid From" value="" onChange={vi.fn()} description="Choose a date after today." error="Choose a start date." />,
+    );
+
+    // Act: Focus the field through the handle.
+    act(() => ref.current?.focus());
+
+    // Assert: The trigger has focus and announces both texts.
+    const trigger = screen.getByRole('button', { name: /valid from/i });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAccessibleDescription(/choose a date after today\./i);
+    expect(trigger).toHaveAccessibleDescription(/choose a start date\./i);
   });
 });
