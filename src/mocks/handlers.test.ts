@@ -104,4 +104,36 @@ describe('mock Supabase handlers', () => {
       server.close()
     }
   })
+
+  it('signs the seeded mock session out and in again', async () => {
+    // Arrange: Reject any request the handlers do not answer.
+    vi.doMock('../infra/mocks', () => ({
+      isMockMode: () => true,
+      MOCK_SUPABASE_URL: 'https://mock.supabase.test',
+    }))
+    const { handlers } = await import('./handlers')
+    const server = setupServer(...handlers)
+    server.listen({ onUnhandledRequest: 'error' })
+    const client = createClient('https://mock.supabase.test', 'mock-key', {
+      auth: { autoRefreshToken: false, persistSession: false },
+    })
+
+    try {
+      await client.auth.setSession(MOCK_AUTH_CREDENTIALS)
+
+      // Act
+      const signedOut = await client.auth.signOut()
+      const afterSignOut = await client.auth.getUser()
+      const signedIn = await client.auth.setSession(MOCK_AUTH_CREDENTIALS)
+      const afterSignIn = await client.auth.getUser()
+
+      // Assert
+      expect(signedOut.error).toBeNull()
+      expect(afterSignOut.data.user).toBeNull()
+      expect(signedIn.error).toBeNull()
+      expect(afterSignIn.data.user).toMatchObject({ id: 'mock-user-id' })
+    } finally {
+      server.close()
+    }
+  })
 })

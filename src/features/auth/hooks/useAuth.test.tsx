@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AuthError } from '@supabase/supabase-js';
@@ -201,22 +201,88 @@ describe('useAuth', () => {
       .toBeLessThan(mockClearLocalUserData.mock.invocationCallOrder[0]);
   });
 
-  it('returns successful no-op auth actions in mock mode', async () => {
-    // Arrange: Enable mock mode where no remote auth request should occur.
+  it('signs the mock user out after clearing local data', async () => {
+    // Arrange: Mock mode starts signed in.
     mockIsMockMode.mockReturnValue(true);
-
-    // Act: Render hook and call both actions.
     const { result } = renderHook(() => useAuth(), { wrapper });
-    const signInResponse = await result.current.signIn('tester@local.dev', 'ignored');
-    const signOutResponse = await result.current.signOut();
+    expect(result.current.user).toMatchObject({ id: 'mock-user-id' });
 
-    // Assert: Mock mode resolves cleanly without Supabase calls.
-    expect(signInResponse.error).toBeNull();
-    expect(signOutResponse.error).toBeNull();
-    expect(mockSignInWithPassword).not.toHaveBeenCalled();
-    expect(mockSignOut).not.toHaveBeenCalled();
+    // Act
+    const response = await act(() => result.current.signOut());
+
+    // Assert: Neither React nor the shared client keeps the mock identity.
+    expect(response.error).toBeNull();
+    expect(result.current.user).toBeNull();
+    expect(result.current.session).toBeNull();
+    expect(result.current.loading).toBe(false);
     expect(mockDisposeActiveSyncRuntime).toHaveBeenCalledTimes(1);
     expect(mockClearLocalUserData).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockClearLocalUserData.mock.invocationCallOrder[0])
+      .toBeLessThan(mockSignOut.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps the mock user signed in when clearing local data fails', async () => {
+    // Arrange
+    mockIsMockMode.mockReturnValue(true);
+    mockClearLocalUserData.mockRejectedValue(new Error('Clearing failed'));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    // Act
+    const response = await act(() => result.current.signOut());
+
+    // Assert: The identity stays in React and in the shared client.
+    expect(response.error?.message).toBe('Clearing failed');
+    expect(result.current.user).toMatchObject({ id: 'mock-user-id' });
+    expect(result.current.session).not.toBeNull();
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('restores the client identity before signing the mock user in again', async () => {
+    // Arrange: Sign out, then hold the client session so its order is observable.
+    mockIsMockMode.mockReturnValue(true);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await act(() => result.current.signOut());
+    mockSetSession.mockClear();
+    let resolveSetSession: ((value: { error: null }) => void) | undefined;
+    mockSetSession.mockImplementation(() => new Promise((resolve) => {
+      resolveSetSession = resolve;
+    }));
+
+    // Act: Submit any credentials, then let the client accept the session.
+    let signIn: ReturnType<typeof result.current.signIn> | undefined;
+    await act(async () => {
+      signIn = result.current.signIn('anyone@example.com', 'any-password');
+    });
+    const userBeforeClientSession = result.current.user;
+    await act(async () => {
+      resolveSetSession?.({ error: null });
+      await signIn;
+    });
+
+    // Assert: Sync starts from the React user, so the client must come first.
+    expect(mockSetSession).toHaveBeenCalledTimes(1);
+    expect(userBeforeClientSession).toBeNull();
+    expect((await signIn)?.error).toBeNull();
+    expect(result.current.user).toMatchObject({ id: 'mock-user-id' });
+    expect(result.current.session).toMatchObject({ refresh_token: 'mock-refresh-token' });
+    expect(mockSignInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it('stays signed out when the client rejects the mock session', async () => {
+    // Arrange
+    mockIsMockMode.mockReturnValue(true);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await act(() => result.current.signOut());
+    const authError = { message: 'Invalid mock session' } as AuthError;
+    mockSetSession.mockResolvedValue({ error: authError });
+
+    // Act
+    const response = await act(() => result.current.signIn('anyone@example.com', 'any-password'));
+
+    // Assert
+    expect(response.error).toBe(authError);
+    expect(result.current.user).toBeNull();
   });
 
   it('seeds the Supabase client identity in mock mode for security rechecks', async () => {

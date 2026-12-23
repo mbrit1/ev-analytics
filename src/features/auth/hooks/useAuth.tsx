@@ -14,9 +14,9 @@ interface AuthContextType {
   session: Session | null;
   /** True while the initial Supabase session lookup is still unresolved. */
   loading: boolean;
-  /** Signs a user in via email/password or resolves immediately in mock mode. */
+  /** Signs a user in via email/password; mock mode accepts any credentials. */
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
-  /** Signs the current user out or resolves immediately in mock mode. */
+  /** Signs the current user out and clears their local data. */
   signOut: () => Promise<{ error: AuthError | null }>;
 }
 
@@ -53,7 +53,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(!isMockMode());
 
   const signIn = async (email: string, password: string): Promise<{ error: AuthError | null }> => {
-    if (isMockMode()) {
+    if (import.meta.env.DEV && isMockMode()) {
+      // Setting the user starts sync work that relies on the client's identity.
+      const { error } = await supabase.auth.setSession(MOCK_AUTH_CREDENTIALS);
+      if (error) {
+        return { error };
+      }
+      setSession(MOCK_AUTH_SESSION);
+      setUser(MOCK_AUTH_USER);
       return { error: null };
     }
 
@@ -66,6 +73,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         await disposeActiveSyncRuntime();
         await clearLocalUserData();
+        // Last, so a failed cleanup leaves the mock user signed in everywhere.
+        const { error } = await supabase.auth.signOut();
+        if (error) {
+          return { error };
+        }
+        setSession(null);
+        setUser(null);
         return { error: null };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to clear local user data during sign-out';
