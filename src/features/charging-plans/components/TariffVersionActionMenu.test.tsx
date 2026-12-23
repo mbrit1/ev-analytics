@@ -84,34 +84,6 @@ describe('TariffVersionActionMenu', () => {
     ]);
   });
 
-  it('leads with one dated edit per scheduled version and dispatches the chosen version', async () => {
-    // Arrange: Offer two future versions so choosing by position alone would be ambiguous.
-    const onEditScheduled = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <TariffVersionActionMenu
-        label="Ionity Lidl"
-        displayIdentity="Ionity"
-        scheduledEdits={[
-          { versionId: 'promo', startLabel: '01 Dec 2026' },
-          { versionId: 'regular', startLabel: '01 Jan 2027' },
-        ]}
-        onEditScheduled={onEditScheduled}
-        onPromotion={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-    );
-
-    // Act: Open the actions and choose the later version.
-    await user.click(screen.getByRole('button', { name: /tariff actions for ionity lidl/i }));
-    const firstEdit = screen.getByRole('button', { name: 'Edit scheduled tariff · 01 Dec 2026' });
-    expect(firstEdit).toHaveFocus();
-    await user.click(screen.getByRole('button', { name: 'Edit scheduled tariff · 01 Jan 2027' }));
-
-    // Assert: The exact version identity reaches the consumer once.
-    expect(onEditScheduled).toHaveBeenCalledExactlyOnceWith('regular');
-  });
-
   it.each([
     [{ width: 767, pointer: 'fine', hover: 'hover' }, 'sheet'],
     [{ width: 768, pointer: 'fine', hover: 'hover' }, 'menu'],

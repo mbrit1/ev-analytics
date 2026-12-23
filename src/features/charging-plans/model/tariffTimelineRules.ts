@@ -138,6 +138,41 @@ export function findFollowingVersion(
   return sortPlansByStartDate(versions).find((other) => other.valid_from.getTime() > version.valid_from.getTime());
 }
 
+/**
+ * Whether the tariff can be renamed from this version: from its current prices, or
+ * from its first upcoming ones while no prices apply.
+ */
+export function isNamingVersion(versions: readonly ChargingPlan[], versionId: string, today: Date): boolean {
+  const naming = resolveEffectivePlanForDate([...versions], today)
+    ?? sortPlansByStartDate(versions).find((version) => version.valid_from.getTime() > today.getTime());
+
+  return naming?.id === versionId;
+}
+
+/** Days on which new prices can start. Both ends are included. */
+export interface NewVersionStartRange {
+  first: Date;
+  /** The last day of the tariff, or null when it has no end. */
+  last: Date | null;
+}
+
+/**
+ * Finds the days on which prices can be added after the last version: after today,
+ * after that version starts and while it applies. Returns null when no day is left.
+ */
+export function getNewVersionStartRange(versions: readonly ChargingPlan[], today: Date): NewVersionStartRange | null {
+  const lastVersion = sortPlansByStartDate(versions).at(-1);
+
+  if (!lastVersion) {
+    return null;
+  }
+
+  const first = addUtcDays(new Date(Math.max(today.getTime(), lastVersion.valid_from.getTime())), 1);
+  const last = lastVersion.valid_to ? addUtcDays(lastVersion.valid_to, -1) : null;
+
+  return last && last.getTime() < first.getTime() ? null : { first, last };
+}
+
 function findOverlap(versions: readonly ChargingPlan[]): [ChargingPlan, ChargingPlan] | null {
   const sorted = sortPlansByStartDate(versions);
 

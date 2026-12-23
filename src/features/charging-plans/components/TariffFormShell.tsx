@@ -12,6 +12,8 @@ export interface TariffFormShellProps {
   submitLabel: string;
   submitDisabled?: boolean;
   submitError?: string;
+  /** Links to other forms of the same tariff, placed between the title and the form. */
+  navigation?: ReactNode;
   children: ReactNode;
 }
 
@@ -25,19 +27,22 @@ export function TariffFormShell({
   submitLabel,
   submitDisabled = false,
   submitError,
+  navigation,
   children,
 }: TariffFormShellProps): React.ReactElement {
   return (
-    <Slab>
+    // The padding follows the text size only while the narrow screen has room for it.
+    <Slab padding="none" className="p-[min(2rem,8.5vw)]">
       <div className="flex items-center justify-between mb-8">
-        <div className="flex flex-col">
+        <div className="flex min-w-0 flex-col wrap-break-word">
           <h2 className="text-2xl font-bold text-primary">{title}</h2>
-          <p className="text-sm text-secondary mt-1">{description}</p>
+          <p className="text-sm text-slab-secondary mt-1">{description}</p>
         </div>
-        <button type="button" onClick={onCancel} aria-label="Cancel" className="p-2 text-slab-secondary hover:text-primary rounded-full hover:bg-secondary/10 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
+        <button type="button" onClick={onCancel} aria-label="Cancel" className="shrink-0 p-2 text-slab-secondary hover:text-primary rounded-full hover:bg-secondary/10 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
           <X className="w-6 h-6" />
         </button>
       </div>
+      {navigation}
       <form onSubmit={onSubmit} className="space-y-8" noValidate>
         {submitError && (
           <p role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>

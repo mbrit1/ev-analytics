@@ -7,7 +7,7 @@ import {
   resolveEffectivePlanForDate,
 } from './logicalTariffs';
 import { TariffChangeRefusedError } from './tariffChangeRefusal';
-import { assertValidVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
+import { assertValidVersion, isNamingVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
 
 /*
  * What each kind of tariff change means: the versions it writes and the mistakes
@@ -59,24 +59,22 @@ export interface EditCurrentChange extends TariffVersionDetails {
 }
 
 /**
- * Edits prices that have not started yet. Name and dates stay fixed: renaming one
- * version would split it from its tariff, and moving it would open a gap or overlap.
+ * Edits prices that have not started yet. Dates stay fixed, because moving them would
+ * open a gap or overlap. A new name applies to all versions of the tariff and is only
+ * accepted for the version that `isNamingVersion` picks.
  */
 export interface EditUpcomingChange extends TariffVersionDetails {
   kind: 'edit-upcoming';
   tariff: OpenedTariff;
   versionId: string;
+  name: string;
 }
 
-/**
- * Adds prices that replace the ones applying on their first day. A missing
- * affiliation or note is taken over from the replaced version.
- */
+/** Adds upcoming prices, which end the ones applying on their first day. */
 export interface AddVersionChange extends TariffVersionDetails {
   kind: 'add-version';
   tariff: OpenedTariff;
-  /** Name of the new version; another name continues the prices as another tariff. */
-  name: string;
+  /** First day of the new prices, which must be after today. */
   validFrom: Date;
   /** First day after the version, or null for no end. */
   validTo: Date | null;
@@ -203,16 +201,25 @@ function findReplacedVersion(versions: readonly ChargingPlan[], start: Date): Ch
   return replaced;
 }
 
-function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
-  const current = findVersion(versions, change.versionId);
-  const name = change.name.trim();
-
+/** Saves one edited version and gives all versions of the tariff the same name. */
+function renameAll(versions: readonly ChargingPlan[], edited: ChargingPlan, name: string, now: Date): TariffVersionWrite[] {
   return versions.map((version) => ({
     action: 'UPDATE',
-    plan: version.id === current.id
-      ? { ...editVersion(version, change, now), name, valid_to: change.validTo }
-      : { ...version, name, updated_at: now },
+    plan: { ...(version.id === edited.id ? edited : version), name, updated_at: now },
   }));
+}
+
+function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const current = findVersion(versions, change.versionId);
+
+  if (current.valid_to && current.valid_to.getTime() <= startOfUtcDay(now).getTime()) {
+    throw new TariffChangeRefusedError(
+      'dates',
+      'These prices have ended. Return to the tariff list and edit the current tariff instead.',
+    );
+  }
+
+  return renameAll(versions, { ...editVersion(current, change, now), valid_to: change.validTo }, change.name.trim(), now);
 }
 
 function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
@@ -225,30 +232,38 @@ function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChang
     );
   }
 
-  return [{ action: 'UPDATE', plan: editVersion(upcoming, change, now) }];
-}
+  const edited = editVersion(upcoming, change, now);
+  const name = change.name.trim();
 
-/** Explains why a version cannot start on an occupied date and what to do instead. */
-function buildOccupiedStartError(existing: ChargingPlan, now: Date): TariffChangeRefusedError {
-  const start = formatLongDisplayDate(existing.valid_from);
+  if (name === upcoming.name.trim()) {
+    return [{ action: 'UPDATE', plan: edited }];
+  }
 
-  return new TariffChangeRefusedError(
-    'dates',
-    existing.valid_from.getTime() > startOfUtcDay(now).getTime()
-      ? `A tariff update is already scheduled for ${start}. To change it, choose “Edit scheduled tariff” from the tariff’s actions menu, or pick a later start date.`
-      : `A tariff version already starts on ${start}. Pick a later start date.`,
-  );
+  if (!isNamingVersion(versions, upcoming.id, startOfUtcDay(now))) {
+    throw new TariffChangeRefusedError(
+      'name',
+      'The tariff can only be renamed from its current prices, or from its first upcoming prices if it has no current ones.',
+    );
+  }
+
+  return renameAll(versions, edited, name, now);
 }
 
 function addVersion(change: AddVersionChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
-  const replaced = findReplacedVersion(versions, change.validFrom);
-  const occupant = change.validFrom.getTime() <= replaced.valid_from.getTime()
-    ? replaced
-    : versions.find((version) => version.valid_from.getTime() >= change.validFrom.getTime());
+  if (change.validFrom.getTime() <= startOfUtcDay(now).getTime()) {
+    throw new TariffChangeRefusedError('dates', 'New prices must start after today. Pick a later start date.');
+  }
+
+  const occupant = versions.find((version) => version.valid_from.getTime() >= change.validFrom.getTime());
 
   if (occupant) {
-    throw buildOccupiedStartError(occupant, now);
+    throw new TariffChangeRefusedError(
+      'dates',
+      `Other prices already start on ${formatLongDisplayDate(occupant.valid_from)}. Edit those prices, or pick a later start date.`,
+    );
   }
+
+  const replaced = findReplacedVersion(versions, change.validFrom);
 
   return [
     { action: 'UPDATE', plan: { ...replaced, valid_to: change.validFrom, updated_at: now } },
@@ -256,11 +271,10 @@ function addVersion(change: AddVersionChange, { now, versions }: TariffChangeCon
       action: 'INSERT',
       plan: buildVersionFrom(replaced, {
         ...toPriceFields(change.prices),
-        name: change.name,
         valid_from: change.validFrom,
         valid_to: change.validTo,
-        affiliation: change.affiliation ?? replaced.affiliation,
-        notes: change.notes ?? replaced.notes,
+        affiliation: change.affiliation,
+        notes: change.notes,
       }, now),
     },
   ];

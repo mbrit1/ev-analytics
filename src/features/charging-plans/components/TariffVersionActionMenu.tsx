@@ -8,15 +8,9 @@ type HoverCapability = 'hover' | 'none' | 'unavailable' | 'ambiguous';
 
 /** A feature-owned exceptional tariff action and its visual group. */
 export interface TariffActionDescriptor {
-  id: 'promotion' | 'retire' | 'delete' | `edit-scheduled:${string}`;
+  id: 'promotion' | 'retire' | 'delete';
   group: 'primary' | 'separated' | 'danger';
   label: string;
-}
-
-/** One future version offered for direct editing. */
-export interface ScheduledTariffEditOption {
-  versionId: string;
-  startLabel: string;
 }
 
 /** Input capability snapshot used by the responsive Tariffs action policy. */
@@ -30,17 +24,10 @@ export interface TariffActionCapabilitySnapshot {
 // eslint-disable-next-line react-refresh/only-export-components -- Task 10 specifies this feature policy beside its consumer.
 export function getTariffActionDescriptors({
   canRetire,
-  scheduledEdits = [],
 }: {
   canRetire: boolean;
-  scheduledEdits?: readonly ScheduledTariffEditOption[];
 }): readonly TariffActionDescriptor[] {
   return [
-    ...scheduledEdits.map(({ versionId, startLabel }): TariffActionDescriptor => ({
-      id: `edit-scheduled:${versionId}`,
-      group: 'primary',
-      label: `Edit scheduled tariff · ${startLabel}`,
-    })),
     { id: 'promotion', group: 'primary', label: 'Run temporary promotion' },
     ...(canRetire
       ? [{ id: 'retire', group: 'separated', label: 'Retire tariff' } satisfies TariffActionDescriptor]
@@ -123,8 +110,6 @@ function useTariffActionCapabilities(): TariffActionCapabilitySnapshot {
 interface TariffVersionActionMenuProps {
   label: string;
   displayIdentity: string;
-  scheduledEdits?: readonly ScheduledTariffEditOption[];
-  onEditScheduled?: (versionId: string) => void;
   onRetire?: () => void;
   onPromotion: () => void;
   onDelete: () => void;
@@ -143,8 +128,6 @@ interface InertSnapshot {
 export function TariffVersionActionMenu({
   label,
   displayIdentity,
-  scheduledEdits,
-  onEditScheduled,
   onRetire,
   onPromotion,
   onDelete,
@@ -197,14 +180,12 @@ export function TariffVersionActionMenu({
       restoreTriggerInertTimeoutRef.current = window.setTimeout(restoreTriggerInertState, 0);
     }, 0);
   }, [restoreTriggerInertState]);
-  const actions = useMemo(() => getTariffActionDescriptors({ canRetire: Boolean(onRetire), scheduledEdits }).map((action) => {
+  const actions = useMemo(() => getTariffActionDescriptors({ canRetire: Boolean(onRetire) }).map((action) => {
     const onSelect = action.id === 'promotion'
       ? onPromotion
       : action.id === 'retire'
         ? onRetire ?? (() => undefined)
-        : action.id === 'delete'
-          ? onDelete
-          : () => onEditScheduled?.(action.id.slice('edit-scheduled:'.length));
+        : onDelete;
     return {
       ...action,
       onSelect: action.id === 'retire' || action.id === 'delete'
@@ -215,7 +196,7 @@ export function TariffVersionActionMenu({
         }
         : onSelect,
     };
-  }), [onDelete, onEditScheduled, onPromotion, onRetire, scheduledEdits, suppressTriggerFocusRestore]);
+  }), [onDelete, onPromotion, onRetire, suppressTriggerFocusRestore]);
 
   useEffect(() => {
     if (previousPresentationRef.current !== presentation) {

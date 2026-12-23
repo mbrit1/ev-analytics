@@ -47,9 +47,9 @@ The app shell may compose and lazy-load feature UI. Domain behavior remains insi
 ## Tariffs navigation and overlays
 
 Tariffs owns its hash locations, edit-state restoration, and exceptional-action
-policy. `#tariffs` is the list; `#tariffs/edit/<encoded logical key>` is the
-loadable editor location, and `#tariffs/edit/<encoded logical key>/scheduled/<version ID>`
-opens one future version. The app shell coordinates history and authentication
+policy. `#tariffs` is the list and `#tariffs/edit/<encoded logical key>` the
+loadable editor location. Below it, `/scheduled/<version ID>` opens one future
+version and `/new` the form for new upcoming prices. The app shell coordinates history and authentication
 gates while charging-plans resolves owner-scoped data and supplies native
 anchors, action descriptors, and confirmation callbacks.
 
@@ -57,7 +57,7 @@ Current tariff cards use the shared `EntitySlab` structure with a sibling
 overflow trigger; retired history remains read-only. Tariffs uses the shared
 `PageActionSlab` for its create action. Known providers use the shared
 `TactileMatrix`; its `Provider` radiogroup preserves provider IDs, keyboard and
-pointer selection, required validation, and edit-mode locking while staged new
+pointer selection, and required validation while staged new
 providers retain their separate text-input workflow.
 
 Exceptional actions remain feature-local: below 768 CSS pixels, or whenever
@@ -349,12 +349,17 @@ timer and again when it becomes visible, is restored, or regains focus. Session
 pricing does not use this day: it resolves the version for the date entered on
 the session.
 
-A start date can hold only one version of a logical tariff, so creating a
-successor on an occupied date is rejected. An existing future version is edited
-in place by ID instead. That edit keeps the version's name and validity, leaves
-every other version unchanged, and queues one plan update. It is rejected when
-the version has started. Prices already recorded on charging sessions do not
-change.
+A start date can hold only one version of a logical tariff, so adding
+prices on an occupied date is rejected. An existing future version is edited
+in place by ID instead. That edit keeps the version's validity and is rejected when
+the version has started. New prices must start after the current UTC day and after
+the last version starts, and they store the submitted values as entered, so an
+emptied note or affiliation stays empty. A name belongs to all versions of a
+tariff. It can be changed from the current version or, when none applies, from
+the first upcoming one; one transaction then renames and queues every version.
+Otherwise an edit changes and queues only its own version. Prices that have ended
+cannot be edited. Prices already
+recorded on charging sessions do not change.
 
 Every change the user makes to a tariff timeline goes through one function,
 `changeTariff` in the

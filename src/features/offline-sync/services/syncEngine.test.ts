@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest'
 import {
   clearLocalUserData,
   db,
@@ -2540,6 +2540,9 @@ describe('syncEngine', () => {
 
     await db.charging_plans.bulkAdd(remotePlans)
 
+    // Both changes are entered in May, before the prices they add start.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-21T12:00:00.000Z') })
+    onTestFinished(() => { vi.useRealTimers() })
     await changeTariff({
       kind: 'add-promotion',
       tariff: {
@@ -2560,7 +2563,6 @@ describe('syncEngine', () => {
         name: 'SWM',
         openedVersions: [{ id: 'swm-baseline', updated_at: remotePlans[1].updated_at, valid_from: utc('2026-01-01'), valid_to: null }],
       },
-      name: 'SWM',
       validFrom: utc('2026-07-01'),
       validTo: null,
       affiliation: undefined,

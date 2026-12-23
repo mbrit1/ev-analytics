@@ -50,10 +50,10 @@ const editCurrent = (tariff: OpenedTariff, overrides: { validTo?: Date | null; n
   });
 };
 const editUpcoming = (tariff: OpenedTariff) => (
-  changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'upcoming', ...details })
+  changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'upcoming', name: tariff.name, ...details })
 );
 const addVersion = (tariff: OpenedTariff) => (
-  changeTariff({ kind: 'add-version', tariff, name: tariff.name, validFrom: utc('2026-10-01'), validTo: null, ...details })
+  changeTariff({ kind: 'add-version', tariff, validFrom: utc('2026-10-01'), validTo: null, ...details })
 );
 const addPromotion = (tariff: OpenedTariff) => changeTariff({
   kind: 'add-promotion', tariff, firstDay: utc('2026-09-10'), lastDay: utc('2026-09-20'), prices: details.prices,
@@ -440,10 +440,10 @@ describe('tariff timeline rules', () => {
       kind: 'edit-current', tariff, versionId: 'current', name: tariff.name, validTo: utc('2026-09-01'), ...paidDetails,
     })],
     ['editing upcoming prices', (tariff) => changeTariff({
-      kind: 'edit-upcoming', tariff, versionId: 'upcoming', ...paidDetails,
+      kind: 'edit-upcoming', tariff, versionId: 'upcoming', name: tariff.name, ...paidDetails,
     })],
     ['adding a version', (tariff) => changeTariff({
-      kind: 'add-version', tariff, name: tariff.name, validFrom: utc('2026-10-01'), validTo: null, ...paidDetails,
+      kind: 'add-version', tariff, validFrom: utc('2026-10-01'), validTo: null, ...paidDetails,
     })],
     ['adding a promotion', (tariff) => changeTariff({
       kind: 'add-promotion', tariff, firstDay: utc('2026-09-10'), lastDay: utc('2026-09-20'), prices: paidDetails.prices,
@@ -571,7 +571,7 @@ describe('tariff timeline rules', () => {
     const before = await storedState();
 
     // Act and Assert: The change fails instead of editing another version.
-    await expect(changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'gone', ...details }))
+    await expect(changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'gone', name: tariff.name, ...details }))
       .rejects.toThrow('This tariff version no longer exists.');
     expect(await storedState()).toEqual(before);
   });

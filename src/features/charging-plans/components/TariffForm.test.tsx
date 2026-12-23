@@ -88,24 +88,6 @@ describe('TariffForm', () => {
     expect(screen.getByRole('heading', { name: 'Charging Prices' })).toHaveAttribute('id', 'tariff-section-charging-prices');
   });
 
-  it('uses explicit mode to determine the standard form title', () => {
-    // Arrange: Render standard mode with an existing id but create-mode intent.
-    render(
-      <TariffForm
-        mode="create"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{ id: 'existing-id', provider_id: 'p1', name: 'Draft Tariff' }}
-      />
-    );
-
-    // Act: Inspect the shell title.
-
-    // Assert: Title follows the explicit mode contract rather than inferred id presence.
-    expect(screen.getByRole('heading', { name: 'New Tariff' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Edit Tariff' })).not.toBeInTheDocument();
-  });
-
   it('uses polished action-row styling hooks for submit and cancel actions', () => {
     // Arrange: Render the tariff form.
     render(<TariffForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
@@ -141,7 +123,6 @@ describe('TariffForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        intent: 'create',
         plan: expect.objectContaining({
           name: 'Travel Tariff',
           provider_id: 'p1',
@@ -168,7 +149,6 @@ describe('TariffForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        intent: 'create',
         plan: expect.objectContaining({
           ac_price_per_kwh: undefined,
           dc_price_per_kwh: undefined,
@@ -185,7 +165,6 @@ describe('TariffForm', () => {
     // Arrange: Open a create form with a retired tariff's safe partial defaults and unavailable energy prices omitted.
     render(
       <TariffForm
-        mode="create"
         onSubmit={mockOnSubmit}
         onCancel={mockOnCancel}
         initialValues={{
@@ -208,7 +187,6 @@ describe('TariffForm', () => {
     // Assert: Omitted optional amounts are never materialized as zeroes in the new create payload.
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      intent: 'create',
       plan: expect.objectContaining({
         provider_id: 'p1',
         name: 'Retired Tariff',
@@ -234,7 +212,6 @@ describe('TariffForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        intent: 'create',
         plan: expect.objectContaining({
           name: '',
           provider_id: 'p1',
@@ -274,7 +251,6 @@ describe('TariffForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        intent: 'create',
         plan: expect.objectContaining({
           valid_to: new Date('2026-07-01T00:00:00.000Z'),
         }),
@@ -342,7 +318,6 @@ describe('TariffForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        intent: 'create',
         plan: expect.objectContaining({
           name: '',
         }),
@@ -521,7 +496,6 @@ describe('TariffForm', () => {
     // Assert: Keyboard and pointer selection submit the canonical provider ID.
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      intent: 'create',
       plan: expect.objectContaining({ provider_id: 'p2' }),
     }));
   });
@@ -661,7 +635,6 @@ describe('TariffForm', () => {
     // Assert: Create-only stagedProvider identity is shared by provider and plan.
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
     expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      intent: 'create',
       stagedProvider: { id: expect.any(String), name: 'New CPO' },
       plan: expect.objectContaining({ provider_id: expect.any(String) }),
     }));
@@ -827,201 +800,5 @@ describe('TariffForm', () => {
         ac_price_per_kwh: 52,
       }),
     }));
-  });
-
-  it('locks provider selection in edit mode and exposes no add/new-provider action', () => {
-    // Arrange: Render an existing tariff in edit mode.
-    render(
-      <TariffForm
-        mode="edit"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{ id: 'plan-1', provider_id: 'p1', name: 'Lidl' }}
-      />
-    );
-
-    // Act: Inspect provider controls.
-
-    // Assert: Edit mode keeps provider selection disabled and provider mode locked.
-    expect(screen.getByRole('radio', { name: 'ChargePoint' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: /add new provider/i })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/new provider name/i)).not.toBeInTheDocument();
-  });
-
-  it('blocks edit submission when provider_id is empty', async () => {
-    // Arrange: Render a locked edit form without a provider selection.
-    render(
-      <TariffForm
-        mode="edit"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{ id: 'plan-empty-provider', provider_id: '', name: 'Draft', valid_from: new Date('2026-01-01T00:00:00.000Z') }}
-      />
-    );
-
-    // Act: Attempt to save the invalid edit.
-    fireEvent.click(screen.getByRole('button', { name: /save tariff/i }));
-
-    // Assert: The existing provider requirement blocks persistence.
-    expect(await screen.findByText(/provider is required/i)).toBeInTheDocument();
-    expect(mockOnSubmit).not.toHaveBeenCalled();
-  });
-
-  it('locks provider and keeps tariff name editable in edit mode', () => {
-    // Arrange: Render mode="edit" with provider_id "p1" and name "Lidl".
-    render(
-      <TariffForm
-        mode="edit"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{
-          id: 'plan-1',
-          provider_id: 'p1',
-          name: 'Lidl',
-        }}
-      />
-    );
-
-    // Act: Inspect editability of the identity controls.
-
-    // Assert: Provider is disabled and Tariff Name is enabled.
-    expect(screen.getByRole('radio', { name: 'ChargePoint' })).toBeDisabled();
-    expect(screen.getByLabelText(/tariff name/i)).not.toBeDisabled();
-  });
-
-  it('submits update_current when valid from is unchanged', async () => {
-    // Arrange: initial valid_from is 2026-01-01.
-    render(
-      <TariffForm
-        mode="edit"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{
-          id: 'plan-1',
-          provider_id: 'p1',
-          name: 'Lidl',
-          valid_from: new Date('2026-01-01T00:00:00.000Z'),
-          valid_to: new Date('2026-02-01T00:00:00.000Z'),
-        }}
-      />
-    );
-    fireEvent.change(screen.getByLabelText(/tariff name/i), { target: { value: 'Lidl Corrected' } });
-
-    // Act: change name only and save.
-    fireEvent.click(screen.getByRole('button', { name: /save tariff/i }));
-
-    // Assert: onSubmit receives intent "update_current".
-    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
-    expect(mockOnSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        intent: 'update_current',
-        logicalIdentity: {
-          providerId: 'p1',
-          name: 'Lidl',
-        },
-        originalValidFrom: new Date('2026-01-01T00:00:00.000Z'),
-        plan: expect.objectContaining({
-          valid_to: new Date('2026-02-01T00:00:00.000Z'),
-        }),
-      })
-    );
-  });
-
-  it('submits create_successor when valid from changes', async () => {
-    // Arrange: initial valid_from is 2026-01-01.
-    render(
-      <TariffForm
-        mode="edit"
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{
-          id: 'plan-1',
-          provider_id: 'p1',
-          name: 'Lidl',
-          valid_from: new Date('2026-01-01T00:00:00.000Z'),
-        }}
-      />
-    );
-    pickDate(/valid from/i, '2026-08-15');
-    pickDate(/valid to/i, '2026-12-31');
-
-    // Act: change Valid From to 2026-08-15 and save.
-    fireEvent.click(screen.getByRole('button', { name: /save tariff/i }));
-
-    // Assert: onSubmit receives intent "create_successor".
-    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
-    expect(mockOnSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        intent: 'create_successor',
-        logicalIdentity: {
-          providerId: 'p1',
-          name: 'Lidl',
-        },
-        originalValidFrom: new Date('2026-01-01T00:00:00.000Z'),
-        plan: expect.objectContaining({
-          valid_to: new Date('2027-01-01T00:00:00.000Z'),
-        }),
-      })
-    );
-  });
-
-  it('shows the end date as fixed text when a version follows and submits it unchanged', async () => {
-    // Arrange: Edit a promotion whose following prices start on 1 January 2027.
-    render(
-      <TariffForm
-        mode="edit"
-        isDirectlyFollowed
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{
-          id: 'plan-1',
-          provider_id: 'p1',
-          name: 'Lidl',
-          valid_from: new Date('2026-12-01T00:00:00.000Z'),
-          valid_to: new Date('2027-01-01T00:00:00.000Z'),
-          ac_price_per_kwh: 39,
-        }}
-      />
-    );
-
-    // Act: Save without touching validity.
-    fireEvent.click(screen.getByRole('button', { name: /save tariff/i }));
-
-    // Assert: The last day is text rather than a picker, and the boundary is preserved.
-    expect(screen.getByText('31 Dec 2026')).toBeInTheDocument();
-    expect(screen.getByText('Upcoming prices start the day after.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /valid to/i })).not.toBeInTheDocument();
-    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        intent: 'update_current',
-        plan: expect.objectContaining({ valid_to: new Date('2027-01-01T00:00:00.000Z') }),
-      })
-    ));
-  });
-
-  it('offers the end date picker again once Valid From moves to a new version', async () => {
-    // Arrange: Edit prices whose end date is fixed by the following version.
-    render(
-      <TariffForm
-        mode="edit"
-        isDirectlyFollowed
-        onSubmit={mockOnSubmit}
-        onCancel={mockOnCancel}
-        initialValues={{
-          id: 'plan-1',
-          provider_id: 'p1',
-          name: 'Lidl',
-          valid_from: new Date('2026-12-01T00:00:00.000Z'),
-          valid_to: new Date('2027-01-01T00:00:00.000Z'),
-        }}
-      />
-    );
-
-    // Act: Start a later version instead.
-    pickDate(/valid from/i, '2027-02-01');
-
-    // Assert: The inherited end date can be changed or cleared.
-    expect(screen.getByRole('button', { name: /valid to/i })).toBeInTheDocument();
-    expect(screen.queryByText('Upcoming prices start the day after.')).not.toBeInTheDocument();
   });
 });

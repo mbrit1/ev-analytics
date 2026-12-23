@@ -6,6 +6,7 @@ export type TariffChangeRefusalReason =
   | 'paid-overlap'
   | 'gap'
   | 'dates'
+  | 'name'
   | 'prices';
 
 /** Names a tariff in a message, or uses `unnamed` when it has no name of its own. */

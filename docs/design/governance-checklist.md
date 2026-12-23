@@ -5,7 +5,7 @@ Use this checklist for every UI-facing change. The default baseline is
 
 ## 1) Token usage
 - Surface/background uses sandbox roles (`bg-environment`, `surface-slab`) or their mapped Tailwind tokens (`bg-surface`, etc.).
-- Accent interactions use `accent` token family, not ad-hoc hues.
+- Accent interactions use `accent` token family, not ad-hoc hues. Small accent-colored text on slabs uses `accent-text` in new and changed UI, which keeps at least 4.5:1 on surfaces and on the `accent/10` tint in both themes.
 - Typography roles are consistent: primary text for value/headline, secondary text for metadata/labels.
 - Use `text-slab-secondary` for secondary labels and notes on `bg-surface`. Maintain at least 4.5:1 for small text. The shared pair is `#6E6E73` on `#FFFFFF` in light mode (5.07:1) and `#8E8E93` on `#1C1C1E` in dark mode (5.22:1).
 
@@ -52,6 +52,10 @@ Use this checklist for every UI-facing change. The default baseline is
   mute upcoming prices that stay the same. Below a 20rem list width, move each
   label above its two amounts. Prices use the full card width; the Actions
   button takes space beside the identity only. Avoid warning or trend colors.
+- The tariff editor's version list is a local exception (issue #379). Show one
+  full-width row per current or upcoming version, always with the year. Mark the
+  open one with the accent tint and a check mark, and keep its dates in primary
+  text. Below a 28rem list width, put the dates of every row on a second line.
 
 ## 5) Interaction and motion
 - Hover-only feedback is gated by both `(hover: hover)` and `(pointer: fine)`; touch feedback uses active state rather than sticky hover.
@@ -62,7 +66,7 @@ Use this checklist for every UI-facing change. The default baseline is
 ## 6) Tactile matrix behavior
 - Matrix layout behavior is explicit at breakpoints and intentional for expected option counts.
 - Matrix active/inactive visuals are consistent with baseline token states unless a deviation is documented.
-- Tariffs provider selection uses the shared `TactileMatrix` with stable provider IDs, pointer/keyboard selection, required validation, and disabled edit-mode options.
+- Tariffs provider selection uses the shared `TactileMatrix` with stable provider IDs, pointer/keyboard selection, and required validation. The tariff editor names the provider as text, because it cannot be changed there.
 
 ## 7) Accessibility, status, and semantics
 - Inputs/selects have stable label relationships (`label` + `id`).
