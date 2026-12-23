@@ -44,6 +44,9 @@ export const handlers = [
     return HttpResponse.json(MOCK_AUTH_SESSION)
   }),
 
+  // Acknowledge sign-out; the client drops its own session.
+  http.post(`${SUPABASE_URL}/auth/v1/logout`, () => new HttpResponse(null, { status: 204 })),
+
   // Accept generic database writes so outbox replay can complete in mock mode.
   http.post(`${SUPABASE_URL}/rest/v1/*`, async () => {
     await delay(800)

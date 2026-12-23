@@ -53,6 +53,10 @@ data without a live backend. Generic REST `POST` writes receive a success
 acknowledgement but do not persist changes in the mock backend; the app still
 uses its real Dexie database and outbox for local writes and replay.
 
+Mock mode starts signed in. After signing out, any valid email address and a
+password of at least six characters sign the mock user in again; so does a
+reload.
+
 Mock responses are produced inside the page by wrapping `fetch`, so mock mode
 needs no service worker and also runs in embedded browsers that cannot register
 one. Mocked requests never reach the network and do not appear in the browser's
