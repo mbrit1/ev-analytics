@@ -4,9 +4,11 @@ export type LogicalTariffHistoryLabel = 'Current' | 'Scheduled' | 'Past'
 
 export const PREVIEW_THRESHOLD_DAYS = 7
 
-export interface UpcomingTariffChange {
+/** One price or fee before and after a price change; null means unavailable. */
+export interface TariffPriceComparisonRow {
   label: 'Domestic AC' | 'Domestic DC' | 'Roaming AC' | 'Roaming DC' | 'Monthly Base Fee' | 'Session Fee'
-  valueCents: number | null
+  currentCents: number | null
+  upcomingCents: number | null
 }
 
 export type LogicalTariffUpcomingVisibility =
@@ -14,8 +16,11 @@ export type LogicalTariffUpcomingVisibility =
   | {
       kind: 'preview'
       effectiveDate: string
-      label: string
-      changes: UpcomingTariffChange[]
+      /** Dates the prices on show, such as `Until 27 Dec`. */
+      currentLabel: string
+      /** Dates the prices that follow, such as `From 28 Dec`. */
+      upcomingLabel: string
+      rows: TariffPriceComparisonRow[]
     }
 
 export interface LogicalTariffHistoryRow {
@@ -45,8 +50,10 @@ export interface LogicalTariff {
   lifecycle: LogicalTariffLifecycle
   /** The version whose prices the card lists; null when it lists none. */
   shownVersion: ChargingPlan | null
-  /** Card copy for the known start and end of the prices, one line each. */
+  /** Card copy for the known dates that the price comparison does not state. */
   dateLabels: string[]
+  /** Whether the tariff ends today with nothing following directly. */
+  endsToday: boolean
   upcomingVisibility: LogicalTariffUpcomingVisibility
   history: LogicalTariffHistoryRow[]
 }
@@ -129,6 +136,12 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 })
 
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC',
+  day: '2-digit',
+  month: 'short',
+})
+
 const PRICE_PREVIEW_FIELDS = [
   ['ac_price_per_kwh', 'Domestic AC'],
   ['dc_price_per_kwh', 'Domestic DC'],
@@ -152,6 +165,9 @@ const getDaysUntilChange = (effectiveDate: Date, today: Date): number => {
 /** Formats a UTC calendar day for user-facing tariff copy, such as `01 Jan 2027`. */
 export const formatLongDisplayDate = (date: Date): string => FULL_DATE_FORMATTER.format(date)
 
+// The year is left out only for dates in the preview window, where it is unambiguous.
+const formatShortDisplayDate = (date: Date): string => SHORT_DATE_FORMATTER.format(date)
+
 const isWithinPreviewWindow = (effectiveDate: Date, today: Date): boolean => {
   const daysUntilChange = getDaysUntilChange(effectiveDate, today)
 
@@ -159,20 +175,29 @@ const isWithinPreviewWindow = (effectiveDate: Date, today: Date): boolean => {
   return daysUntilChange > 0 && daysUntilChange <= PREVIEW_THRESHOLD_DAYS
 }
 
-const buildUpcomingChangePreview = (
+const buildPriceComparison = (
   currentVersion: ChargingPlan,
-  nextVersion: ChargingPlan,
-): UpcomingTariffChange[] =>
-  PRICE_PREVIEW_FIELDS.flatMap(([field, label]) => {
+  upcomingVersion: ChargingPlan,
+): TariffPriceComparisonRow[] =>
+  PRICE_PREVIEW_FIELDS.map(([field, label]) => ({
+    label,
     // Synced rows can hold null where local rows omit a price; both mean unavailable.
-    const currentValue = currentVersion[field] ?? null
-    const nextValue = nextVersion[field] ?? null
+    currentCents: currentVersion[field] ?? null,
+    upcomingCents: upcomingVersion[field] ?? null,
+  }))
 
-    return currentValue === nextValue ? [] : [{ label, valueCents: nextValue }]
-  })
+const isChangedPrice = ({ currentCents, upcomingCents }: TariffPriceComparisonRow): boolean =>
+  currentCents !== upcomingCents
 
 const hasSamePrices = (left: ChargingPlan, right: ChargingPlan): boolean =>
-  buildUpcomingChangePreview(left, right).length === 0
+  !buildPriceComparison(left, right).some(isChangedPrice)
+
+// As in the plain price list, a fee that stays at zero is not worth a row.
+const isListedComparisonRow = (row: TariffPriceComparisonRow): boolean => {
+  const isFee = row.label === 'Monthly Base Fee' || row.label === 'Session Fee'
+
+  return isChangedPrice(row) || (isFee ? (row.currentCents ?? 0) > 0 : row.currentCents != null)
+}
 
 const followsDirectly = (earlier: ChargingPlan, later: ChargingPlan): boolean =>
   earlier.valid_to?.getTime() === later.valid_from.getTime()
@@ -199,33 +224,55 @@ const findLastOfPriceRun = (versions: ChargingPlan[], first: ChargingPlan): Char
   return last
 }
 
-export const getTariffUpdateVisibility = (
-  fromVersion: ChargingPlan | null,
-  toVersion: ChargingPlan | null,
+const getUpcomingVisibility = (
+  datedVersion: ChargingPlan | null,
+  lastOfRun: ChargingPlan | null,
+  versionAfterRun: ChargingPlan | null,
   today: Date,
 ): LogicalTariffUpcomingVisibility => {
-  if (!fromVersion || !toVersion || !isWithinPreviewWindow(toVersion.valid_from, today)) {
-    return { kind: 'none' }
-  }
-
-  const changes = buildUpcomingChangePreview(fromVersion, toVersion)
-
-  if (changes.length === 0) {
+  if (
+    !datedVersion || !lastOfRun || !versionAfterRun
+    || !isWithinPreviewWindow(versionAfterRun.valid_from, today)
+    || hasSamePrices(datedVersion, versionAfterRun)
+  ) {
     return { kind: 'none' }
   }
 
   return {
     kind: 'preview',
-    effectiveDate: formatUtcDate(toVersion.valid_from),
-    label: `From ${formatLongDisplayDate(toVersion.valid_from)}`,
-    changes,
+    effectiveDate: formatUtcDate(versionAfterRun.valid_from),
+    // Overlapping stored versions can leave the prices on show without an end.
+    currentLabel: lastOfRun.valid_to
+      ? `Until ${formatShortDisplayDate(addUtcDays(lastOfRun.valid_to, -1))}`
+      : 'Before',
+    upcomingLabel: `From ${formatShortDisplayDate(versionAfterRun.valid_from)}`,
+    rows: buildPriceComparison(datedVersion, versionAfterRun).filter(isListedComparisonRow),
   }
+}
+
+/** Names the days without prices between a run and the version after it. */
+const getPauseLabel = (lastOfRun: ChargingPlan, versionAfterRun: ChargingPlan): string | null => {
+  const firstDay = lastOfRun.valid_to
+  if (!firstDay || firstDay.getTime() >= versionAfterRun.valid_from.getTime()) {
+    return null
+  }
+
+  const lastDay = addUtcDays(versionAfterRun.valid_from, -1)
+  if (firstDay.getTime() === lastDay.getTime()) {
+    return `Not available ${formatShortDisplayDate(lastDay)}`
+  }
+
+  // A gap in the preview window is under a week, so equal months mean one month.
+  const start = formatShortDisplayDate(firstDay)
+  const firstPart = firstDay.getUTCMonth() === lastDay.getUTCMonth() ? start.slice(0, 2) : start
+
+  return `Not available ${firstPart} – ${formatShortDisplayDate(lastDay)}`
 }
 
 const getRunEndLabel = (
   versions: ChargingPlan[],
   lastOfRun: ChargingPlan,
-  today: Date,
+  endsToday: boolean,
 ): string | null => {
   const end = lastOfRun.valid_to
   if (!end) {
@@ -238,10 +285,7 @@ const getRunEndLabel = (
     return `Prices until ${formatLongDisplayDate(lastDay)}`
   }
 
-  // Unlike the ending-today lifecycle, this also holds when a version resumes after a gap.
-  return lastDay.getTime() === startOfUtcDay(today).getTime()
-    ? 'Ends today'
-    : `Ends ${formatLongDisplayDate(lastDay)}`
+  return endsToday ? 'Ends today' : `Ends ${formatLongDisplayDate(lastDay)}`
 }
 
 export const resolveEffectivePlanForDate = (versions: ChargingPlan[], at: Date): ChargingPlan | null => {
@@ -293,7 +337,7 @@ const deriveCardPrices = (
   currentVersion: ChargingPlan | null,
   nextVersion: ChargingPlan | null,
   today: Date,
-): Pick<LogicalTariff, 'shownVersion' | 'dateLabels' | 'upcomingVisibility'> => {
+): Pick<LogicalTariff, 'shownVersion' | 'dateLabels' | 'endsToday' | 'upcomingVisibility'> => {
   // The card dates the price run that applies now, or the one that applies first.
   const hasNeverApplied = versions[0].valid_from.getTime() > today.getTime()
   const datedVersion = currentVersion ?? (hasNeverApplied ? versions[0] : null)
@@ -312,12 +356,20 @@ const deriveCardPrices = (
   const startLabel = !currentVersion && nextVersion
     ? `Starts ${formatLongDisplayDate(nextVersion.valid_from)}`
     : null
-  const endLabel = lastOfRun && getRunEndLabel(versions, lastOfRun, today)
+  // Unlike the ending-today lifecycle, this also holds when a version resumes after a gap.
+  const endsToday = lastOfRun?.valid_to?.getTime() === addUtcDays(startOfUtcDay(today), 1).getTime()
+    && !versions.some((version) => followsDirectly(lastOfRun, version))
+  const upcomingVisibility = getUpcomingVisibility(datedVersion, lastOfRun, versionAfterRun, today)
+  // The comparison already states the last day, so only a gap is left to name.
+  const endLabel = upcomingVisibility.kind === 'preview'
+    ? lastOfRun && versionAfterRun && getPauseLabel(lastOfRun, versionAfterRun)
+    : lastOfRun && getRunEndLabel(versions, lastOfRun, endsToday)
 
   return {
     shownVersion: datedVersion ?? returningVersion,
     dateLabels: [startLabel, endLabel].filter((label): label is string => Boolean(label)),
-    upcomingVisibility: getTariffUpdateVisibility(datedVersion, versionAfterRun, today),
+    endsToday,
+    upcomingVisibility,
   }
 }
 

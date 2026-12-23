@@ -46,6 +46,12 @@ Use this checklist for every UI-facing change. The default baseline is
   label and tabular EUR value wrap together within its own row, including in
   upcoming and retired tariffs. Ordinary Add tariff cancellation returns
   focus to the live Add tariff action, with the Tariffs list region as fallback.
+- Tariffs price comparison is a local exception (issue #388). Keep dates with
+  the prices they describe, not with the tariff identity. Within seven days of
+  a price change, show current and upcoming prices in one two-column table and
+  mute upcoming prices that stay the same. Below a 20rem list width, move each
+  label above its two amounts. Prices use the full card width; the Actions
+  button takes space beside the identity only. Avoid warning or trend colors.
 
 ## 5) Interaction and motion
 - Hover-only feedback is gated by both `(hover: hover)` and `(pointer: fine)`; touch feedback uses active state rather than sticky hover.

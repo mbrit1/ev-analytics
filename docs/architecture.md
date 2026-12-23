@@ -335,11 +335,14 @@ announced. "Prices until" names the last day of a run that other prices follow
 directly, "Ends" or "Ends today" the last day of a run that nothing follows
 directly, and a run without an end has no date line. A tariff that has not
 started shows "Starts", lists its first prices at any distance and, when its
-first run ends, adds that run's last day on a second line. A tariff returning
+first run ends, adds that run's last day on the same line. A tariff returning
 after a gap shows only "Starts" and lists its prices from seven days before they
-apply. A price change, or different prices resuming after a gap, is previewed
-under "From" and its date from seven days ahead, and a removed price reads as no
-longer available. The card does not infer promotions from price matching. The
+apply. From seven days before a price change, or before different prices resume
+after a gap, one table compares all current and upcoming prices under "Until"
+and "From" with their dates, which replaces the "Prices until" or "Ends" line.
+A gap between the two is stated as "Not available" with its days, and a price
+missing on either side reads as unavailable. The card does not infer promotions
+from price matching. The
 tariff calendar day rolls over at UTC midnight, not local midnight, so in Central
 Europe it changes at 01:00 or 02:00 local time. An open app re-reads the day on a
 timer and again when it becomes visible, is restored, or regains focus. Session

@@ -12,6 +12,7 @@ import {
   formatLongDisplayDate,
   getLogicalTariffKey,
   type LogicalTariff,
+  type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
 import { toPriceFields, type OpenedTariff } from '../model/tariffChanges';
@@ -96,14 +97,57 @@ function shouldRenderFeeAmount(amount: number | undefined): amount is number {
   return amount != null && amount > 0;
 }
 
-function TariffPriceRow({ label, cents }: { label: string; cents: number | null }) {
+function TariffPriceRow({ label, cents }: { label: string; cents: number }) {
   return (
     <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1">
       <span className="max-w-full [overflow-wrap:anywhere]">{label}</span>
-      <span className={`ml-auto min-w-[min(6ch,100%)] max-w-full text-right tabular-nums font-medium [overflow-wrap:anywhere]${cents == null ? ' text-slab-secondary' : ''}`}>
-        {cents == null ? 'No longer available' : formatCurrency(cents)}
+      <span className="ml-auto min-w-[min(6ch,100%)] max-w-full text-right tabular-nums font-medium [overflow-wrap:anywhere]">
+        {formatCurrency(cents)}
       </span>
     </div>
+  );
+}
+
+interface PriceComparisonTableProps {
+  currentLabel: string;
+  upcomingLabel: string;
+  rows: TariffPriceComparisonRow[];
+}
+
+/**
+ * Compares the prices on show with those that follow. In a narrow list or with
+ * enlarged text, each label moves above its two amounts.
+ */
+function PriceComparisonTable({ currentLabel, upcomingLabel, rows }: PriceComparisonTableProps) {
+  const rowClass = '@max-[20rem]/tariffs:grid @max-[20rem]/tariffs:grid-cols-[1fr_1fr] @max-[20rem]/tariffs:gap-x-3 @max-[20rem]/tariffs:py-1.5';
+  const cellClass = 'w-24 [overflow-wrap:break-word] py-1 pl-3 text-right align-baseline @max-[20rem]/tariffs:w-auto @max-[20rem]/tariffs:pl-0 @max-[20rem]/tariffs:text-left';
+
+  return (
+    <table className="w-full border-collapse text-sm @max-[20rem]/tariffs:block">
+      <thead className="@max-[20rem]/tariffs:block">
+        <tr className={rowClass}>
+          <th scope="col" className="p-0 @max-[20rem]/tariffs:absolute"><span className="sr-only">Price</span></th>
+          <th scope="col" className={`${cellClass} font-semibold`}>{currentLabel}</th>
+          <th scope="col" className={`${cellClass} font-normal text-slab-secondary`}>{upcomingLabel}</th>
+        </tr>
+      </thead>
+      <tbody className="@max-[20rem]/tariffs:block">
+        {rows.map(({ label, currentCents, upcomingCents }) => (
+          <tr key={label} className={rowClass}>
+            <th scope="row" className="py-1 text-left align-baseline font-normal @max-[20rem]/tariffs:col-span-2 @max-[20rem]/tariffs:pb-0">{label}</th>
+            {[currentCents, upcomingCents].map((cents, index) => {
+              const isQuiet = cents == null || (index === 1 && cents === currentCents);
+
+              return (
+                <td key={index} className={`${cellClass} tabular-nums ${isQuiet ? 'text-slab-secondary' : 'font-medium'}`}>
+                  {cents == null ? 'Unavailable' : formatCurrency(cents)}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -720,13 +764,15 @@ export function TariffList({
         const preview = logicalTariff.upcomingVisibility.kind === 'preview'
           ? logicalTariff.upcomingVisibility
           : null;
+        // Keys can contain spaces, which would split an ID reference.
+        const detailsId = `tariff-details-${encodeURIComponent(logicalTariff.key)}`;
 
         return (
           <EntitySlab
             key={logicalTariff.key}
             mainInteraction
             className="@max-[14rem]/tariffs:px-[24px]"
-            contentClassName="@max-[14rem]/tariffs:flex-col @max-[14rem]/tariffs:items-stretch @max-[14rem]/tariffs:gap-2 @max-[14rem]/tariffs:[&>*:last-child]:self-end"
+            contentClassName="@min-[14rem]/tariffs:[&>*:last-child]:absolute @min-[14rem]/tariffs:[&>*:last-child]:-top-2 @min-[14rem]/tariffs:[&>*:last-child]:-right-3 @max-[14rem]/tariffs:flex-col @max-[14rem]/tariffs:items-stretch @max-[14rem]/tariffs:gap-2 @max-[14rem]/tariffs:[&>*:last-child]:self-end"
             main={(
               <a
                 href={getTariffEditHref(logicalTariff.key)}
@@ -735,32 +781,32 @@ export function TariffList({
                 }}
                 onClick={(event) => onEditTariff(logicalTariff.key, event)}
                 aria-label={`Open tariff ${logicalTariffLabel}`}
+                aria-describedby={detailsId}
                 className="block min-w-0 rounded-xl [overflow-wrap:anywhere] focus-visible:outline-none"
               >
-                <div className="space-y-4">
-                  <div className="space-y-5">
-                    <div className="space-y-1">
-                      <h2 className="text-xl font-semibold text-primary">{identity.provider}</h2>
-                      {identity.tariff && (
-                        <p className="text-sm text-secondary">{identity.tariff}</p>
-                      )}
-                      {logicalTariff.dateLabels.map((dateLabel) => (
-                        <p key={dateLabel} className="text-sm font-medium text-primary">{dateLabel}</p>
-                      ))}
-                    </div>
-                    {logicalTariff.shownVersion && <CurrentPricingRows plan={logicalTariff.shownVersion} />}
+                <div className="space-y-5">
+                  <div className="space-y-1 @min-[14rem]/tariffs:pr-11">
+                    <h2 className="text-xl font-semibold text-primary">{identity.provider}</h2>
+                    {identity.tariff && (
+                      <p className="text-sm text-secondary">{identity.tariff}</p>
+                    )}
                   </div>
-                  {preview && (
-                    <div className="space-y-4 pt-1">
-                      <div className="h-px bg-transparent before:pointer-events-none before:absolute before:inset-x-0 before:h-px before:bg-secondary/20 before:content-['']" />
-                      <p className="text-sm font-semibold tabular-nums text-slab-secondary">{preview.label}</p>
-                      <div className="grid w-full grid-cols-1 gap-y-2 text-sm">
-                        {preview.changes.map((change) => (
-                          <TariffPriceRow key={change.label} label={change.label} cents={change.valueCents} />
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <div id={detailsId} className="space-y-2">
+                    {logicalTariff.dateLabels.length > 0 && (
+                      <p className={`text-sm ${logicalTariff.endsToday && !preview ? 'font-semibold text-primary' : 'text-slab-secondary'}`}>
+                        {logicalTariff.dateLabels.join(' · ')}
+                      </p>
+                    )}
+                    {preview
+                      ? (
+                        <PriceComparisonTable
+                          currentLabel={preview.currentLabel}
+                          upcomingLabel={preview.upcomingLabel}
+                          rows={preview.rows}
+                        />
+                      )
+                      : logicalTariff.shownVersion && <CurrentPricingRows plan={logicalTariff.shownVersion} />}
+                  </div>
                 </div>
               </a>
             )}

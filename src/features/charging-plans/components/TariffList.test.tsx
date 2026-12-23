@@ -186,6 +186,7 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     nextVersion: overrides.nextVersion ?? successor,
     shownVersion: overrides.shownVersion ?? overrides.currentVersion ?? baseline,
     dateLabels: overrides.dateLabels ?? [],
+    endsToday: overrides.endsToday ?? false,
     upcomingVisibility: overrides.upcomingVisibility ?? { kind: 'none' },
     lifecycle: overrides.lifecycle ?? {
       kind: 'current',
@@ -445,72 +446,56 @@ describe('TariffList', () => {
     }
   });
 
-  it('shows the preview date and future prices as an ordered secondary data block', () => {
-    // Arrange: Render a logical tariff with an imminent preview.
+  it('compares current and upcoming prices side by side under their dates', () => {
+    // Arrange: One price stays, one changes, one is removed and one is added.
+    const today = utc('2026-07-01');
+    vi.mocked(useUtcToday).mockReturnValue(today);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      logicalTariffs: [
-        buildLogicalTariff({
-          upcomingVisibility: {
-            kind: 'preview',
-            effectiveDate: '2026-07-06',
-            label: 'From 06 Jul 2026',
-            changes: [
-              { label: 'Domestic DC', valueCents: 53 },
-              { label: 'Roaming DC', valueCents: 63 },
-            ],
-          },
+      logicalTariffs: buildLogicalTariffs([
+        buildPlan({
+          id: 'current', provider_id: 'p1', valid_to: utc('2026-07-06'),
+          ac_price_per_kwh: 39, dc_price_per_kwh: 49, roaming_ac_price_per_kwh: 47, roaming_dc_price_per_kwh: undefined,
         }),
-      ],
-    }));
-
-    // Act: Render the list.
-    renderTariffList();
-
-    // Assert: The section label, date, and discrete future rows appear in order.
-    const heading = screen.getByText('From 06 Jul 2026', { exact: true });
-    const domesticDcLabels = screen.getAllByText('Domestic DC', { exact: true });
-    const domesticDcLabel = domesticDcLabels[domesticDcLabels.length - 1];
-    const domesticDcValue = screen.getByText('0,53 €', { exact: true });
-    const roamingDcLabel = screen.getByText('Roaming DC', { exact: true });
-    const roamingDcValue = screen.getByText('0,63 €', { exact: true });
-    expect(heading).toBeInTheDocument();
-    expect(domesticDcLabel).toBeInTheDocument();
-    expect(domesticDcValue).toBeInTheDocument();
-    expect(roamingDcLabel).toBeInTheDocument();
-    expect(roamingDcValue).toBeInTheDocument();
-    expect(heading.compareDocumentPosition(domesticDcLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(domesticDcLabel.compareDocumentPosition(roamingDcLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText(/next update/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('Domestic DC 0,53 € · Roaming DC 0,63 €', { exact: true })).not.toBeInTheDocument();
-  });
-
-  it('names prices that are no longer available in the upcoming preview', () => {
-    // Arrange: Render a preview where the new version removes both roaming prices.
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      logicalTariffs: [
-        buildLogicalTariff({
-          upcomingVisibility: {
-            kind: 'preview',
-            effectiveDate: '2026-07-01',
-            label: 'From 01 Jul 2026',
-            changes: [
-              { label: 'Domestic AC', valueCents: 59 },
-              { label: 'Roaming AC', valueCents: null },
-              { label: 'Roaming DC', valueCents: null },
-            ],
-          },
+        buildPlan({
+          id: 'next', provider_id: 'p1', valid_from: utc('2026-07-06'),
+          ac_price_per_kwh: 39, dc_price_per_kwh: 58, roaming_ac_price_per_kwh: undefined, roaming_dc_price_per_kwh: 68,
         }),
-      ],
+      ], today),
     }));
 
     // Act: Render the tariff cards.
     renderTariffList();
 
-    // Assert: The valued change stays and each removed price says so instead of an amount.
-    expect(screen.getByText('0,59 €', { exact: true })).toBeInTheDocument();
-    for (const label of ['Roaming AC', 'Roaming DC']) {
-      expect(screen.getByText(label).parentElement).toHaveTextContent('No longer available');
-    }
+    // Assert: Each price has one row, and a missing side reads as unavailable.
+    const table = within(screen.getByRole('table'));
+    expect(table.getAllByRole('columnheader').map((cell) => cell.textContent))
+      .toEqual(['Price', 'Until 05 Jul', 'From 06 Jul']);
+    expect(table.getAllByRole('row').slice(1).map((row) => [...row.children].map((cell) => cell.textContent)))
+      .toEqual([
+        ['Domestic AC', '0,39 €', '0,39 €'],
+        ['Domestic DC', '0,49 €', '0,58 €'],
+        ['Roaming AC', '0,47 €', 'Unavailable'],
+        ['Roaming DC', 'Unavailable', '0,68 €'],
+      ]);
+    expect(screen.queryByText(/^Prices until/)).not.toBeInTheDocument();
+  });
+
+  it('describes the card link by its dates and prices', () => {
+    // Arrange: The link's own name covers only the tariff identity.
+    const today = utc('2026-10-01');
+    vi.mocked(useUtcToday).mockReturnValue(today);
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs([
+        buildPlan({ provider_id: 'p1', name: 'Lidl Plus', valid_to: utc('2027-01-01'), dc_price_per_kwh: 57 }),
+      ], today),
+    }));
+
+    // Act: Render the tariff cards.
+    renderTariffList();
+
+    // Assert: Assistive technology still receives the date and prices.
+    const link = screen.getByRole('link', { name: 'Open tariff Ionity Lidl Plus' });
+    expect(link).toHaveAccessibleDescription(/Ends 31 Dec 2026.*Domestic DC.*0,57/);
   });
 
   it.each([
@@ -548,7 +533,7 @@ describe('TariffList', () => {
         buildPlan({ id: 'next', provider_id: 'p1', valid_from: utc('2027-01-01'), dc_price_per_kwh: 65 }),
       ],
       today: '2026-12-28',
-      line: 'From 01 Jan 2027',
+      line: 'From 01 Jan',
     },
   ])('shows "$line" on the card when $situation', ({ plans, today, line }) => {
     // Arrange: Derive the card from stored versions on the supplied UTC day.
@@ -580,15 +565,13 @@ describe('TariffList', () => {
     // Act: Render the tariff cards.
     renderTariffList();
 
-    // Assert: The start leads the end date, and the prices need no "From" heading.
-    const start = screen.getByText('Starts 10 Jan 2027', { exact: true });
-    const end = screen.getByText('Ends 28 Feb 2027', { exact: true });
-    expect(start.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Assert: One line leads with the start, and the prices need no "From" heading.
+    expect(screen.getByText('Starts 10 Jan 2027 · Ends 28 Feb 2027', { exact: true })).toBeInTheDocument();
     expect(screen.getByText('Domestic DC').parentElement).toHaveTextContent('0,57 €');
     expect(screen.queryByText(/^From /)).not.toBeInTheDocument();
   });
 
-  it('previews a later price change below the first prices of a tariff that has not started', () => {
+  it('compares a later price change with the first prices of a tariff that has not started', () => {
     // Arrange: A tariff starts tomorrow and changes its DC price four days later.
     const today = utc('2026-07-01');
     vi.mocked(useUtcToday).mockReturnValue(today);
@@ -605,13 +588,11 @@ describe('TariffList', () => {
     // Act: Render the tariff cards.
     renderTariffList();
 
-    // Assert: The change follows the first prices under its own date.
-    const heading = screen.getByText('From 06 Jul 2026', { exact: true });
-    const firstPrice = screen.getByText('0,57 €', { exact: true });
-    const changedPrice = screen.getByText('0,65 €', { exact: true });
-    expect(firstPrice.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(heading.compareDocumentPosition(changedPrice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('Prices until 05 Jul 2026', { exact: true })).toBeInTheDocument();
+    // Assert: The start stays above the comparison, which dates both prices.
+    expect(screen.getByText('Starts 02 Jul 2026', { exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Until 05 Jul' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'From 06 Jul' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /^Domestic DC 0,57 € 0,65 €$/ })).toBeInTheDocument();
   });
 
   it('keeps display identity deduplicated while preserving empty, distinct, and fallback identities', () => {
