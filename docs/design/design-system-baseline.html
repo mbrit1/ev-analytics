@@ -27,6 +27,7 @@
       --feedback-error-signal: #FF3B30;
       --feedback-error-foreground: #B8241C;
       --universal-accent: #007aff;
+      --accent-text: #0062cc;
       --accent-contrast: #ffffff;
       --matrix-node-bg: #f5f5f7;
       --matrix-node-active-bg: #1d1d1f;
@@ -46,6 +47,7 @@
         --primary-typography: #f5f5f7;
         --secondary-typography: #8e8e93;
         --slab-secondary-typography: #8e8e93;
+        --accent-text: #4da3ff;
         --feedback-neutral-signal: var(--secondary-typography);
         --feedback-neutral-foreground: var(--slab-secondary-typography);
         --feedback-success-signal: #30D158;
@@ -736,6 +738,10 @@
         <div class="token" style="--token-color: var(--universal-accent); --token-text: #ffffff;">
           <span class="token-name">Accent</span>
           <span class="token-value">bg-accent</span>
+        </div>
+        <div class="token" style="--token-color: var(--surface-slab); --token-text: var(--accent-text);">
+          <span class="token-name">Accent text on slabs</span>
+          <span class="token-value">text-accent-text</span>
         </div>
       </div>
     </section>
