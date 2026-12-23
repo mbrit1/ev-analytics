@@ -101,7 +101,8 @@ export const parseUtcDateInput = (value: string): Date => new Date(`${value}T00:
 
 const trimTariffName = (name: string): string => (name ?? '').trim()
 
-const sortPlansByStartDate = (plans: ChargingPlan[]): ChargingPlan[] =>
+/** Returns the versions in date order without changing the input. */
+export const sortPlansByStartDate = (plans: readonly ChargingPlan[]): ChargingPlan[] =>
   [...plans].sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime())
 
 const isDeleted = (plan: ChargingPlan): boolean => Boolean(plan.deleted_at)

@@ -1,6 +1,6 @@
 import type { ChargingPlan } from '../../../infra/db';
 import { formatLongDisplayDate, normalizeTariffName } from './logicalTariffs';
-import { TariffChangeRefusedError } from './tariffChangeRefusal';
+import { quoteTariffName, TariffChangeRefusedError } from './tariffChangeRefusal';
 
 /** A field-addressable plan involved in a provider-rebind tariff conflict. */
 export interface ProviderRebindTariffAffectedPlan {
@@ -46,18 +46,18 @@ interface SourcedChargingPlan {
 /** Refusal that names the tariffs with a monthly fee, so that a switch can be offered. */
 export class PaidTariffOverlapError extends TariffChangeRefusedError {
   public readonly candidate: ChargingPlan;
+  /** At least one conflicting version; the message names the first. */
   public readonly conflicts: readonly ChargingPlan[];
 
   constructor(
     candidate: ChargingPlan,
     conflicts: readonly ChargingPlan[],
   ) {
-    const name = conflicts[0]?.name.trim();
+    const [conflict] = conflicts;
 
     super(
       'paid-overlap',
-      `${name ? `“${name}”` : 'Another tariff'} already has a monthly fee`
-      + `${conflicts[0] ? ` from ${formatLongDisplayDate(conflicts[0].valid_from)}` : ''}. `
+      `${quoteTariffName(conflict.name, 'Another tariff')} already has a monthly fee from ${formatLongDisplayDate(conflict.valid_from)}. `
       + 'Only one tariff per provider can have a monthly fee at a time. Change the dates or remove one of the fees.',
     );
     this.name = 'PaidTariffOverlapError';

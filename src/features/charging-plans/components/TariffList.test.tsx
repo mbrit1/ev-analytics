@@ -1803,9 +1803,9 @@ describe('TariffList', () => {
     // Act: Submit the candidate.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' })).catch(() => undefined);
 
-    // Assert: No unsafe switch affordance is shown; manual repair guidance is surfaced in the form.
+    // Assert: No unsafe switch affordance is shown; the refusal is surfaced in the form as is.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent(/manual|correct.*tariff|existing tariff dates/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent('“Current A” already has a monthly fee');
   });
 
   it.each(['loading', 'failed'] as const)('treats a locally retired target as conclusively unavailable while hydration is %s', (status) => {

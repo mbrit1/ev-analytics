@@ -345,9 +345,10 @@ every other version unchanged, and queues one plan update. It is rejected when
 the version has started. Prices already recorded on charging sessions do not
 change.
 
-Every change to a tariff timeline is checked in the
+Every change the user makes to a tariff timeline is checked in the
 [tariff timeline module](../src/features/charging-plans/services/tariffTimeline.ts)
-against the timeline it would result in, inside the write transaction:
+against the timeline it would result in, inside the write transaction. Sync
+hydration and provider conflict recovery write plan rows without these rules.
 
 - **Changed since opened:** a change to an existing tariff carries the ID,
   `updated_at` and validity of every version the user saw. It is refused if any
@@ -359,18 +360,21 @@ against the timeline it would result in, inside the write transaction:
   overlapping versions, even if they overlapped before. Only that tariff is
   blocked, not the provider's other tariffs.
 - **Gaps:** existing gaps may stay or shrink, but an edit must not create or
-  widen one. A paid-tariff switch may, because it ends the incumbent on purpose.
+  widen one. Correcting an overlap may uncover a gap that the overlap was
+  hiding. A paid-tariff switch may leave a gap, because it ends the incumbent on
+  purpose.
 - **Paid tariffs:** the provider-level rule from
   [ADR 009](./adr/009-provider-active-tariff-invariants.md) applies separately.
 
-Deleting a tariff applies only the first rule, so overlapping versions can
-always be removed. Adding a tariff never overwrites a stored version. A refusal
+Of these rules, deleting a tariff applies only the first, so overlapping versions
+can always be removed. Adding a tariff never overwrites a stored version. A refusal
 is a `TariffChangeRefusedError` with a reason and a message for the user, and
 writes neither versions nor queue entries.
 
 An unchanged end date gets no exception: on overlapping versions, a price edit is
 refused until the end date is corrected. The refusal names the end date that
-fixes the overlap when the current version's end can fix it, and otherwise
+fixes the overlap when the current version's end can fix it. For overlapping
+upcoming versions it names the day from which they can be corrected; otherwise it
 points at deleting the tariff. The form shows the end date as fixed text only
 when the next version starts right after the current one, so an overlap can be
 corrected there.

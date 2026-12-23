@@ -5,8 +5,9 @@ import {
   buildLogicalTariffs,
   formatLongDisplayDate,
   resolveEffectivePlanForDate,
+  sortPlansByStartDate,
 } from './logicalTariffs';
-import { TariffChangeRefusedError } from './tariffChangeRefusal';
+import { quoteTariffName, TariffChangeRefusedError } from './tariffChangeRefusal';
 
 /** Version fields captured when the user opened a form or confirmation, used to detect stale writes. */
 export interface TariffVersionSnapshot {
@@ -71,12 +72,16 @@ export function assertNotRetired(versions: readonly ChargingPlan[], now: Date): 
   }
 }
 
-function sortByStart(versions: readonly ChargingPlan[]): ChargingPlan[] {
-  return [...versions].sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime());
+/** Finds the first version of the timeline that starts after the given one. */
+export function findFollowingVersion(
+  versions: readonly ChargingPlan[],
+  version: ChargingPlan,
+): ChargingPlan | undefined {
+  return sortPlansByStartDate(versions).find((other) => other.valid_from.getTime() > version.valid_from.getTime());
 }
 
 function findOverlap(versions: readonly ChargingPlan[]): [ChargingPlan, ChargingPlan] | null {
-  const sorted = sortByStart(versions);
+  const sorted = sortPlansByStartDate(versions);
 
   for (const [index, earlier] of sorted.entries()) {
     const later = sorted.slice(index + 1).find((other) => (
@@ -95,7 +100,7 @@ function findGaps(versions: readonly ChargingPlan[]): Period[] {
   const gaps: Period[] = [];
   let coveredUntil: number | null = null;
 
-  for (const version of sortByStart(versions)) {
+  for (const version of sortPlansByStartDate(versions)) {
     const start = version.valid_from.getTime();
 
     if (coveredUntil != null && start > coveredUntil) {
@@ -108,8 +113,19 @@ function findGaps(versions: readonly ChargingPlan[]): Period[] {
   return gaps;
 }
 
+/** Ends every version where the next one starts, so that an overlap cannot hide a gap behind it. */
+function withoutOverlaps(versions: readonly ChargingPlan[]): ChargingPlan[] {
+  return versions.map((version) => {
+    const next = findFollowingVersion(versions, version);
+    const overlapsNext = next != null
+      && (version.valid_to == null || version.valid_to.getTime() > next.valid_from.getTime());
+
+    return overlapsNext ? { ...version, valid_to: next.valid_from } : version;
+  });
+}
+
 function findNewGap(before: readonly ChargingPlan[], after: readonly ChargingPlan[]): Period | undefined {
-  const existing = findGaps(before);
+  const existing = findGaps(withoutOverlaps(before));
 
   return findGaps(after).find((gap) => (
     !existing.some((known) => known.start <= gap.start && gap.end <= known.end)
@@ -121,14 +137,13 @@ function lastDayBefore(boundary: Date): string {
 }
 
 /**
- * Finds the end date that repairs a stored timeline. Only the current version's
- * end can be edited, so this is the only correction the user can make.
+ * Finds the end date that repairs a stored timeline on a given day. Only the
+ * version that applies on that day can get another end, so this is the only
+ * correction the user can make.
  */
-function findRepairingEnd(stored: readonly ChargingPlan[], now: Date): Date | null {
-  const current = resolveEffectivePlanForDate([...stored], now);
-  const next = current && sortByStart(stored).find((version) => (
-    version.valid_from.getTime() > current.valid_from.getTime()
-  ));
+function findRepairingEnd(stored: readonly ChargingPlan[], at: Date): Date | null {
+  const current = resolveEffectivePlanForDate([...stored], at);
+  const next = current && findFollowingVersion(stored, current);
 
   if (!current || !next) {
     return null;
@@ -138,7 +153,7 @@ function findRepairingEnd(stored: readonly ChargingPlan[], now: Date): Date | nu
     version.id === current.id ? { ...version, valid_to: next.valid_from } : version
   ));
 
-  return findOverlap(repaired) || findNewGap(stored, repaired) ? null : next.valid_from;
+  return findOverlap(repaired) ? null : next.valid_from;
 }
 
 function describeRepair(stored: readonly ChargingPlan[], now: Date): string {
@@ -148,22 +163,30 @@ function describeRepair(stored: readonly ChargingPlan[], now: Date): string {
     return `In Edit Tariff, set “Valid to” to ${lastDayBefore(repairingEnd)}.`;
   }
 
-  return findOverlap(stored)
-    ? 'These dates cannot be corrected. Delete the tariff and add it again.'
-    : 'Choose dates that do not overlap.';
+  const overlap = findOverlap(stored);
+
+  if (!overlap) {
+    return 'Choose dates that do not overlap.';
+  }
+
+  const editableFrom = overlap[0].valid_from;
+
+  return editableFrom.getTime() > now.getTime() && findRepairingEnd(stored, editableFrom)
+    ? `You can correct this in Edit Tariff from ${formatLongDisplayDate(editableFrom)}, or delete the tariff and add it again now.`
+    : 'These dates cannot be corrected. Delete the tariff and add it again.';
 }
 
 /**
  * Refuses a change that leaves one tariff with overlapping versions, including
  * an overlap that was there before.
  */
-export function assertNoOverlap({ stored, resulting, openedIds, now }: {
+export function assertNoOverlap({ stored, resulting, opened, now }: {
   /** Versions of the tariff before the change. */
   stored: readonly ChargingPlan[];
   /** Versions of the tariff after the change. */
   resulting: readonly ChargingPlan[];
-  /** Versions of the tariff the user is changing, which may be another one. */
-  openedIds: ReadonlySet<string>;
+  /** Versions of the tariff the user is changing, which has another name when the change renames it. */
+  opened: readonly ChargingPlan[];
   now: Date;
 }): void {
   const overlap = findOverlap(resulting);
@@ -172,28 +195,26 @@ export function assertNoOverlap({ stored, resulting, openedIds, now }: {
     return;
   }
 
-  const occupants = overlap.filter((version) => (
-    !openedIds.has(version.id) && stored.some((other) => other.id === version.id)
-  ));
+  const isIn = (versions: readonly ChargingPlan[], { id }: ChargingPlan) => versions.some((other) => other.id === id);
+  const occupants = overlap.filter((version) => isIn(stored, version) && !isIn(opened, version));
 
   if (occupants.length === 1) {
     const [occupant] = occupants;
-    const name = occupant.name.trim();
 
     throw new TariffChangeRefusedError(
       'overlap',
-      `${name ? `“${name}”` : 'The tariff without a name'} already has prices from ${formatLongDisplayDate(occupant.valid_from)}`
+      `${quoteTariffName(occupant.name, 'The tariff without a name')} already has prices from ${formatLongDisplayDate(occupant.valid_from)}`
       + `${occupant.valid_to ? ` to ${lastDayBefore(occupant.valid_to)}` : ''}. Choose dates outside this period or another name.`,
     );
   }
 
   const [earlier, later] = overlap;
-  const name = earlier.name.trim();
+  const broken = occupants.length === 0 ? opened : stored;
 
   throw new TariffChangeRefusedError(
     'overlap',
-    `The prices of ${name ? `“${name}”` : 'this tariff'} from ${formatLongDisplayDate(earlier.valid_from)} and from `
-    + `${formatLongDisplayDate(later.valid_from)} overlap. ${describeRepair(stored, now)}`,
+    `The prices of ${quoteTariffName(broken[0]?.name ?? '', 'this tariff')} from ${formatLongDisplayDate(earlier.valid_from)} and from `
+    + `${formatLongDisplayDate(later.valid_from)} overlap. ${describeRepair(broken, now)}`,
   );
 }
 
@@ -207,7 +228,7 @@ export function assertNoNewGap(before: readonly ChargingPlan[], after: readonly 
     throw new TariffChangeRefusedError(
       'gap',
       `This would leave no prices from ${formatLongDisplayDate(new Date(gap.start))} to ${lastDay}. `
-      + `Set “Valid to” to ${lastDay} or leave it unchanged.`,
+      + `Set “Valid to” to ${lastDay}${findOverlap(before) ? '' : ' or leave it unchanged'}.`,
     );
   }
 }

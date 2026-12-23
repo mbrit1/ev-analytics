@@ -53,7 +53,7 @@ const editCurrent = (opened: OpenedTariffInput, overrides: { validTo?: Date | nu
 const editUpcoming = (opened: OpenedTariffInput) => (
   updateScheduledTariffVersion({ ...opened, versionId: 'upcoming', prices })
 );
-const addSuccessor = (opened: OpenedTariffInput) => (
+const addUpcoming = (opened: OpenedTariffInput) => (
   createSuccessorTariffVersion({ ...opened, nextName: opened.name, effectiveFrom: utc('2026-10-01'), prices })
 );
 const addPromotion = (opened: OpenedTariffInput) => scheduleTemporaryPromotion({
@@ -71,7 +71,7 @@ const switchAway = ({ openedVersions }: OpenedTariffInput) => switchActivePaidTa
 const everyChange: [string, (opened: OpenedTariffInput) => Promise<void>][] = [
   ['editing current prices', editCurrent],
   ['editing upcoming prices', editUpcoming],
-  ['adding a successor', addSuccessor],
+  ['adding upcoming prices', addUpcoming],
   ['adding a promotion', addPromotion],
   ['retiring', retire],
   ['switching to another paid tariff', switchAway],
@@ -171,7 +171,7 @@ describe('tariff timeline rules', () => {
     it.each([
       ['editing current prices', editCurrent],
       ['editing upcoming prices', editUpcoming],
-      ['adding a successor', addSuccessor],
+      ['adding upcoming prices', addUpcoming],
       ['adding a promotion', addPromotion],
     ])('refuses %s while the tariff has overlapping versions', async (_name, change) => {
       // Arrange: Store a timeline that already overlaps.
@@ -197,6 +197,70 @@ describe('tariff timeline rules', () => {
       expect(await db.charging_plans.get('current')).toMatchObject({ valid_to: utc('2026-09-01'), ac_price_per_kwh: 39 });
       const [first] = await db.sync_outbox.orderBy('id').toArray();
       expect(first).toMatchObject({ action: 'UPDATE', payload: { id: 'current', valid_to: utc('2026-09-01') } });
+    });
+
+    it('accepts a repair that uncovers a gap the overlap was hiding', async () => {
+      // Arrange: Open-ended prices run over a pause between two later versions.
+      await db.charging_plans.bulkAdd([
+        buildPlan(),
+        buildPlan({ id: 'short', valid_from: utc('2026-10-01'), valid_to: utc('2026-10-11') }),
+        buildPlan({ id: 'later', valid_from: utc('2026-11-01') }),
+      ]);
+      const opened = await openTariff();
+
+      // Act: Follow the end date that the refusal of an unchanged save names.
+      await expectRefusal(
+        () => editCurrent(opened),
+        'overlap',
+        `The prices of “Lidl” from 01 Jan 2026 and from 01 Oct 2026 overlap. In Edit Tariff, set “Valid to” to ${formatLongDisplayDate(utc('2026-09-30'))}.`,
+      );
+      await editCurrent(opened, { validTo: utc('2026-10-01') });
+
+      // Assert: The repair is stored.
+      expect((await db.charging_plans.get('current'))?.valid_to).toEqual(utc('2026-10-01'));
+    });
+
+    it('does not suggest the unchanged end date when a repair ends too early', async () => {
+      // Arrange: Store a timeline that already overlaps.
+      await seedOverlappingTariff();
+      const opened = await openTariff();
+
+      // Act and Assert: Leaving the end date as it was would be refused as an overlap.
+      await expectRefusal(
+        () => editCurrent(opened, { validTo: utc('2026-08-21') }),
+        'gap',
+        'This would leave no prices from 21 Aug 2026 to 31 Aug 2026. Set “Valid to” to 31 Aug 2026.',
+      );
+    });
+
+    it('names the repairing end date when the edit also renames the tariff', async () => {
+      // Arrange: Store a timeline that already overlaps.
+      await seedOverlappingTariff();
+      const opened = await openTariff();
+
+      // Act and Assert: The advice comes from the stored tariff, not from the new name.
+      await expectRefusal(
+        () => editCurrent(opened, { nextName: 'New' }),
+        'overlap',
+        `The prices of “Lidl” from 01 Jan 2026 and from ${formatLongDisplayDate(utc('2026-09-01'))} overlap. In Edit Tariff, set “Valid to” to 31 Aug 2026.`,
+      );
+    });
+
+    it('says when overlapping upcoming prices become editable', async () => {
+      // Arrange: Only the current version's end can be edited, and the overlap lies ahead.
+      await db.charging_plans.bulkAdd([
+        buildPlan({ valid_to: utc('2026-10-01') }),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-10-01') }),
+        buildPlan({ id: 'later', valid_from: utc('2026-11-01') }),
+      ]);
+      const opened = await openTariff();
+
+      // Act and Assert: Deleting is an option, not the only way out.
+      await expectRefusal(
+        () => editCurrent(opened),
+        'overlap',
+        'The prices of “Lidl” from 01 Oct 2026 and from 01 Nov 2026 overlap. You can correct this in Edit Tariff from 01 Oct 2026, or delete the tariff and add it again now.',
+      );
     });
 
     it('points at deletion when the overlapping older version has already ended', async () => {
@@ -262,7 +326,7 @@ describe('tariff timeline rules', () => {
   });
 
   describe('gaps', () => {
-    /** Added again in July after having ended in March; the next prices follow in 2027. */
+    /** Added again in January after having ended in October; the next prices follow in 2027. */
     const seedTariffWithGaps = () => db.charging_plans.bulkAdd([
       buildPlan({ id: 'earlier', valid_from: utc('2025-01-01'), valid_to: utc('2025-10-01') }),
       buildPlan({ valid_to: utc('2026-11-01') }),

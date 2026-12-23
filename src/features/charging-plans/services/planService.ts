@@ -5,6 +5,7 @@ import {
   getLogicalTariffKey,
   hydrateChargingPlanDates,
   resolveEffectivePlanForDate,
+  sortPlansByStartDate,
 } from '../model/logicalTariffs';
 import { periodsOverlap } from '../model/chargingPlanInvariants';
 import { TariffChangeRefusedError } from '../model/tariffChangeRefusal';
@@ -86,10 +87,6 @@ function startOfUtcDay(date: Date): Date {
 
 function trimPlanName(name: string): string {
   return (name ?? '').trim();
-}
-
-function sortPlansByStartDate(plans: ChargingPlan[]): ChargingPlan[] {
-  return [...plans].sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime());
 }
 
 function buildNotActiveError(date: Date): TariffChangeRefusedError {
@@ -422,7 +419,7 @@ export async function updateScheduledTariffVersion(
     const scheduledVersion = versions.find((version) => version.id === input.versionId);
 
     if (!scheduledVersion) {
-      throw new Error('Scheduled tariff version no longer exists');
+      throw new Error('Upcoming tariff version no longer exists');
     }
 
     if (scheduledVersion.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
