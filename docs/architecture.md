@@ -342,18 +342,42 @@ A start date can hold only one version of a logical tariff, so creating a
 successor on an occupied date is rejected. An existing future version is edited
 in place by ID instead. That edit keeps the version's name and validity, leaves
 every other version unchanged, and queues one plan update. It is rejected when
-the version has started or differs from the row the user opened. Prices already
-recorded on charging sessions do not change.
+the version has started. Prices already recorded on charging sessions do not
+change.
 
-Editing the current version can set or clear its end date only while no other
-version follows. Otherwise a changed end date must equal the next version's
-start, and the form shows the date as fixed text when that version follows
-directly. An unchanged end date is always accepted.
+Every change to a tariff timeline is checked in the
+[tariff timeline module](../src/features/charging-plans/services/tariffTimeline.ts)
+against the timeline it would result in, inside the write transaction:
+
+- **Changed since opened:** a change to an existing tariff carries the ID,
+  `updated_at` and validity of every version the user saw. It is refused if any
+  version was changed, added or removed since. A sync that rewrites identical
+  rows does not count as a change.
+- **Retired:** a tariff without current or upcoming prices is read-only. It can
+  be added again or deleted.
+- **Overlap:** a change is refused if a tariff it touches would still have
+  overlapping versions, even if they overlapped before. Only that tariff is
+  blocked, not the provider's other tariffs.
+- **Gaps:** existing gaps may stay or shrink, but an edit must not create or
+  widen one. A paid-tariff switch may, because it ends the incumbent on purpose.
+- **Paid tariffs:** the provider-level rule from
+  [ADR 009](./adr/009-provider-active-tariff-invariants.md) applies separately.
+
+Deleting a tariff applies only the first rule, so overlapping versions can
+always be removed. Adding a tariff never overwrites a stored version. A refusal
+is a `TariffChangeRefusedError` with a reason and a message for the user, and
+writes neither versions nor queue entries.
+
+An unchanged end date gets no exception: on overlapping versions, a price edit is
+refused until the end date is corrected. The refusal names the end date that
+fixes the overlap when the current version's end can fix it, and otherwise
+points at deleting the tariff. The form shows the end date as fixed text only
+when the next version starts right after the current one, so an overlap can be
+corrected there.
 
 Retirement is an atomic local mutation of one logical tariff. The service
-re-reads the user-owned timeline, compares it with the confirmation snapshot,
-and validates the effective current version, non-extending UTC boundary, and
-tariff interval and paid-fee invariants. One Dexie transaction closes the
+applies the rules above and requires that a version applies on the UTC day the
+user confirmed. One Dexie transaction closes the
 current version at the next UTC day boundary, soft-deletes later scheduled
 versions, and queues every changed plan in `sync_outbox`; any failed write
 rolls back the complete mutation. Retirement does not change charging sessions
@@ -366,7 +390,7 @@ uses the ordinary create path with a new plan row and ID. It copies the final
 effective version's provider, tariff name, affiliation, notes, and available
 prices and fees, but not ownership, dates, timestamps, deletion state, or
 the retired row's identifier. The new row therefore preserves the historical
-inactive gap and continues to use ordinary paid-tariff overlap validation.
+inactive gap and is subject to the ordinary overlap and paid-tariff rules.
 
 New or materially changed ad-hoc sessions are rejected when their billing
 provider exactly matches an active saved tariff for their UTC session date:

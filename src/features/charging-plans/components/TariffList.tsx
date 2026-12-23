@@ -19,7 +19,8 @@ import { TariffVersionActionMenu } from './TariffVersionActionMenu';
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
-import { PaidTariffOverlapError, type RetirementVersionSnapshot } from '../services/planService';
+import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
+import { PaidTariffOverlapError } from '../services/planService';
 
 type TariffFormState =
   | { mode: 'closed' }
@@ -32,13 +33,14 @@ type TariffRestoreRequest =
 
 type TariffSurface =
   | { kind: 'none' }
-  | { kind: 'promotion'; key: string }
-  | { kind: 'delete'; key: string }
+  | { kind: 'promotion'; key: string; openedVersions: readonly TariffVersionSnapshot[] }
+  | { kind: 'delete'; key: string; openedVersions: readonly TariffVersionSnapshot[] }
   | { kind: 'retire'; key: string };
 
 interface PendingPaidTariffSwitch {
   candidate: ChargingPlan;
   incumbent: ChargingPlan;
+  openedVersions: readonly TariffVersionSnapshot[];
   providerName: string;
   restoreFocusElement: HTMLElement | null;
   resolveRestoreFocusElement: () => HTMLElement | null;
@@ -55,7 +57,7 @@ interface PendingTariffRetirement {
   logicalTariffKey: string;
   logicalTariffLabel: string;
   retirementDate: Date;
-  versionSnapshot: readonly RetirementVersionSnapshot[];
+  openedVersions: readonly TariffVersionSnapshot[];
 }
 
 /**
@@ -127,6 +129,14 @@ function CurrentPricingRows({ plan }: CurrentPricingRowsProps) {
       )}
     </div>
   );
+}
+
+/** False when versions overlap, so that the end date can be corrected. */
+function isCurrentVersionDirectlyFollowed({ versions, currentVersion }: LogicalTariff): boolean {
+  if (!currentVersion?.valid_to) return false;
+
+  const following = versions.find((version) => version.valid_from.getTime() > currentVersion.valid_from.getTime());
+  return following?.valid_from.getTime() === currentVersion.valid_to.getTime();
 }
 
 function getLogicalTariffLabel(providerName: string, tariffName: string): string {
@@ -317,7 +327,7 @@ export function TariffList({
         providerId: pendingTariffRetirement.providerId,
         name: pendingTariffRetirement.name,
         retirementDate: pendingTariffRetirement.retirementDate,
-        versionSnapshot: pendingTariffRetirement.versionSnapshot,
+        openedVersions: pendingTariffRetirement.openedVersions,
       });
       setSurface({ kind: 'none' });
       setRetirementRestoreFocusElement(null);
@@ -477,6 +487,7 @@ export function TariffList({
       setPendingPaidTariffSwitch({
         candidate,
         incumbent,
+        openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
         restoreFocusElement,
         resolveRestoreFocusElement,
@@ -491,7 +502,8 @@ export function TariffList({
     try {
       await switchActivePaidTariff({
         candidate: pendingPaidTariffSwitch.candidate,
-        incumbentId: pendingPaidTariffSwitch.incumbent.id,
+        incumbent: pendingPaidTariffSwitch.incumbent,
+        openedVersions: pendingPaidTariffSwitch.openedVersions,
       });
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({
@@ -526,6 +538,7 @@ export function TariffList({
         userId: user?.id ?? '',
         providerId: activeEditLogicalTariff.providerId,
         name: activeEditLogicalTariff.name,
+        openedVersions: submission.openedVersions,
         currentVersionId: submission.plan.id,
         validFrom: submission.plan.valid_from,
         validTo: submission.plan.valid_to ?? null,
@@ -541,7 +554,8 @@ export function TariffList({
         userId: user?.id ?? '',
         providerId: activeEditLogicalTariff.providerId,
         name: activeEditLogicalTariff.name,
-        versionSnapshot: submission.versionSnapshot,
+        openedVersions: submission.openedVersions,
+        versionId: submission.plan.id,
         prices,
         affiliation: submission.plan.affiliation,
         notes: submission.plan.notes,
@@ -553,6 +567,7 @@ export function TariffList({
         userId: user?.id ?? '',
         providerId: activeEditLogicalTariff.providerId,
         name: activeEditLogicalTariff.name,
+        openedVersions: submission.openedVersions,
         effectiveFrom: submission.plan.valid_from,
         validTo: submission.plan.valid_to ?? null,
         nextName: submission.plan.name,
@@ -656,15 +671,15 @@ export function TariffList({
           onSubmit={handleEditSubmit}
           onCancel={onCloseForm}
           initialValues={activeScheduledVersion}
+          tariffVersions={activeEditLogicalTariff.versions}
         />
       )}
 
       {!isCreateOpen && activeEditLogicalTariff && isEditableTarget && scheduledEditVersionId == null && (
         <TariffForm
           mode="edit"
-          isDirectlyFollowed={activeEditLogicalTariff.versions.some((version) => (
-            version.valid_from.getTime() === activeEditLogicalTariff.currentVersion?.valid_to?.getTime()
-          ))}
+          tariffVersions={activeEditLogicalTariff.versions}
+          isDirectlyFollowed={isCurrentVersionDirectlyFollowed(activeEditLogicalTariff)}
           onSubmit={handleEditSubmit}
           onCancel={onCloseForm}
           initialValues={{
@@ -724,6 +739,7 @@ export function TariffList({
               userId: user?.id ?? '',
               providerId: activeSurfaceLogicalTariff.providerId,
               name: activeSurfaceLogicalTariff.name,
+              openedVersions: resolvedSurface.openedVersions,
               ...values,
             });
             setSurface({ kind: 'none' });
@@ -813,14 +829,6 @@ export function TariffList({
                     tariffActionTriggerElementsRef.current[logicalTariff.key] = element;
                   }}
                   onRetire={canRetire ? () => {
-                    const versionSnapshot = logicalTariff.versions
-                      .filter((version) => !version.deleted_at)
-                      .map((version) => ({
-                        id: version.id,
-                        updated_at: new Date(version.updated_at.getTime()),
-                        valid_from: new Date(version.valid_from.getTime()),
-                        valid_to: version.valid_to ? new Date(version.valid_to.getTime()) : null,
-                      }));
                     setRetirementError(null);
                     setRetirementRestoreFocusElement(resolveTariffActionTrigger(logicalTariff.key));
                     setSuppressRetirementFocusRestore(false);
@@ -830,15 +838,23 @@ export function TariffList({
                       logicalTariffKey: logicalTariff.key,
                       logicalTariffLabel,
                       retirementDate: new Date(utcToday.getTime()),
-                      versionSnapshot,
+                      openedVersions: snapshotTariffVersions(logicalTariff.versions),
                     });
                     setSurface({ kind: 'retire', key: logicalTariff.key });
                   } : undefined}
-                    onPromotion={() => setSurface({ kind: 'promotion', key: logicalTariff.key })}
+                    onPromotion={() => setSurface({
+                      kind: 'promotion',
+                      key: logicalTariff.key,
+                      openedVersions: snapshotTariffVersions(logicalTariff.versions),
+                    })}
                     onDelete={() => {
                       setDeleteRestoreFocusElement(resolveTariffActionTrigger(logicalTariff.key));
                       setSuppressDeleteFocusRestore(false);
-                      setSurface({ kind: 'delete', key: logicalTariff.key });
+                      setSurface({
+                        kind: 'delete',
+                        key: logicalTariff.key,
+                        openedVersions: snapshotTariffVersions(logicalTariff.versions),
+                      });
                     }}
                 />
             )}
@@ -935,6 +951,7 @@ export function TariffList({
                 userId: user?.id ?? '',
                 providerId: activeSurfaceLogicalTariff.providerId,
                 name: activeSurfaceLogicalTariff.name,
+                openedVersions: resolvedSurface.openedVersions,
               });
               setSurface({ kind: 'none' });
               setDeleteRestoreFocusElement(null);

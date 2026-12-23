@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChargingPlan } from '../../../infra/db';
 import {
-  assertNoLogicalIdentityOverlap,
-  assertNoLogicalTimelineOverlap,
   assertNoPaidTariffOverlap,
   evaluateProviderRebindTariffConflicts,
   PaidTariffOverlapError,
@@ -40,16 +38,6 @@ describe('chargingPlanInvariants', () => {
     expect(overlap).toBe(false);
   });
 
-  it('retains the logical-timeline overlap error for active versions', () => {
-    // Arrange: Build overlapping versions of the same logical tariff.
-    const current = buildPlan({ id: 'current', valid_to: utc('2026-03-01') });
-    const overlapping = buildPlan({ id: 'overlapping', valid_from: utc('2026-02-01') });
-
-    // Act and assert: Existing user-facing validation copy remains unchanged.
-    expect(() => assertNoLogicalTimelineOverlap([current, overlapping]))
-      .toThrow('Tariff validity overlaps with an existing active version for this provider and name');
-  });
-
   it('retains the typed paid-tariff conflict with its affected plan', () => {
     // Arrange: Build overlapping paid intervals for one provider.
     const candidate = buildPlan({ id: 'candidate', monthly_base_fee: 499, valid_from: utc('2026-02-01') });
@@ -66,19 +54,6 @@ describe('chargingPlanInvariants', () => {
     // Assert: The error keeps both its type and actionable conflict row.
     expect(thrown).toBeInstanceOf(PaidTariffOverlapError);
     expect((thrown as PaidTariffOverlapError).conflicts).toEqual([incumbent]);
-  });
-
-  it('retains the destination logical identity in an overlap error', () => {
-    // Arrange: Build source and destination timelines that overlap after a rebind.
-    const source = buildPlan({ id: 'source', valid_to: utc('2026-04-01') });
-    const destination = buildPlan({ id: 'destination', valid_from: utc('2026-03-01') });
-
-    // Act and assert: The error preserves the destination identity detail.
-    expect(() => assertNoLogicalIdentityOverlap(
-      [source],
-      [destination],
-      { providerId: 'provider-2', name: ' Destination ' },
-    )).toThrow('Tariff identity overlaps an existing active logical tariff for provider-2::destination');
   });
 
   it('accepts disjoint staged and canonical timelines after the provider rebind', () => {
