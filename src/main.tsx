@@ -10,7 +10,7 @@ import { AuthProvider } from './features/auth'
 const ENABLE_MOCKS = import.meta.env.DEV && isExplicitMockMode(import.meta.env)
 
 /**
- * Starts the MSW browser worker only for explicit local mock-mode runs.
+ * Installs in-page mock responses only for explicit local mock-mode runs.
  *
  * Production and normal development builds bypass this so real Supabase
  * configuration is used unless `VITE_ENABLE_MOCKS` opts into seeded mock data.
@@ -29,10 +29,8 @@ async function prepareBrowserRuntime() {
     return
   }
 
-  const { worker } = await import('./mocks/browser')
-  return worker.start({
-    onUnhandledRequest: 'bypass',
-  })
+  const { installMockFetch } = await import('./mocks/mockFetch')
+  installMockFetch()
 }
 
 prepareBrowserRuntime().then(() => {
