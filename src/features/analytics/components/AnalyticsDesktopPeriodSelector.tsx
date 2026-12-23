@@ -156,7 +156,8 @@ export function AnalyticsDesktopPeriodSelector({
           aria-expanded={popup === 'ranges'}
           title={selectedPreset ? `Other ranges · ${selectedPreset.label}` : 'Other ranges'}
           onClick={() => openPopup('ranges')}
-          className={`${CONTROL_CLASS} ml-auto shrink-0 gap-2 whitespace-nowrap border border-slab-border px-3 @max-[27.5rem]/desktop-period:h-auto @max-[27.5rem]/desktop-period:max-w-full @max-[27.5rem]/desktop-period:whitespace-normal ${selectedPreset ? 'text-accent' : ''}`}
+          className={`${CONTROL_CLASS} ml-auto shrink-0 gap-2 whitespace-nowrap border border-slab-border px-3 @max-[27.5rem]/desktop-period:h-auto @max-[27.5rem]/desktop-period:max-w-full @max-[27.5rem]/desktop-period:whitespace-normal data-selected:text-accent-text`}
+          data-selected={selectedPreset ? true : undefined}
         >
           <span>Other ranges</span>
           <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />

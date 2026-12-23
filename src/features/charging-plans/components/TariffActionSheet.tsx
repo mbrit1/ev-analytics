@@ -201,7 +201,7 @@ export function TariffActionSheet({
         <section className="flex min-h-[60px] items-center justify-center rounded-[24px] border border-slab-border bg-surface px-4 py-2 shadow-slab">
           <button
             type="button"
-            className="min-h-[44px] rounded-lg px-3 text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+            className="min-h-[44px] rounded-lg px-3 text-accent-text transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             onClick={onDismiss}
           >
             Cancel
