@@ -21,7 +21,7 @@ import {
   tariffPriceFields,
   toTariffPriceInput,
 } from './tariffMoney';
-import type { TariffVersionSnapshot } from '../services/planService';
+import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 import { TariffFormShell } from './TariffFormShell';
 
 interface TariffLogicalIdentity {
@@ -37,17 +37,19 @@ export type TariffFormSubmit =
       plan: ChargingPlan;
       logicalIdentity: TariffLogicalIdentity;
       originalValidFrom: Date;
+      openedVersions: readonly TariffVersionSnapshot[];
     }
   | {
       intent: 'update_scheduled';
       plan: ChargingPlan;
-      versionSnapshot: TariffVersionSnapshot;
+      openedVersions: readonly TariffVersionSnapshot[];
     }
   | {
       intent: 'create_successor';
       plan: ChargingPlan;
       logicalIdentity: TariffLogicalIdentity;
       originalValidFrom: Date;
+      openedVersions: readonly TariffVersionSnapshot[];
     };
 
 export interface TariffFormProps {
@@ -56,6 +58,8 @@ export interface TariffFormProps {
   onSubmit: (data: TariffFormSubmit) => Promise<void>;
   onCancel: () => void;
   initialValues?: Partial<ChargingPlan>;
+  /** In the edit modes, all versions of the tariff, so that a save can detect changes made meanwhile. */
+  tariffVersions?: readonly ChargingPlan[];
   /**
    * In `edit` mode, fixes the end date because another version starts right after it.
    * Ignored once Valid From changes, since saving then creates a new version.
@@ -198,6 +202,7 @@ function StandardTariffForm({
   onSubmit,
   onCancel,
   initialValues,
+  tariffVersions = [],
   isDirectlyFollowed = false,
 }: TariffFormProps): React.ReactElement {
   const resolvedMode = mode ?? (initialValues?.id ? 'edit' : 'create');
@@ -207,6 +212,7 @@ function StandardTariffForm({
   const [scheduledVersion] = useState(() => (
     resolvedMode === 'edit-scheduled' ? initialValues as ChargingPlan : null
   ));
+  const [openedVersions] = useState(() => snapshotTariffVersions(tariffVersions));
   // Frozen on open, like the form values it is shown next to.
   const [fixedEndBoundary] = useState(() => (
     resolvedMode === 'edit' && isDirectlyFollowed ? coerceDate(initialValues?.valid_to) : null
@@ -300,12 +306,7 @@ function StandardTariffForm({
             affiliation: values.affiliation || undefined,
             notes: values.notes || undefined,
           },
-          versionSnapshot: {
-            id: scheduledVersion.id,
-            updated_at: scheduledVersion.updated_at,
-            valid_from: scheduledVersion.valid_from,
-            valid_to: scheduledVersion.valid_to ?? null,
-          },
+          openedVersions,
         });
       } catch (error) {
         setError('root.submit', {
@@ -367,6 +368,7 @@ function StandardTariffForm({
           name: initialValues?.name ?? '',
         },
         originalValidFrom: resolvedOriginalValidFrom as Date,
+        openedVersions,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to save tariff. Please try again.';

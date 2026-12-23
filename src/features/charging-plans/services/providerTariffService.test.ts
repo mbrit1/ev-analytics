@@ -88,7 +88,7 @@ describe('providerTariffService', () => {
 
     // Assert: The tariff error aborts provider, tariff, and outbox writes.
     await expect(saveResult).rejects.toThrow(
-      'charging plan requires at least one price or fee value'
+      'Enter at least one price or fee.'
     );
     expect(await db.providers.count()).toBe(0);
     expect(await db.charging_plans.count()).toBe(0);

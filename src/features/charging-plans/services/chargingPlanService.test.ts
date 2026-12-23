@@ -7,23 +7,54 @@ import {
   type Provider,
   type ProviderPlanSelection,
 } from '../../../infra/db'
+import * as planService from './planService'
 import {
-  deleteLogicalTariff,
   getChargingPlanHistory,
   getChargingPlanVersions,
   retireLogicalTariff,
   saveChargingPlan,
-  createSuccessorTariffVersion,
-  scheduleTemporaryPromotion,
-  switchActivePaidTariff,
-  updateCurrentTariffVersion,
   updateScheduledTariffVersion,
 } from './planService'
 import { ProviderReferenceUnavailableError } from './providerService'
-import { getLogicalTariffKey } from '../model/logicalTariffs'
+import { getLogicalTariffKey, hydrateChargingPlanDates } from '../model/logicalTariffs'
+import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules'
 import 'fake-indexeddb/auto'
 
 const utc = (date: string): Date => new Date(`${date}T00:00:00.000Z`)
+
+const openVersions = async (
+  { userId, providerId, name }: planService.LogicalTariffIdentityInput,
+): Promise<TariffVersionSnapshot[]> => snapshotTariffVersions(
+  (await db.charging_plans.filter((plan) => (
+    plan.user_id === userId
+    && !plan.deleted_at
+    && getLogicalTariffKey(plan) === getLogicalTariffKey({ provider_id: providerId, name })
+  )).toArray()).map(hydrateChargingPlanDates),
+)
+
+/** Opens the tariff right before changing it; stale changes are covered in tariffTimeline.test.ts. */
+const onOpenedTariff = <Input extends planService.OpenedTariffInput>(change: (input: Input) => Promise<void>) => (
+  async (input: Omit<Input, 'openedVersions'> & planService.LogicalTariffIdentityInput): Promise<void> => (
+    change({ ...input, openedVersions: await openVersions(input) } as unknown as Input)
+  )
+)
+const deleteLogicalTariff = onOpenedTariff(planService.deleteLogicalTariff)
+const createSuccessorTariffVersion = onOpenedTariff(planService.createSuccessorTariffVersion)
+const scheduleTemporaryPromotion = onOpenedTariff(planService.scheduleTemporaryPromotion)
+const updateCurrentTariffVersion = onOpenedTariff(planService.updateCurrentTariffVersion)
+const switchActivePaidTariff = async ({ candidate, incumbentId }: {
+  candidate: ChargingPlan
+  incumbentId: string
+}): Promise<void> => {
+  const incumbent = (await db.charging_plans.get(incumbentId))!
+  await planService.switchActivePaidTariff({
+    candidate,
+    incumbent,
+    openedVersions: await openVersions({
+      userId: incumbent.user_id, providerId: incumbent.provider_id, name: incumbent.name,
+    }),
+  })
+}
 
 const stubSystemTime = (time: string): void => {
   const SystemDate = Date
@@ -159,13 +190,6 @@ const sortedLogicalRows = (plans: ChargingPlan[]): ChargingPlan[] =>
     return left.name.localeCompare(right.name)
   })
 
-const buildRetirementSnapshot = (plans: ChargingPlan[]) => plans.map((plan) => ({
-  id: plan.id,
-  updated_at: plan.updated_at,
-  valid_from: plan.valid_from,
-  valid_to: plan.valid_to ?? null,
-}))
-
 const buildRetirementInput = (
   versions: ChargingPlan[],
   overrides: Partial<{
@@ -173,29 +197,22 @@ const buildRetirementInput = (
     providerId: string
     name: string
     retirementDate: Date
-    versionSnapshot: ReturnType<typeof buildRetirementSnapshot>
   }> = {},
 ) => ({
   userId: 'user-1',
   providerId: 'provider-1',
   name: 'Lidl',
   retirementDate: utc('2026-08-16'),
-  versionSnapshot: buildRetirementSnapshot(versions),
+  openedVersions: snapshotTariffVersions(versions),
   ...overrides,
 })
 
-const buildScheduledEdit = async (id = 'scheduled') => {
-  const version = (await db.charging_plans.get(id))!
+const buildScheduledEdit = async (versionId = 'scheduled') => {
+  const tariff = { userId: 'user-1', providerId: 'provider-1', name: 'Lidl' }
   return {
-    userId: 'user-1',
-    providerId: 'provider-1',
-    name: 'Lidl',
-    versionSnapshot: {
-      id,
-      updated_at: version.updated_at,
-      valid_from: version.valid_from,
-      valid_to: version.valid_to ?? null,
-    },
+    ...tariff,
+    openedVersions: await openVersions(tariff),
+    versionId,
     prices: buildPrices({ ac_price_per_kwh: 44 }),
   }
 }
@@ -772,7 +789,7 @@ describe('planService', () => {
       promoStart: utc('2026-08-10'),
       promoEndInclusive: utc('2026-08-31'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('Cannot schedule promotion because version starting 2026-08-20 already exists')
+    })).rejects.toThrow('Other prices start on 20 Aug 2026')
 
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -794,7 +811,7 @@ describe('planService', () => {
       promoStart: utc('2026-08-10'),
       promoEndInclusive: utc('2026-08-31'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('Cannot schedule promotion because version starting 2026-09-01 already exists')
+    })).rejects.toThrow(/Other prices start on 01 Sept? 2026/)
 
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -815,7 +832,7 @@ describe('planService', () => {
       promoStart: utc('2026-08-10'),
       promoEndInclusive: utc('2026-08-31'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    }))).rejects.toThrow('Promotion must leave time to restore the baseline before it ends')
+    }))).rejects.toThrow('The prices it replaces end on 19 Aug 2026')
 
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -850,7 +867,7 @@ describe('planService', () => {
       promoStart: utc('2026-08-10'),
       promoEndInclusive: utc('2026-08-09'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('promoEndInclusive must be on or after promoStart')
+    })).rejects.toThrow('The promotion must not end before it starts')
     expect(await db.charging_plans.count()).toBe(1)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -867,7 +884,7 @@ describe('planService', () => {
       promoStart: utc('2026-01-01'),
       promoEndInclusive: utc('2026-01-05'),
       prices: buildPrices({ ac_price_per_kwh: 24 }),
-    })).rejects.toThrow('promoStart must be after the current baseline start date')
+    })).rejects.toThrow('The promotion must start after 01 Jan 2026')
     expect(await db.charging_plans.count()).toBe(1)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -884,7 +901,7 @@ describe('planService', () => {
       nextName: 'Lidl',
       effectiveFrom: utc('2026-08-15'),
       prices: buildPrices({ ac_price_per_kwh: -1 }),
-    })).rejects.toThrow('ac_price_per_kwh must be non-negative')
+    })).rejects.toThrow('AC price must not be negative.')
     expect(await db.charging_plans.count()).toBe(1)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -901,7 +918,7 @@ describe('planService', () => {
       nextName: 'Lidl',
       effectiveFrom: utc('2026-08-15'),
       prices: buildPrices({ ac_price_per_kwh: 24.5 }),
-    })).rejects.toThrow('ac_price_per_kwh must be an integer number of cents')
+    })).rejects.toThrow('AC price must be a whole number of cents.')
     expect(await db.charging_plans.count()).toBe(1)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -1007,7 +1024,7 @@ describe('planService', () => {
     }))
 
     // Assert: Historical immutability wins over overlap confirmation and nothing is queued.
-    await expect(switchTariff).rejects.toThrow('Cannot modify a retired logical tariff')
+    await expect(switchTariff).rejects.toThrow('This tariff is retired and can no longer be changed')
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -1034,7 +1051,7 @@ describe('planService', () => {
     })
 
     // Assert: Validation rejects before the incumbent closure or either queued mutation persists.
-    await expect(switchTariff).rejects.toThrow('valid_to must be on or after valid_from')
+    await expect(switchTariff).rejects.toThrow('“Valid to” must not be before “Valid from”.')
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -1069,7 +1086,7 @@ describe('planService', () => {
 
     // Assert: Ambiguous history requires manual repair and remains unchanged.
     await expect(switchTariff).rejects.toThrow(
-      'Paid tariff switch requires one earlier active paid tariff; correct the existing tariff dates',
+      'Switching needs exactly one earlier tariff with a monthly fee',
     )
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -1198,21 +1215,22 @@ describe('planService', () => {
   })
 
   it.each([
-    ['ends before the next version starts', utc('2026-12-26')],
-    ['runs into the next version', utc('2027-01-11')],
-    ['is cleared', null],
-  ])('refuses a current-version end date that %s and writes nothing', async (_case, validTo) => {
+    ['ends before the next version starts', utc('2026-12-26'), 'This would leave no prices from 26 Dec 2026 to 31 Dec 2026.'],
+    ['runs into the next version', utc('2027-01-11'), 'from 01 Dec 2026 and from 01 Jan 2027 overlap.'],
+    ['is cleared', null, 'from 01 Dec 2026 and from 01 Jan 2027 overlap.'],
+  ])('refuses a current-version end date that %s and writes nothing', async (_case, validTo, problem) => {
     // Arrange: Seed a promotion that the following prices directly succeed.
     await seedPromotionAndFollowingVersion()
     const plansBefore = await db.charging_plans.toArray()
 
     // Act: Try to move the promotion's end away from the next version's start.
-    const update = updateCurrentTariffVersion({ ...promotionEdit, validTo })
+    const refusal = await withSystemTime('2026-12-10T12:00:00.000Z', () => (
+      updateCurrentTariffVersion({ ...promotionEdit, validTo })
+    )).catch((error: Error) => error.message)
 
-    // Assert: The refusal names both dates and nothing reaches Dexie or the outbox.
-    await expect(update).rejects.toThrow(
-      'Upcoming prices start on 01 Jan 2027. Keep Valid to as it is, or set it to 31 Dec 2026.',
-    )
+    // Assert: The refusal names the dates and the fix, and nothing reaches Dexie or the outbox.
+    expect(refusal).toContain(problem)
+    expect(refusal).toMatch(/set “Valid to” to 31 Dec 2026/i)
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
   })
@@ -1228,7 +1246,7 @@ describe('planService', () => {
     const update = updateCurrentTariffVersion({ ...promotionEdit, nextName: 'Lidl Plus', validTo: null })
 
     // Assert: The overlap is refused and nothing is written.
-    await expect(update).rejects.toThrow('Tariff identity overlaps')
+    await expect(update).rejects.toThrow('“Lidl Plus” already has prices from 01 Feb 2027')
     expect(await db.sync_outbox.count()).toBe(0)
   })
 
@@ -1320,10 +1338,10 @@ describe('planService', () => {
     // Act/Assert: Every rejected edit explains itself and leaves local state untouched.
     await expect(editAt('2026-09-01T00:00:00.000Z')).rejects.toThrow('already started')
     await expect(editAt('2026-08-16T12:00:00.000Z', {
-      versionSnapshot: { ...input.versionSnapshot, updated_at: utc('2025-01-01') },
+      openedVersions: input.openedVersions.map((version) => ({ ...version, updated_at: utc('2025-01-01') })),
     })).rejects.toThrow('changed since you opened it')
     await expect(editAt('2026-08-16T12:00:00.000Z', {
-      versionSnapshot: { ...input.versionSnapshot, id: 'gone' },
+      versionId: 'gone',
     })).rejects.toThrow('no longer exists')
     await expect(editAt('2026-08-16T12:00:00.000Z', { userId: 'user-2' })).rejects.toThrow()
     expect(await snapshotPlanMutationState()).toEqual(before)
@@ -1338,7 +1356,7 @@ describe('planService', () => {
     // Act/Assert: The provider-level paid invariant still applies.
     await expect(withSystemTime('2026-08-16T12:00:00.000Z', () => updateScheduledTariffVersion({
       ...input, prices: buildPrices({ monthly_base_fee: 999 }),
-    }))).rejects.toThrow('Paid tariff validity overlaps')
+    }))).rejects.toThrow('Only one tariff per provider can have a monthly fee at a time')
     expect(await db.sync_outbox.count()).toBe(0)
   })
 
@@ -1610,7 +1628,7 @@ describe('planService', () => {
 
     // Assert: The conflicting update is rejected atomically.
     await expect(update).rejects.toThrow(
-      'Paid tariff validity overlaps with another active paid tariff for this provider',
+      'Only one tariff per provider can have a monthly fee at a time',
     )
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -1641,7 +1659,7 @@ describe('planService', () => {
 
     // Assert: Neither the baseline nor outbox changes when the successor conflicts.
     await expect(createSuccessor).rejects.toThrow(
-      'Paid tariff validity overlaps with another active paid tariff for this provider',
+      'Only one tariff per provider can have a monthly fee at a time',
     )
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -1672,7 +1690,7 @@ describe('planService', () => {
 
     // Assert: The promotion sequence is rejected before any local writes.
     await expect(schedulePromotion).rejects.toThrow(
-      'Paid tariff validity overlaps with another active paid tariff for this provider',
+      'Only one tariff per provider can have a monthly fee at a time',
     )
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -1795,7 +1813,7 @@ describe('planService', () => {
     }
 
     // Act/Assert: Validation should reject negative cents values.
-    await expect(saveChargingPlan(planData)).rejects.toThrow('session_fee must be non-negative')
+    await expect(saveChargingPlan(planData)).rejects.toThrow('Session fee must not be negative.')
   })
 
   it('should reject non-integer money values', async () => {
@@ -1815,7 +1833,7 @@ describe('planService', () => {
     }
 
     // Act/Assert: Validation should reject non-integer cents values.
-    await expect(saveChargingPlan(planData)).rejects.toThrow('ac_price_per_kwh must be an integer number of cents')
+    await expect(saveChargingPlan(planData)).rejects.toThrow('AC price must be a whole number of cents.')
   })
 
   it('should reject plan without meaningful pricing or fees', async () => {
@@ -1834,7 +1852,7 @@ describe('planService', () => {
     }
 
     // Act/Assert: Validation should reject meaningless plan payloads.
-    await expect(saveChargingPlan(planData)).rejects.toThrow('charging plan requires at least one price or fee value')
+    await expect(saveChargingPlan(planData)).rejects.toThrow('Enter at least one price or fee.')
   })
 
   it('should allow plan payload without non-core fee fields', async () => {
@@ -1913,7 +1931,7 @@ describe('planService', () => {
     }
 
     // Act/Assert: Overlapping unnamed versions are rejected.
-    await expect(saveChargingPlan(secondUnnamed)).rejects.toThrow('Tariff validity overlaps with an existing active version for this provider and name')
+    await expect(saveChargingPlan(secondUnnamed)).rejects.toThrow('The tariff without a name already has prices from')
   })
 
   it('should allow named and unnamed tariffs for the same provider', async () => {
@@ -2026,7 +2044,7 @@ describe('planService', () => {
     }
 
     // Act/Assert: Case-insensitive overlap is blocked.
-    await expect(saveChargingPlan(duplicateNamed)).rejects.toThrow('Tariff validity overlaps with an existing active version for this provider and name')
+    await expect(saveChargingPlan(duplicateNamed)).rejects.toThrow('already has prices from')
   })
 
   it('should allow same named tariff for different providers', async () => {
@@ -2159,7 +2177,7 @@ describe('planService', () => {
 
     // Assert: Provider-level paid subscription overlap is rejected before persistence.
     await expect(save).rejects.toThrow(
-      'Paid tariff validity overlaps with another active paid tariff for this provider',
+      'Only one tariff per provider can have a monthly fee at a time',
     )
     expect(await db.charging_plans.get(overlappingPaidTariff.id)).toBeUndefined()
   })
@@ -2220,10 +2238,14 @@ describe('planService', () => {
     await db.sync_outbox.clear()
 
     // Act: Update non-identity pricing on the same row and interval.
-    await saveChargingPlan({
-      ...existing,
-      ac_price_per_kwh: 55,
-      monthly_base_fee: 599,
+    await updateCurrentTariffVersion({
+      userId: existing.user_id,
+      providerId: existing.provider_id,
+      name: existing.name,
+      currentVersionId: existing.id,
+      validFrom: existing.valid_from,
+      nextName: existing.name,
+      prices: buildPrices({ ac_price_per_kwh: 55, monthly_base_fee: 599 }),
     })
 
     // Assert: Self-exclusion permits the update and queues one mutation.
@@ -2330,7 +2352,7 @@ describe('planService', () => {
 
     // Act/Assert: An action confirmed for yesterday must not cancel a successor that is already active today.
     await withSystemTime('2026-08-17T12:00:00.000Z', async () => {
-      await expect(retireLogicalTariff(input)).rejects.toThrow('Tariff retirement confirmation is stale')
+      await expect(retireLogicalTariff(input)).rejects.toThrow('A new day has started since you opened this')
     })
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
@@ -2441,7 +2463,7 @@ describe('planService', () => {
       const plansBefore = await db.charging_plans.toArray()
 
       // Act/Assert: The complete confirmation snapshot must still match before retirement writes begin.
-      await expect(retireLogicalTariff(input), name).rejects.toThrow('Tariff retirement confirmation is stale')
+      await expect(retireLogicalTariff(input), name).rejects.toThrow('This tariff changed since you opened it')
       expect(await db.charging_plans.toArray()).toEqual(plansBefore)
       expect(await db.sync_outbox.count()).toBe(0)
     }
@@ -2467,13 +2489,13 @@ describe('planService', () => {
         providerId: otherUser.provider_id,
         name: otherUser.name,
       }))).rejects.toThrow(
-        'No applicable tariff version exists for retirement date',
+        'This tariff has no prices today, so it cannot be retired',
       )
       await expect(retireLogicalTariff(buildRetirementInput([expired], { retirementDate: utc('2026-08-16') }))).rejects.toThrow(
-        'Retirement must not extend an expired tariff version',
+        'This tariff is retired and can no longer be changed',
       )
       await expect(retireLogicalTariff(buildRetirementInput([expired], { retirementDate: utc('2026-09-01') }))).rejects.toThrow(
-        'Tariff retirement confirmation is stale',
+        'This tariff is retired and can no longer be changed',
       )
     })
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
@@ -2503,7 +2525,7 @@ describe('planService', () => {
     // Act/Assert: Existing provider-level paid invariants are enforced before retirement changes any row.
     await withSystemTime('2026-08-16T12:00:00.000Z', async () => {
       await expect(retireLogicalTariff(buildRetirementInput([current]))).rejects.toThrow(
-        'Paid tariff validity overlaps with another active paid tariff for this provider',
+        'Only one tariff per provider can have a monthly fee at a time',
       )
     })
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
@@ -2531,7 +2553,7 @@ describe('planService', () => {
     // Act/Assert: Retirement must not leave any non-deleted same logical timeline overlap behind.
     await withSystemTime('2026-08-16T12:00:00.000Z', async () => {
       await expect(retireLogicalTariff(buildRetirementInput([current, overlapping]))).rejects.toThrow(
-        'Tariff validity overlaps with an existing active version for this provider and name',
+        'In Edit Tariff, set “Valid to” to 31 Jul 2026.',
       )
     })
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
@@ -2601,7 +2623,7 @@ describe('planService', () => {
       validFrom: retired.valid_from,
       nextName: retired.name,
       prices: buildPrices({ ac_price_per_kwh: 55 }),
-    })).rejects.toThrow('Cannot modify a retired logical tariff')
+    })).rejects.toThrow('This tariff is retired and can no longer be changed')
     await expect(scheduleTemporaryPromotion({
       userId: retired.user_id,
       providerId: retired.provider_id,
@@ -2609,7 +2631,7 @@ describe('planService', () => {
       promoStart: utc('2026-09-01'),
       promoEndInclusive: utc('2026-09-02'),
       prices: buildPrices({ ac_price_per_kwh: 39 }),
-    })).rejects.toThrow('Cannot modify a retired logical tariff')
+    })).rejects.toThrow('This tariff is retired and can no longer be changed')
     await expect(createSuccessorTariffVersion({
       userId: retired.user_id,
       providerId: retired.provider_id,
@@ -2617,7 +2639,7 @@ describe('planService', () => {
       nextName: retired.name,
       effectiveFrom: utc('2026-09-01'),
       prices: buildPrices({ ac_price_per_kwh: 35 }),
-    })).rejects.toThrow('Cannot modify a retired logical tariff')
+    })).rejects.toThrow('This tariff is retired and can no longer be changed')
     expect(await db.charging_plans.toArray()).toEqual(plansBefore)
     expect(await db.sync_outbox.count()).toBe(0)
 
@@ -2633,43 +2655,5 @@ describe('planService', () => {
     // Assert: Ordinary creation preserves retired history and the inactive gap.
     expect(await db.charging_plans.get(retired.id)).toEqual(retired)
     expect(await db.charging_plans.get(replacement.id)).toBeDefined()
-  })
-
-  it('rejects an ordinary save that edits a fully retired row', async () => {
-    // Arrange: Seed a fully retired row and retain its original snapshot.
-    const retired = buildPlan({
-      id: 'retired-save',
-      valid_from: utc('2026-01-01'),
-      valid_to: utc('2026-07-01'),
-      ac_price_per_kwh: 49,
-    })
-    await db.charging_plans.add(retired)
-    const plansBefore = await db.charging_plans.toArray()
-
-    // Act/Assert: Updating a retired row through the ordinary save path is rejected without persistence.
-    await expect(saveChargingPlan({
-      ...retired,
-      ac_price_per_kwh: 55,
-      valid_to: utc('2026-08-01'),
-    })).rejects.toThrow('Cannot modify a retired logical tariff')
-    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
-    expect(await db.sync_outbox.count()).toBe(0)
-  })
-
-  it('rejects an ordinary save that moves a fully retired row to another provider', async () => {
-    // Arrange: Seed a retired row under one provider.
-    const retired = buildPlan({
-      id: 'retired-move',
-      valid_from: utc('2026-01-01'),
-      valid_to: utc('2026-07-01'),
-    })
-    await db.charging_plans.add(retired)
-    const plansBefore = await db.charging_plans.toArray()
-
-    // Act/Assert: The stored tariff decides mutability, not the provider on the incoming row.
-    await expect(saveChargingPlan({ ...retired, provider_id: 'provider-2', valid_to: null }))
-      .rejects.toThrow('Cannot modify a retired logical tariff')
-    expect(await db.charging_plans.toArray()).toEqual(plansBefore)
-    expect(await db.sync_outbox.count()).toBe(0)
   })
 })

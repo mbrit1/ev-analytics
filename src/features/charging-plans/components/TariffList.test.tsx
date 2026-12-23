@@ -9,7 +9,7 @@ import { useUtcToday } from '../hooks/useUtcToday';
 import { useAuth } from '../../auth';
 import type { ChargingPlan, Provider } from '../../../infra/db';
 import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs';
-import { PaidTariffOverlapError } from '../services/planService';
+import { PaidTariffOverlapError, type SwitchActivePaidTariffInput } from '../services/planService';
 import { DuplicateProviderNameError } from '../services/providerService';
 
 let mockedTariffEditIntent: 'update_current' | 'create_successor' = 'update_current';
@@ -197,7 +197,7 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
 type ChargingPlansHookValue = ReturnType<typeof useChargingPlans>;
 type TestChargingPlansHookValue = ChargingPlansHookValue & {
   addProviderWithFirstTariff?: (input: { provider: Provider; plan: ChargingPlan }) => Promise<void>;
-  switchActivePaidTariff?: (input: { candidate: ChargingPlan; incumbentId: string }) => Promise<void>;
+  switchActivePaidTariff?: (input: SwitchActivePaidTariffInput) => Promise<void>;
 };
 
 const buildHookValue = (
@@ -989,7 +989,7 @@ describe('TariffList', () => {
       providerId: 'p1',
       name: 'Lidl',
       retirementDate: utc('2026-08-16'),
-      versionSnapshot: [
+      openedVersions: [
         { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
         { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
         { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
@@ -1038,7 +1038,7 @@ describe('TariffList', () => {
 
     // Assert: The service compares against the exact snapshot the user reviewed, not the refreshed timeline.
     expect(retireLogicalTariff).toHaveBeenCalledWith(expect.objectContaining({
-      versionSnapshot: [
+      openedVersions: [
         { id: 'historical', updated_at: utc('2026-06-30'), valid_from: utc('2026-01-01'), valid_to: utc('2026-07-01') },
         { id: 'current', updated_at: utc('2026-08-01'), valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01') },
         { id: 'scheduled', updated_at: utc('2026-08-02'), valid_from: utc('2026-09-01'), valid_to: null },
@@ -1443,7 +1443,7 @@ describe('TariffList', () => {
         name: 'Retired Tariff', versions: [retiredFinalVersion], currentVersion: null, nextVersion: null,
         upcomingVisibility: { kind: 'none' },
         lifecycle: { kind: 'retired', finalEffectiveVersion: retiredFinalVersion, finalActiveDate: '2026-08-15' },
-      })],
+      }), ...buildLogicalTariffs([incumbent], utc('2026-08-16'))],
       addChargingPlan,
       createSuccessorVersion,
       updateCurrentVersion,
@@ -1464,7 +1464,13 @@ describe('TariffList', () => {
     // Assert: The clone is a new ordinary row, historical versions remain unchanged, and existing paid handling is reused.
     await waitFor(() => {
       expect(addChargingPlan).toHaveBeenCalledWith(candidate);
-      expect(switchActivePaidTariff).toHaveBeenCalledWith({ candidate, incumbentId: incumbent.id });
+      expect(switchActivePaidTariff).toHaveBeenCalledWith({
+        candidate,
+        incumbent,
+        openedVersions: [{
+          id: incumbent.id, updated_at: incumbent.updated_at, valid_from: incumbent.valid_from, valid_to: null,
+        }],
+      });
     });
     expect(candidate.id).not.toBe(retiredFinalVersion.id);
     expect(candidate.valid_from.getTime()).toBeGreaterThan(retiredFinalVersion.valid_to?.getTime() ?? 0);
@@ -1727,7 +1733,9 @@ describe('TariffList', () => {
     const switchActivePaidTariff = vi.fn().mockResolvedValue(undefined);
     const onSaveComplete = vi.fn();
     mockedCreatePlanOverrides = candidate;
-    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ addChargingPlan, switchActivePaidTariff }));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs([incumbent], utc('2026-08-16')), addChargingPlan, switchActivePaidTariff,
+    }));
     renderTariffList({ tariffFormState: { mode: 'create' }, onSaveComplete });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' })).catch(() => undefined);
 
@@ -1735,9 +1743,15 @@ describe('TariffList', () => {
     const dialog = await screen.findByRole('dialog');
     await userEvent.setup().click(within(dialog).getByRole('button', { name: /confirm/i }));
 
-    // Assert: The new hook operation receives candidate and incumbent id, then completion fires.
+    // Assert: The new hook operation receives candidate, incumbent and its opened versions, then completion fires.
     await waitFor(() => {
-      expect(switchActivePaidTariff).toHaveBeenCalledWith({ candidate, incumbentId: incumbent.id });
+      expect(switchActivePaidTariff).toHaveBeenCalledWith({
+        candidate,
+        incumbent,
+        openedVersions: [{
+          id: incumbent.id, updated_at: incumbent.updated_at, valid_from: incumbent.valid_from, valid_to: null,
+        }],
+      });
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
   });

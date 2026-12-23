@@ -10,7 +10,7 @@ import {
   scheduleTemporaryPromotion,
   switchActivePaidTariff as switchActivePaidTariffService,
   type SwitchActivePaidTariffInput,
-  type LogicalTariffIdentityInput,
+  type OpenedTariffInput,
   type RetireLogicalTariffInput,
   type CreateSuccessorTariffVersionInput,
   type ScheduleTemporaryPromotionInput,
@@ -38,7 +38,7 @@ export interface UseChargingPlansResult {
   updateScheduledVersion: (input: UpdateScheduledTariffVersionInput) => Promise<void>;
   createSuccessorVersion: (input: CreateSuccessorTariffVersionInput) => Promise<void>;
   schedulePromotion: (input: ScheduleTemporaryPromotionInput) => Promise<void>;
-  deleteLogicalTariff: (input: LogicalTariffIdentityInput) => Promise<void>;
+  deleteLogicalTariff: (input: OpenedTariffInput) => Promise<void>;
   retireLogicalTariff: (input: RetireLogicalTariffInput) => Promise<void>;
   switchActivePaidTariff: (input: SwitchActivePaidTariffInput) => Promise<void>;
 }
@@ -62,7 +62,6 @@ export function useChargingPlans(): UseChargingPlansResult {
   );
 
   const addChargingPlan = async (plan: ChargingPlan) => {
-    // saveChargingPlan handles both new records and edits based on id.
     await saveChargingPlan(plan);
   };
 
@@ -86,7 +85,7 @@ export function useChargingPlans(): UseChargingPlansResult {
     await scheduleTemporaryPromotion(input);
   };
 
-  const deleteLogicalTariff = async (input: LogicalTariffIdentityInput) => {
+  const deleteLogicalTariff = async (input: OpenedTariffInput) => {
     await deleteLogicalTariffService(input);
   };
 

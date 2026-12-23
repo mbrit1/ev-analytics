@@ -1,11 +1,6 @@
 import type { ChargingPlan } from '../../../infra/db';
-import { getLogicalTariffKey, normalizeTariffName } from './logicalTariffs';
-
-/** Identifies the destination logical tariff for an identity rebind check. */
-export interface LogicalTariffDestinationIdentity {
-  providerId: string;
-  name: string;
-}
+import { formatLongDisplayDate, normalizeTariffName } from './logicalTariffs';
+import { TariffChangeRefusedError } from './tariffChangeRefusal';
 
 /** A field-addressable plan involved in a provider-rebind tariff conflict. */
 export interface ProviderRebindTariffAffectedPlan {
@@ -48,8 +43,8 @@ interface SourcedChargingPlan {
   source: 'staged' | 'canonical';
 }
 
-/** Describes provider-level paid tariff intervals that cannot coexist. */
-export class PaidTariffOverlapError extends Error {
+/** Refusal that names the tariffs with a monthly fee, so that a switch can be offered. */
+export class PaidTariffOverlapError extends TariffChangeRefusedError {
   public readonly candidate: ChargingPlan;
   public readonly conflicts: readonly ChargingPlan[];
 
@@ -57,7 +52,14 @@ export class PaidTariffOverlapError extends Error {
     candidate: ChargingPlan,
     conflicts: readonly ChargingPlan[],
   ) {
-    super('Paid tariff validity overlaps with another active paid tariff for this provider');
+    const name = conflicts[0]?.name.trim();
+
+    super(
+      'paid-overlap',
+      `${name ? `“${name}”` : 'Another tariff'} already has a monthly fee`
+      + `${conflicts[0] ? ` from ${formatLongDisplayDate(conflicts[0].valid_from)}` : ''}. `
+      + 'Only one tariff per provider can have a monthly fee at a time. Change the dates or remove one of the fees.',
+    );
     this.name = 'PaidTariffOverlapError';
     this.candidate = candidate;
     this.conflicts = conflicts;
@@ -188,21 +190,6 @@ export function evaluateProviderRebindTariffConflicts(input: {
   };
 }
 
-/** Rejects overlapping non-deleted versions of one logical tariff. */
-export function assertNoLogicalTimelineOverlap(versions: readonly ChargingPlan[]): void {
-  const activeVersions = versions.filter((version) => !version.deleted_at);
-
-  for (let index = 0; index < activeVersions.length; index += 1) {
-    const candidate = activeVersions[index];
-
-    if (activeVersions.slice(index + 1).some((other) => (
-      periodsOverlap(candidate.valid_from, candidate.valid_to, other.valid_from, other.valid_to)
-    ))) {
-      throw new Error('Tariff validity overlaps with an existing active version for this provider and name');
-    }
-  }
-}
-
 /** Rejects overlapping positive-monthly-fee plans within one provider. */
 export function assertNoPaidTariffOverlap(
   candidateVersions: readonly ChargingPlan[],
@@ -233,27 +220,5 @@ export function assertNoPaidTariffOverlap(
     if (conflicts.length > 0) {
       throw new PaidTariffOverlapError(candidate, conflicts);
     }
-  }
-}
-
-/** Rejects a timeline whose versions overlap an existing destination identity. */
-export function assertNoLogicalIdentityOverlap(
-  sourceVersions: readonly ChargingPlan[],
-  destinationVersions: readonly ChargingPlan[],
-  destinationIdentity: LogicalTariffDestinationIdentity,
-): void {
-  const overlappingDestination = sourceVersions.find((source) => (
-    destinationVersions.some((destination) => (
-      periodsOverlap(source.valid_from, source.valid_to, destination.valid_from, destination.valid_to)
-    ))
-  ));
-
-  if (overlappingDestination) {
-    throw new Error(
-      `Tariff identity overlaps an existing active logical tariff for ${getLogicalTariffKey({
-        provider_id: destinationIdentity.providerId,
-        name: destinationIdentity.name,
-      })}`
-    );
   }
 }

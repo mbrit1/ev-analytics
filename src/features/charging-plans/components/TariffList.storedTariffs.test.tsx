@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db, type ChargingPlan } from '../../../infra/db';
 import { useAuth } from '../../auth';
-import { addUtcDays, resolveEffectivePlanForDate } from '../model/logicalTariffs';
+import { addUtcDays, formatLongDisplayDate, formatUtcDate, resolveEffectivePlanForDate } from '../model/logicalTariffs';
+import { snapshotTariffVersions } from '../model/tariffTimelineRules';
 import {
   createSuccessorTariffVersion,
   getChargingPlanVersions,
@@ -50,13 +51,34 @@ const plansByStart = async (): Promise<ChargingPlan[]> => (
   (await db.charging_plans.toArray()).sort((left, right) => left.valid_from.getTime() - right.valid_from.getTime())
 );
 
+const openTariff = async () => ({ ...identity, openedVersions: snapshotTariffVersions(await plansByStart()) });
+
+const openTariffAction = async (user: UserEvent, action: RegExp): Promise<void> => {
+  await user.click(await screen.findByRole('button', { name: /tariff actions for lidl/i }));
+  await user.click(screen.getByRole('button', { name: action }));
+};
+
+/** Picks a day in the current or a neighboring month. */
+const pickDay = (label: RegExp, date: Date): void => {
+  const day = formatUtcDate(date);
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  for (let month = 0; month < 2; month += 1) {
+    const shown = screen.getByTestId('date-picker-month').getAttribute('data-month')!;
+    if (shown === day.slice(0, 7)) break;
+    fireEvent.click(screen.getByRole('button', { name: shown < day.slice(0, 7) ? /next month/i : /previous month/i }));
+  }
+  fireEvent.click(screen.getByRole('button', { name: `Choose ${day.split('-').reverse().join('.')}` }));
+  fireEvent.click(screen.queryByRole('button', { name: /apply/i }) ?? screen.getByRole('button', { name: /set date/i }));
+};
+
 /**
- * Integration suite for editing scheduled tariff versions.
+ * Integration suite for editing scheduled versions and for refused changes.
  *
  * Runs the real list, form, hook, and service against IndexedDB so routing the
- * edit to the wrong version or creating a duplicate cannot pass unnoticed.
+ * edit to the wrong version, creating a duplicate, or saving over a tariff that
+ * changed after it was opened cannot pass unnoticed.
  */
-describe('TariffList scheduled tariff editing', () => {
+describe('TariffList with stored tariffs', () => {
   beforeEach(async () => {
     await Promise.all([db.providers.clear(), db.charging_plans.clear(), db.sync_outbox.clear()]);
     vi.mocked(useAuth).mockReturnValue({
@@ -74,7 +96,7 @@ describe('TariffList scheduled tariff editing', () => {
   it('edits the version that starts right after an active promotion without touching the promotion', async () => {
     // Arrange: Run a promotion that is active today and restores regular prices afterwards.
     await scheduleTemporaryPromotion({
-      ...identity, promoStart: today, promoEndInclusive: promoEnd,
+      ...await openTariff(), promoStart: today, promoEndInclusive: promoEnd,
       prices: { ac_price_per_kwh: 29, dc_price_per_kwh: 27, monthly_base_fee: 0, session_fee: 0 },
     });
     const [base, promotion, restoration] = await plansByStart();
@@ -106,7 +128,7 @@ describe('TariffList scheduled tariff editing', () => {
   it('rejects a save based on values another change has since replaced and keeps the typed input', async () => {
     // Arrange: Open the editor for a manually scheduled successor.
     await createSuccessorTariffVersion({
-      ...identity, nextName: 'Lidl', effectiveFrom: resumeDate,
+      ...await openTariff(), nextName: 'Lidl', effectiveFrom: resumeDate,
       prices: { ac_price_per_kwh: 45, monthly_base_fee: 0, session_fee: 0 },
     });
     const scheduled = (await plansByStart())[1];
@@ -145,5 +167,58 @@ describe('TariffList scheduled tariff editing', () => {
     // Assert: No writable form is offered for it.
     expect(await screen.findByText(/scheduled tariff is no longer available/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /save tariff/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['editing current prices', 'Save Tariff', async (user: UserEvent) => {
+      await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+      fireEvent.change(await screen.findByLabelText('AC Price'), { target: { value: '0,51' } });
+    }],
+    ['adding a promotion', 'Save promotion', async (user: UserEvent) => {
+      await openTariffAction(user, /promotion/i);
+      pickDay(/promo start/i, today);
+      pickDay(/promo end/i, today);
+    }],
+    ['deleting', 'Delete complete tariff', (user: UserEvent) => openTariffAction(user, /delete/i)],
+  ])('refuses %s when the tariff changed after it was opened', async (_name, confirmLabel, open) => {
+    // Arrange: Open the form or confirmation from the list.
+    const user = userEvent.setup();
+    render(<Harness />);
+    await open(user);
+
+    // Act: Let a newer row arrive and reach the live query, then confirm.
+    await db.charging_plans.update('base', { dc_price_per_kwh: 60, updated_at: today });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await user.click(screen.getByRole('button', { name: confirmLabel }));
+
+    // Assert: The user is told, and only the newer row is stored.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/changed since you opened it/i);
+    expect(await plansByStart()).toMatchObject([{ id: 'base', ac_price_per_kwh: 39, dc_price_per_kwh: 60, valid_to: null }]);
+    expect(await db.sync_outbox.count()).toBe(0);
+  });
+
+  it('lets the user correct overlapping prices from the message, even if other prices follow directly', async () => {
+    // Arrange: Prices from today overlap the current ones, which end where a third version starts.
+    const base = (await db.charging_plans.get('base'))!;
+    await db.charging_plans.bulkPut([
+      { ...base, valid_to: resumeDate },
+      { ...base, id: 'overlapping', valid_from: today, valid_to: resumeDate },
+      { ...base, id: 'following', valid_from: resumeDate },
+    ]);
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+
+    // Act: Save unchanged, then set the end date that the refusal asks for.
+    await user.click(await screen.findByRole('button', { name: 'Save Tariff' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `set “Valid to” to ${formatLongDisplayDate(addUtcDays(today, -1))}`,
+    );
+    pickDay(/valid to/i, addUtcDays(today, -1));
+    await user.click(screen.getByRole('button', { name: 'Save Tariff' }));
+
+    // Assert: The corrected end date is stored and queued.
+    await waitFor(async () => expect((await db.charging_plans.get('base'))?.valid_to).toEqual(today));
+    expect(await db.sync_outbox.count()).toBeGreaterThan(0);
   });
 });
