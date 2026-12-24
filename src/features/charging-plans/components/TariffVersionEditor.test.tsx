@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChargingPlan } from '../../../infra/db';
 import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
@@ -75,8 +75,14 @@ const pickStart = (day: string) => {
  */
 describe('TariffVersionEditor', () => {
   beforeEach(() => {
+    // An empty date picker opens on the real month, so keep it on the fixtures' day.
+    vi.useFakeTimers({ toFake: ['Date'], now: utc('2026-12-20') });
     // Browsers return a promise, which must not become an effect's cleanup.
     vi.stubGlobal('scrollTo', vi.fn().mockResolvedValue(undefined));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('lists every version with its dates and marks the open one', () => {

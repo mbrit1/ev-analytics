@@ -268,6 +268,7 @@ describe('TariffList', () => {
     replaceSubmitDuringAsyncOpen = false;
     useInitialValuesForCreateSubmission = false;
     latestInitialValues = undefined;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
     vi.mocked(useUtcToday).mockReturnValue(utc('2026-08-16'));
     vi.stubGlobal('scrollTo', vi.fn());
     vi.mocked(useProviders).mockReturnValue({

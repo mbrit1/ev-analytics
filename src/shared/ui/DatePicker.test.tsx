@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatePicker } from './DatePicker';
 
 /**
@@ -14,8 +14,14 @@ describe('DatePicker', () => {
   const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
 
+  beforeEach(() => {
+    // An empty picker opens on today and is stepped month by month to fixed 2026 dates.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00.000Z') });
+  });
+
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     if (originalInnerWidth) {

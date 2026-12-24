@@ -1,5 +1,5 @@
 import { StrictMode, act } from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SessionForm } from './SessionForm';
@@ -230,6 +230,8 @@ describe('SessionForm', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // The date picker opens on today and is stepped month by month to fixed 2026 dates.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-10T12:00:00.000Z') });
     vi.mocked(useAuth).mockReturnValue({
       user: authUser('user-1'),
       loading: false,
@@ -280,6 +282,9 @@ describe('SessionForm', () => {
   });
 
   afterEach(() => {
+    // Unmount first: a pending effect may still scroll, and jsdom has no scrollIntoView.
+    cleanup();
+    vi.useRealTimers();
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     if (originalNavigatorOnLine) {
       Object.defineProperty(window.navigator, 'onLine', originalNavigatorOnLine);
