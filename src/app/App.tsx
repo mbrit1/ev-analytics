@@ -417,14 +417,17 @@ function App() {
     })
   }
 
-  const handleTariffSaveComplete = (logicalTariffKey: string) => {
+  /** Returns to the list and the saved tariff, or to the page action when the tariff was deleted. */
+  const handleTariffSaveComplete = (logicalTariffKey: string | null) => {
     const replacementMarker = newTariffMarker('tariffs', { tariffListPredecessorId: null })
     window.history.replaceState(withTariffHistoryMarker(window.history.state, replacementMarker), '', '#tariffs')
     tariffListEntryIdRef.current = replacementMarker.entryId
     // A rename changes the key, and going back to the earlier list entry focuses this tariff again.
     activeTariffEditKeyRef.current = logicalTariffKey
     setTariffFormState({ mode: 'closed' })
-    setTariffRestoreRequest({ type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
+    setTariffRestoreRequest(logicalTariffKey == null
+      ? { type: 'position', scrollY: 0, focusAction: 'add-tariff' }
+      : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
 
   const blockingSyncRetryText = syncStatus.nextRetryAt != null

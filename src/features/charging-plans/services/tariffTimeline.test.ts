@@ -55,6 +55,9 @@ const editUpcoming = (tariff: OpenedTariff) => (
 const addVersion = (tariff: OpenedTariff) => (
   changeTariff({ kind: 'add-version', tariff, validFrom: utc('2026-10-01'), validTo: null, ...details })
 );
+const removeUpcoming = (tariff: OpenedTariff) => (
+  changeTariff({ kind: 'remove-upcoming', tariff, versionId: 'upcoming' })
+);
 const addPromotion = (tariff: OpenedTariff) => changeTariff({
   kind: 'add-promotion', tariff, firstDay: utc('2026-09-10'), lastDay: utc('2026-09-20'), prices: details.prices,
 });
@@ -74,6 +77,7 @@ const everyChangeButDelete: [string, ChangeOpenedTariff][] = [
   ['editing current prices', editCurrent],
   ['editing upcoming prices', editUpcoming],
   ['adding a version', addVersion],
+  ['removing upcoming prices', removeUpcoming],
   ['adding a promotion', addPromotion],
   ['retiring', retire],
   ['switching to another paid tariff', switchAway],
@@ -586,6 +590,26 @@ describe('tariff timeline rules', () => {
 
     // Assert: The selection is untouched and nothing about it is queued.
     expect(await db.provider_plan_selections.toArray()).toEqual([selection]);
+    expect((await db.sync_outbox.toArray()).every((entry) => entry.table_name === 'charging_plans')).toBe(true);
+  });
+
+  it('keeps a session dated in the removed period and its plan selection', async () => {
+    // Arrange: A session was already saved at the upcoming prices.
+    await seedHealthyTariff();
+    const session = {
+      id: 'session', user_id: 'user-1', session_mode: 'plan', provider_id: 'provider-1', tariff_plan_id: 'upcoming',
+      plan_selection_id: 'selection', session_timestamp: utc('2026-09-10'), total_cost: 490,
+    } as unknown as ChargingSession;
+    const upcomingSelection = { ...selection, tariff_plan_id: 'upcoming', valid_from: utc('2026-09-01') };
+    await db.sessions.add(session);
+    await db.provider_plan_selections.add(upcomingSelection);
+
+    // Act: Remove the upcoming prices.
+    await removeUpcoming(await openTariff());
+
+    // Assert: Both still point at the removed version, and nothing about them is queued.
+    expect(await db.sessions.toArray()).toEqual([session]);
+    expect(await db.provider_plan_selections.toArray()).toEqual([upcomingSelection]);
     expect((await db.sync_outbox.toArray()).every((entry) => entry.table_name === 'charging_plans')).toBe(true);
   });
 });

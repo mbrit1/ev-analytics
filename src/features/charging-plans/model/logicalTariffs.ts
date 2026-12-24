@@ -224,6 +224,10 @@ const findLastOfPriceRun = (versions: ChargingPlan[], first: ChargingPlan): Char
   return last
 }
 
+/** Compares the prices of two versions, leaving out what neither has and fees that both waive. */
+export const listComparedPrices = (current: ChargingPlan, upcoming: ChargingPlan): TariffPriceComparisonRow[] =>
+  buildPriceComparison(current, upcoming).filter(isListedComparisonRow)
+
 const getUpcomingVisibility = (
   datedVersion: ChargingPlan | null,
   lastOfRun: ChargingPlan | null,
@@ -246,7 +250,7 @@ const getUpcomingVisibility = (
       ? `Until ${formatShortDisplayDate(addUtcDays(lastOfRun.valid_to, -1))}`
       : 'Before',
     upcomingLabel: `From ${formatShortDisplayDate(versionAfterRun.valid_from)}`,
-    rows: buildPriceComparison(datedVersion, versionAfterRun).filter(isListedComparisonRow),
+    rows: listComparedPrices(datedVersion, versionAfterRun),
   }
 }
 

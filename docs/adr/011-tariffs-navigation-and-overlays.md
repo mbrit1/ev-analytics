@@ -406,6 +406,23 @@ Whether a version is a promotion is still not stored, and the list does not gues
 it from prices or dates. Storing it would need a schema and sync change that
 only a label would use. The dates already tell the versions apart.
 
+### Removing upcoming prices in the editor (2026-12-24)
+
+Issue #380 adds one exceptional action to the editor. It concerns a single
+version, so it belongs to the open prices and not to the tariff's action menu:
+
+- The editor of upcoming prices offers Remove upcoming prices below the form's
+  buttons. If the tariff has no other version, it offers Delete tariff there, with
+  the same confirmation as in the action menu.
+- The confirmations follow the modal and app-shell exclusion rules above. While
+  a removal is being saved, the dialog cannot be closed.
+- After a removal, focus restoration waits until the list no longer contains the
+  version, then focuses the tariff's main anchor. If the removal retired the
+  tariff, the retired section opens and the tariff's heading gets focus, because
+  a retired card has no main anchor and its button would start a new tariff.
+- After a deletion in the editor, no card is left, so the list opens at the top
+  with focus on Add tariff.
+
 ## Preserved Product and Data Contracts
 
 - Creation and editing remain available offline and persist through existing

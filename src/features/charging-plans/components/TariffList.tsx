@@ -80,7 +80,8 @@ interface TariffListProps {
     onRetry: () => void;
   };
   onCloseForm: (intent?: 'create-cancel') => void;
-  onSaveComplete: (logicalTariffKey: string) => void;
+  /** Receives the saved tariff, or null when it was deleted and has no card to return to. */
+  onSaveComplete: (logicalTariffKey: string | null) => void;
   onRestorationComplete: () => void;
   onFormOpenChange?: (isOpen: boolean) => void;
   recoveryExclusion?: boolean;
@@ -281,9 +282,11 @@ export function TariffList({
   const [suppressPaidTariffSwitchFocusRestore, setSuppressPaidTariffSwitchFocusRestore] = useState(false);
   const [paidTariffSwitchPending, setPaidTariffSwitchPending] = useState(false);
   const [paidTariffSwitchError, setPaidTariffSwitchError] = useState<string | null>(null);
-  const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false);
+  const [editorDialog, setEditorDialog] = useState({ isOpen: false, isPending: false });
   const editButtonElementsRef = useRef<Record<string, HTMLAnchorElement | null>>({});
   const tariffActionTriggerElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
+  const retiredHeadingElementsRef = useRef<Record<string, HTMLHeadingElement | null>>({});
+  const removedVersionIdRef = useRef<string | null>(null);
   const retiredCreateButtonElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const createTariffFormRef = useRef<HTMLDivElement>(null);
   const addTariffActionRef = useRef<HTMLButtonElement>(null);
@@ -326,10 +329,13 @@ export function TariffList({
   const isTariffConfirmationOpen = (!isShellOwnedFormVisible && resolvedSurface.kind === 'retire' && pendingTariffRetirement != null)
     || (!isShellOwnedFormVisible && resolvedSurface.kind === 'delete' && activeSurfaceLogicalTariff != null)
     || pendingPaidTariffSwitch != null
-    || isDiscardDialogOpen;
-  const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending;
+    || editorDialog.isOpen;
+  const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending || editorDialog.isPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
+  const handleEditorDialogChange = useCallback((isOpen: boolean, isPending: boolean) => {
+    setEditorDialog({ isOpen, isPending });
+  }, []);
   const handleTariffActionOverlayChange = useCallback((logicalTariffKey: string, isOpen: boolean) => {
     setTariffActionOverlayKeys((current) => {
       if (isOpen && current.has(logicalTariffKey)) return current;
@@ -457,6 +463,10 @@ export function TariffList({
   useEffect(() => {
     if (!restorationRequest) return;
 
+    // Until the list has reloaded, the tariff can still have the card that removing its prices replaces.
+    const removedVersionId = removedVersionIdRef.current;
+    if (logicalTariffs.some(({ versions }) => versions.some(({ id }) => id === removedVersionId))) return;
+
     if (restorationRequest.type === 'position') {
       window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
       const focusKey = restorationRequest.focusTariffKey;
@@ -476,8 +486,22 @@ export function TariffList({
         onRestorationComplete();
         return;
       }
+      // Only a removal retires a tariff here. One that was added again still looks retired until the list reloads.
+      if (removedVersionId != null && logicalTariffsByKey.get(focusKey)?.lifecycle.kind === 'retired') {
+        const heading = retiredHeadingElementsRef.current[focusKey];
+        if (!heading) {
+          setIsRetiredTariffsOpen(true);
+          return;
+        }
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView?.({ block: 'center' });
+        removedVersionIdRef.current = null;
+        onRestorationComplete();
+        return;
+      }
       const editButton = editButtonElementsRef.current[focusKey];
       if (!editButton) return;
+      removedVersionIdRef.current = null;
       window.setTimeout(() => {
         editButtonElementsRef.current[focusKey]?.focus();
         onRestorationComplete();
@@ -493,7 +517,7 @@ export function TariffList({
         onRestorationComplete();
       }, 0);
     }
-  }, [logicalTariffs, onRestorationComplete, restorationRequest]);
+  }, [isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
 
   const handleCreateSubmit = async (submission: TariffFormSubmit) => {
     const authenticatedUserId = user?.id;
@@ -572,9 +596,17 @@ export function TariffList({
     openedVersions: readonly TariffVersionSnapshot[],
   ) => {
     await changeTariff({ ...change, tariff: toOpenedTariff(logicalTariff, openedVersions) });
+
+    if (change.kind === 'delete') {
+      onSaveComplete(null);
+      return;
+    }
+
+    removedVersionIdRef.current = change.kind === 'remove-upcoming' ? change.versionId : null;
+
     onSaveComplete(getLogicalTariffKey({
       provider_id: logicalTariff.providerId,
-      name: change.kind === 'add-version' ? logicalTariff.name : change.name,
+      name: 'name' in change ? change.name : logicalTariff.name,
     }));
   };
 
@@ -671,12 +703,15 @@ export function TariffList({
           target={tariffFormState.target}
           opened={openedPrices}
           today={utcToday}
+          providerVersions={logicalTariffs
+            .filter(({ providerId }) => providerId === activeEditLogicalTariff.providerId)
+            .flatMap(({ versions }) => versions)}
           getHref={(target) => getTariffEditHref(activeEditLogicalTariff.key, target)}
           onSwitch={(target) => onSwitchTariffPrices(activeEditLogicalTariff.key, target)}
           onSubmit={(change, openedVersions) => handlePricesSubmit(activeEditLogicalTariff, change, openedVersions)}
           onCancel={onCloseForm}
           isDialogBlocked={recoveryExclusion}
-          onDialogOpenChange={setIsDiscardDialogOpen}
+          onDialogOpenChange={handleEditorDialogChange}
         />
       )}
 
@@ -866,7 +901,15 @@ export function TariffList({
                   <Slab key={logicalTariff.key} className="space-y-4 p-6 @max-[14rem]/tariffs:px-[24px]">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between @max-[14rem]/tariffs:flex-col @max-[14rem]/tariffs:items-stretch">
                       <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                        <h2 className="text-xl font-semibold text-primary">{providerName}</h2>
+                        <h2
+                          ref={(element) => {
+                            retiredHeadingElementsRef.current[logicalTariff.key] = element;
+                          }}
+                          tabIndex={-1}
+                          className="rounded text-xl font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-4 focus-visible:ring-offset-surface"
+                        >
+                          {providerName}
+                        </h2>
                         {logicalTariff.name && (
                           <p className="text-sm text-secondary">{logicalTariff.name}</p>
                         )}

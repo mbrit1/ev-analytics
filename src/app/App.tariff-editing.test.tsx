@@ -29,7 +29,7 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
     onEditTariff: (logicalTariffKey: string, event: React.MouseEvent<HTMLAnchorElement>) => void;
     onSwitchTariffPrices: (logicalTariffKey: string, target: TariffEditTarget) => void;
     onCloseForm: (intent?: 'create-cancel') => void;
-    onSaveComplete: (logicalTariffKey: string) => void;
+    onSaveComplete: (logicalTariffKey: string | null) => void;
     onRestorationComplete: () => void;
     onFormOpenChange?: (isOpen: boolean) => void;
   }) => {
@@ -104,6 +104,9 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
             </button>
             <button type="button" onClick={() => onSwitchTariffPrices(currentTariffKey, { kind: 'new' })}>
               Add upcoming prices
+            </button>
+            <button type="button" onClick={() => onSaveComplete(null)}>
+              Delete Tariff
             </button>
             <button type="button" onClick={() => onCloseForm(tariffFormState.mode === 'create' ? 'create-cancel' : undefined)}>
               Cancel
@@ -317,6 +320,22 @@ describe('App tariff editing', () => {
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Open tariff Ionity Lidl Plus' })).toHaveFocus();
     });
+  });
+
+  it('returns to the top of the list and the Add Tariff action after a tariff was deleted in the editor', async () => {
+    // Arrange: Open the editor from a scrolled list.
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Tariffs' }));
+    await user.click(await screen.findByRole('link', { name: 'Open tariff Ionity Lidl' }));
+
+    // Act: Report that the tariff is gone.
+    await user.click(screen.getByRole('button', { name: 'Delete Tariff' }));
+
+    // Assert: The address of the deleted tariff is replaced, and focus does not need its card.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Tariff' })).toHaveFocus());
+    expect(mockScrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' });
+    expect(window.location.hash).toBe('#tariffs');
   });
 
   it('pushes an encoded app-owned edit entry from the current tariffs list without discarding unrelated history state', async () => {

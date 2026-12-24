@@ -3283,6 +3283,14 @@ describe('syncEngine', () => {
       timestamp: Date, retry: Partial<SyncOutbox> = {},
     ) => db.sync_outbox.add({ table_name: table, action, payload, timestamp, ...retry })
 
+    /** Captures the tariff as a form or confirmation does when the user opens it. */
+    const openTariff = async () => ({
+      userId: 'user-1', providerId: current.provider_id, name: current.name,
+      openedVersions: (await db.charging_plans.filter(plan => !plan.deleted_at).toArray()).map(plan => ({
+        id: plan.id, updated_at: plan.updated_at, valid_from: plan.valid_from, valid_to: plan.valid_to ?? null,
+      })),
+    })
+
     /** Simulates the server, including its rejection of overlapping versions. */
     function mockServer(plans: ChargingPlan[] = []) {
       const server = {
@@ -3318,12 +3326,6 @@ describe('syncEngine', () => {
       await db.charging_plans.add(current)
       const server = mockServer([current])
       server.fails = id => id !== current.id
-      const openTariff = async () => ({
-        userId: 'user-1', providerId: current.provider_id, name: current.name,
-        openedVersions: (await db.charging_plans.toArray()).map(plan => ({
-          id: plan.id, updated_at: plan.updated_at, valid_from: plan.valid_from, valid_to: plan.valid_to ?? null,
-        })),
-      })
       await changeTariff({
         kind: 'add-version', tariff: await openTariff(), validFrom: upcomingStart, validTo: null,
         affiliation: undefined, notes: undefined, prices: buildPrices({ ac_price_per_kwh: 65 }),
@@ -3367,6 +3369,40 @@ describe('syncEngine', () => {
       // Assert: The previous version continues and the removed one stays deleted.
       expect(server.plans.get('current')?.valid_to).toBeNull()
       expect(server.plans.get('upcoming')?.deleted_at).toEqual(at(10))
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it.each([
+      { history: 'before their first sync', syncs: false, failing: [] },
+      { history: 'after they were uploaded', syncs: true, failing: [] },
+      { history: 'after every upload failed', syncs: true, failing: ['current', 'upcoming'] },
+      { history: 'after only their own upload failed', syncs: true, failing: ['upcoming'] },
+    ])('removes upcoming prices $history without an overlap or gap on the server', async ({ syncs, failing }) => {
+      // Arrange: Add upcoming prices offline and sync them, or not.
+      vi.useFakeTimers({ toFake: ['Date'], now: start })
+      onTestFinished(() => { vi.useRealTimers() })
+      await db.providers.add(buildProvider())
+      await db.charging_plans.add(current)
+      const server = mockServer([current])
+      await changeTariff({
+        kind: 'add-version', tariff: await openTariff(), validFrom: upcomingStart, validTo: null,
+        affiliation: undefined, notes: undefined, prices: buildPrices({ ac_price_per_kwh: 65 }),
+      })
+      const added = (await db.charging_plans.toArray()).find(plan => plan.id !== current.id)!
+      server.fails = id => failing.includes(id === current.id ? 'current' : 'upcoming')
+      if (syncs) await processOutbox()
+      server.fails = () => false
+
+      // Act: Remove them, sync, and sync again once any retry is due.
+      vi.setSystemTime(at(10))
+      await changeTariff({ kind: 'remove-upcoming', tariff: await openTariff(), versionId: added.id })
+      await processOutbox()
+      vi.setSystemTime(at(3600))
+      await processOutbox()
+
+      // Assert: The earlier prices continue without an end, and nothing is left to sync.
+      const active = [...server.plans.values()].filter(plan => !plan.deleted_at)
+      expect(active).toEqual([expect.objectContaining({ id: 'current', valid_to: null })])
       expect(await db.sync_outbox.count()).toBe(0)
     })
 

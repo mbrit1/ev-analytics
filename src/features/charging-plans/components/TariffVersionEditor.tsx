@@ -11,7 +11,14 @@ import {
   parseUtcDateInput,
   type LogicalTariff,
 } from '../model/logicalTariffs';
-import type { AddVersionChange, EditCurrentChange, EditUpcomingChange } from '../model/tariffChanges';
+import type { ChargingPlan } from '../../../infra/db';
+import type {
+  AddVersionChange,
+  DeleteTariffChange,
+  EditCurrentChange,
+  EditUpcomingChange,
+  RemoveUpcomingChange,
+} from '../model/tariffChanges';
 import { listEditablePrices, type OpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import {
   findFollowingVersion,
@@ -21,7 +28,11 @@ import {
   type NewVersionStartRange,
   type TariffVersionSnapshot,
 } from '../model/tariffTimelineRules';
+import { planUpcomingRemoval } from '../model/upcomingRemoval';
+import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
 import { DiscardChangesDialog } from './DiscardChangesDialog';
+import { LabeledValues } from './LabeledValues';
+import { RemoveUpcomingPricesDialog } from './RemoveUpcomingPricesDialog';
 import { TariffDetailFieldsets } from './TariffDetailFieldsets';
 import { tariffDetailFields, toTariffDetailFormFields, toTariffVersionDetails } from './tariffDetails';
 import { TariffFormShell } from './TariffFormShell';
@@ -31,7 +42,9 @@ import { TariffPricesNavigation } from './TariffPricesNavigation';
 export type TariffPricesChange =
   | Omit<EditCurrentChange, 'tariff'>
   | Omit<EditUpcomingChange, 'tariff'>
-  | Omit<AddVersionChange, 'tariff'>;
+  | Omit<AddVersionChange, 'tariff'>
+  | Omit<RemoveUpcomingChange, 'tariff'>
+  | Omit<DeleteTariffChange, 'tariff'>;
 
 /** Props for {@link TariffVersionEditor}. */
 export interface TariffVersionEditorProps {
@@ -44,6 +57,8 @@ export interface TariffVersionEditorProps {
   opened: OpenedPrices;
   /** The current UTC day. */
   today: Date;
+  /** Versions of all tariffs at the provider, to find monthly fees that would overlap. */
+  providerVersions: readonly ChargingPlan[];
   getHref: (target: TariffEditTarget) => string;
   onSwitch: (target: TariffEditTarget) => void;
   /** Saves the change against the versions that were shown when the prices were opened. */
@@ -51,7 +66,8 @@ export interface TariffVersionEditorProps {
   onCancel: () => void;
   /** Closes the editor's dialog, because another one needs the screen. */
   isDialogBlocked: boolean;
-  onDialogOpenChange: (isOpen: boolean) => void;
+  /** Reports whether a dialog is open and whether it is saving, when it must not be closed. */
+  onDialogOpenChange: (isOpen: boolean, isPending: boolean) => void;
 }
 
 const priceFormSchema = z.object({
@@ -102,19 +118,6 @@ function describeStartRange({ last }: NewVersionStartRange, lastStart: Date, tod
     : `${earliest}.`;
 }
 
-function FixedDates({ rows }: { rows: [label: string, value: string][] }): React.ReactElement {
-  return (
-    <dl className="space-y-3 text-sm">
-      {rows.map(([label, value]) => (
-        <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <dt className="text-slab-secondary">{label}</dt>
-          <dd className="font-medium text-primary tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 interface PriceFormProps extends Omit<TariffVersionEditorProps, 'target'> {
   focusHeading: boolean;
 }
@@ -124,6 +127,7 @@ function PriceForm({
   tariffLabel,
   opened: liveOpened,
   today,
+  providerVersions,
   getHref,
   onSwitch,
   onSubmit,
@@ -138,6 +142,10 @@ function PriceForm({
   const [versions] = useState(tariff.versions);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [pendingSwitch, setPendingSwitch] = useState<{ target: TariffEditTarget; link: HTMLAnchorElement } | null>(null);
+  const [removalState, setRemovalState] = useState<'closed' | 'open' | 'pending'>('closed');
+  const removeButtonRef = useRef<HTMLButtonElement>(null);
+  // Without another version, removing these prices would delete the tariff.
+  const isOnlyVersion = versions.length === 1;
   const startRange = getNewVersionStartRange(versions, today);
   const canRename = kind !== 'new' && isNamingVersion(versions, version.id, today);
   const isDirectlyFollowed = version.valid_to != null
@@ -168,21 +176,26 @@ function PriceForm({
     setPendingSwitch(null);
   }
 
-  // Focus returns to the link only after the dialog has made the page reachable again, and
+  if (isDialogBlocked && removalState === 'open') {
+    setRemovalState('closed');
+  }
+
+  const isDialogOpen = pendingSwitch != null || removalState !== 'closed';
+  // Focus returns to the control only after the dialog has made the page reachable again, and
   // not at all when another dialog takes over.
-  const focusAfterDialogRef = useRef<HTMLAnchorElement | null>(null);
+  const focusAfterDialogRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (pendingSwitch) return;
+    if (isDialogOpen) return;
     focusAfterDialogRef.current?.focus();
     focusAfterDialogRef.current = null;
-  }, [pendingSwitch]);
+  }, [isDialogOpen]);
 
-  const isDialogOpen = pendingSwitch != null;
+  const isRemovalPending = removalState === 'pending';
   useEffect(() => {
     if (!isDialogOpen) return;
-    onDialogOpenChange(true);
-    return () => onDialogOpenChange(false);
-  }, [isDialogOpen, onDialogOpenChange]);
+    onDialogOpenChange(true, isRemovalPending);
+    return () => onDialogOpenChange(false, false);
+  }, [isDialogOpen, isRemovalPending, onDialogOpenChange]);
 
   const handleActivate = (target: TariffEditTarget, isOpen: boolean, event: MouseEvent<HTMLAnchorElement>) => {
     if (!isOrdinaryLinkActivation(event)) return;
@@ -222,6 +235,22 @@ function PriceForm({
     }
   };
 
+  const closeRemoval = () => {
+    focusAfterDialogRef.current = removeButtonRef.current;
+    setRemovalState('closed');
+  };
+
+  /** Saves a removal and passes a refusal on to the dialog, which stays open to show it. */
+  const saveRemoval = async (change: TariffPricesChange) => {
+    setRemovalState('pending');
+    try {
+      await onSubmit(change, snapshotTariffVersions(versions));
+    } catch (error) {
+      setRemovalState('open');
+      throw error;
+    }
+  };
+
   const lastDay = version.valid_to ? formatLongDisplayDate(lastDayOf(version.valid_to)) : 'Open-ended';
   const lastVersionIsCurrent = version.valid_from.getTime() <= today.getTime();
   const editable = listEditablePrices(tariff, today);
@@ -252,6 +281,17 @@ function PriceForm({
             getHref={getHref}
             onActivate={handleActivate}
           />
+        )}
+        footer={kind === 'upcoming' && (
+          <button
+            ref={removeButtonRef}
+            type="button"
+            disabled={isSubmitting}
+            onClick={() => setRemovalState('open')}
+            className="min-h-[48px] w-full rounded-xl border border-slab-border px-6 py-2 font-bold text-(--feedback-error-foreground) disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-auto"
+          >
+            {isOnlyVersion ? 'Delete tariff' : 'Remove upcoming prices'}
+          </button>
         )}
       >
         <section className="space-y-6" aria-labelledby="tariff-prices-heading">
@@ -292,7 +332,7 @@ function PriceForm({
           )}
           {kind !== 'new' && (
             <div className="space-y-3">
-              <FixedDates
+              <LabeledValues
                 rows={[
                   ['Valid from', formatLongDisplayDate(version.valid_from)],
                   ...(isEndEditable ? [] : [['Valid to', lastDay] satisfies [string, string]]),
@@ -345,6 +385,25 @@ function PriceForm({
             setPendingSwitch(null);
             onSwitch(pendingSwitch.target);
           }}
+        />
+      )}
+      {removalState !== 'closed' && !isOnlyVersion && (
+        <RemoveUpcomingPricesDialog
+          removal={planUpcomingRemoval(versions, version.id, providerVersions)}
+          today={today}
+          isPending={isRemovalPending}
+          onConfirm={() => saveRemoval({ kind: 'remove-upcoming', versionId: version.id })}
+          onKeep={closeRemoval}
+        />
+      )}
+      {removalState !== 'closed' && isOnlyVersion && (
+        <DeleteLogicalTariffDialog
+          logicalTariffLabel={tariffLabel}
+          isDeleting={isRemovalPending}
+          // The editor places focus itself, so that another dialog taking over keeps it.
+          suppressFocusRestore
+          onConfirm={() => saveRemoval({ kind: 'delete' })}
+          onCancel={closeRemoval}
         />
       )}
     </>

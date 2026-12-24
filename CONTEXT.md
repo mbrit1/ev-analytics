@@ -32,3 +32,15 @@ The start of a tariff version whose prices or fees differ from those of the vers
 **Promotion**:
 A temporary price change entered together with the prices that follow it. Once entered, it is two ordinary tariff versions with no special status.
 _Avoid_: Promo version, restoration
+
+**Remove**:
+To take out one set of upcoming prices. Earlier prices that they directly follow continue in their place; the tariff keeps its other versions.
+_Avoid_: Cancel, delete prices
+
+**Retire**:
+To end a tariff after today and drop its upcoming prices. Its history stays visible, and it can only be used again by adding it anew.
+_Avoid_: Cancel, archive, deactivate
+
+**Delete**:
+To remove a tariff with all its versions, including past ones. Recorded charging sessions keep their prices.
+_Avoid_: Remove tariff

@@ -602,7 +602,9 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     selectedPricingSource,
   ]);
 
-  React.useEffect(() => {
+  // Layout effects select the tariff in the same step that enables Save. Later, a quick
+  // save would be refused although the form already shows the tariff.
+  React.useLayoutEffect(() => {
     if (isForeignSession) {
       if (getValues('provider_id')) {
         setValue('provider_id', '', { shouldDirty: true });
@@ -677,7 +679,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     setValue,
   ]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (selectedPricingSource !== 'plan') {
       return;
     }

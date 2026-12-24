@@ -20,12 +20,17 @@ const promoEnd = addUtcDays(today, 9);
 const resumeDate = addUtcDays(today, 10);
 type FormState = React.ComponentProps<typeof TariffList>['tariffFormState'];
 
+type RestorationRequest = React.ComponentProps<typeof TariffList>['restorationRequest'];
+
+/** Coordinates the list and the editor like the app shell. */
 function Harness() {
   const [formState, setFormState] = useState<FormState>({ mode: 'closed' });
+  const [restorationRequest, setRestorationRequest] = useState<RestorationRequest>();
+  const [completeRestoration] = useState(() => () => setRestorationRequest(undefined));
   return (
     <TariffList
       tariffFormState={formState}
-      onCreateTariff={vi.fn()}
+      onCreateTariff={() => setFormState({ mode: 'create' })}
       getTariffEditHref={(key) => `#tariffs/edit/${encodeURIComponent(key)}`}
       onEditTariff={(logicalTariffKey, event) => {
         event.preventDefault();
@@ -36,8 +41,14 @@ function Harness() {
         providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn(),
       }}
       onCloseForm={() => setFormState({ mode: 'closed' })}
-      onSaveComplete={() => setFormState({ mode: 'closed' })}
-      onRestorationComplete={vi.fn()}
+      onSaveComplete={(key) => {
+        setFormState({ mode: 'closed' });
+        setRestorationRequest({
+          type: 'position', scrollY: 0, focusTariffKey: key, ...(key == null ? { focusAction: 'add-tariff' } : {}),
+        });
+      }}
+      restorationRequest={restorationRequest}
+      onRestorationComplete={completeRestoration}
     />
   );
 }
@@ -272,5 +283,108 @@ describe('TariffList with stored tariffs', () => {
       { id: 'base', name: 'eCharge', ac_price_per_kwh: 44 },
       { id: 'second', name: 'eCharge', ac_price_per_kwh: 39 },
     ]));
+  });
+
+  it('focuses the card of a retired tariff that was added again, not its old entry', async () => {
+    // Arrange: The tariff ended yesterday.
+    await db.charging_plans.update('base', { valid_to: today });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('button', { name: /retired tariffs/i }));
+
+    // Act: Add it again under the same name.
+    await user.click(screen.getByRole('button', { name: 'Create new from retired' }));
+    await user.click(await screen.findByRole('button', { name: 'Save Tariff' }));
+
+    // Assert: The same tariff is active again, and focus is on its card.
+    const card = await screen.findByRole('link', { name: /open tariff lidl/i });
+    await waitFor(() => expect(card).toHaveFocus());
+  });
+
+  describe('removing upcoming prices', () => {
+    const addUpcoming = async () => {
+      await changeTariff({
+        kind: 'add-version', tariff: await openTariff(), validFrom: resumeDate, validTo: null,
+        affiliation: undefined, notes: undefined, prices: { ac_price_per_kwh: 45, monthly_base_fee: 0, session_fee: 0 },
+      });
+      return (await plansByStart())[1];
+    };
+
+    it('removes them offline, continues the current prices and returns to the tariff', async () => {
+      // Arrange: Open prices that were never synced, and type into them.
+      const upcoming = await addUpcoming();
+      const user = userEvent.setup();
+      render(<Harness />);
+      await openPrices(user, /^upcoming/i);
+      fireEvent.change(await screen.findByLabelText('AC Price'), { target: { value: '0,51' } });
+
+      // Act: Remove them.
+      await user.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
+      expect(screen.getByText('The current prices will continue with no end date.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Remove prices' }));
+
+      // Assert: The unsaved price is gone too, without another question.
+      await waitFor(() => expect(screen.getByRole('link', { name: /open tariff lidl/i })).toHaveFocus());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(await db.charging_plans.get('base')).toMatchObject({ valid_to: null, ac_price_per_kwh: 39 });
+      expect(await db.charging_plans.get(upcoming.id)).toMatchObject({ ac_price_per_kwh: 45, deleted_at: expect.any(Date) });
+      expect((await db.sync_outbox.orderBy('id').toArray()).map(({ action }) => action)).toEqual(['UPDATE', 'INSERT', 'DELETE', 'UPDATE']);
+    });
+
+    it('shows and focuses the tariff among the retired ones when its other prices have ended', async () => {
+      // Arrange: The earlier prices ended yesterday, and the upcoming ones follow a gap.
+      const base = (await db.charging_plans.get('base'))!;
+      await db.charging_plans.bulkPut([
+        { ...base, valid_to: today }, { ...base, id: 'upcoming', valid_from: resumeDate },
+      ]);
+      const user = userEvent.setup();
+      render(<Harness />);
+      await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+
+      // Act: Remove the upcoming prices.
+      await user.click(await screen.findByRole('button', { name: 'Remove upcoming prices' }));
+      await user.click(screen.getByRole('button', { name: 'Remove prices' }));
+
+      // Assert: Focus is on the tariff, not on the button that would add it again.
+      const retired = await screen.findByRole('region', { name: 'Retired tariffs' });
+      await waitFor(() => expect(within(retired).getByRole('heading', { name: 'Lidl' })).toHaveFocus());
+    });
+
+    it('deletes a tariff without other prices and focuses the page action', async () => {
+      // Arrange: The tariff has not started.
+      await db.charging_plans.update('base', { valid_from: resumeDate });
+      const user = userEvent.setup();
+      render(<Harness />);
+      await user.click(await screen.findByRole('link', { name: /open tariff lidl/i }));
+
+      // Act: Delete it from the editor.
+      await user.click(await screen.findByRole('button', { name: 'Delete tariff' }));
+      await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+
+      // Assert: No card is left to focus.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add tariff' })).toHaveFocus());
+      expect(await screen.findByText('No Tariffs Yet')).toBeInTheDocument();
+      expect((await db.charging_plans.get('base'))?.deleted_at).toEqual(expect.any(Date));
+    });
+
+    it('explains the old address of removed prices', async () => {
+      // Arrange: Remove upcoming prices.
+      const upcoming = await addUpcoming();
+      await changeTariff({ kind: 'remove-upcoming', tariff: await openTariff(), versionId: upcoming.id });
+
+      // Act: Open their address again.
+      render(
+        <TariffList
+          tariffFormState={{ mode: 'edit', logicalTariffKey: 'p1::lidl', target: { kind: 'upcoming', versionId: upcoming.id } }}
+          onCreateTariff={vi.fn()} getTariffEditHref={() => '#'} onEditTariff={vi.fn()} onSwitchTariffPrices={vi.fn()}
+          tariffLocationHydration={{ providers: { status: 'ready' }, chargingPlans: { status: 'ready' }, onRetry: vi.fn() }}
+          onCloseForm={vi.fn()} onSaveComplete={vi.fn()} onRestorationComplete={vi.fn()}
+        />,
+      );
+
+      // Assert: The page says so and offers no form.
+      expect(await screen.findByText('Upcoming prices are no longer available')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^save/i })).not.toBeInTheDocument();
+    });
   });
 });
