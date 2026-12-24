@@ -25,6 +25,8 @@ export interface SyncRuntimeDeps {
   loadSyncEngine: () => Promise<SyncEngineModule>;
   /** Registers a callback for browser online events and returns cleanup. */
   addOnlineListener: (listener: () => void) => () => void;
+  /** Registers a callback for the document becoming visible and returns cleanup. */
+  addVisibleListener: (listener: () => void) => () => void;
   /** Registers a callback for new outbox entries and returns cleanup. */
   subscribeOutboxCreates: (listener: () => void) => () => void;
   /** Logger used for non-fatal runtime sync errors. */
@@ -36,6 +38,13 @@ const defaultDeps: SyncRuntimeDeps = {
   addOnlineListener: (listener: () => void) => {
     window.addEventListener('online', listener);
     return () => window.removeEventListener('online', listener);
+  },
+  addVisibleListener: (listener: () => void) => {
+    const handler = () => {
+      if (document.visibilityState === 'visible') listener();
+    };
+    document.addEventListener('visibilitychange', handler);
+    return () => document.removeEventListener('visibilitychange', handler);
   },
   subscribeOutboxCreates: (listener: () => void) => {
     const hookHandler = (_primKey: unknown, _obj: unknown, transaction: { on: (eventName: 'complete', cb: () => void) => void }) => {
@@ -153,9 +162,12 @@ export async function runSyncRuntimeExclusive<T>(callback: () => Promise<T>): Pr
 /**
  * Starts the authenticated sync runtime and returns a disposer.
  *
- * The runtime runs initial hydration once, then processes outbox sync work on
- * startup, online events, and newly queued outbox items. It guarantees only one
- * active run at a time and coalesces overlapping triggers into one rerun.
+ * The runtime hydrates and then processes outbox sync work on startup, repeats
+ * only the outbox work on online events and newly queued outbox items, and does
+ * both again when the document becomes visible. While offline, that repeat
+ * hydration waits for the next trigger. Hydration that did not succeed is also
+ * retried on later triggers. It guarantees only one active run at a time and
+ * coalesces overlapping triggers into one rerun.
  */
 export function startSyncRuntime(
   options: { userId: string | undefined },
@@ -279,6 +291,11 @@ export function startSyncRuntime(
   const unsubscribeOnline = deps.addOnlineListener(() => {
     requestRun();
   });
+  const unsubscribeVisible = deps.addVisibleListener(() => {
+    // Otherwise a hydrated runtime never pulls other devices' changes again.
+    hasHydrated = false;
+    if (navigator.onLine) requestRun();
+  });
   const unsubscribeOutbox = deps.subscribeOutboxCreates(() => {
     requestRun();
   });
@@ -305,6 +322,7 @@ export function startSyncRuntime(
     isDisposed = true;
     abortController.abort();
     unsubscribeOnline();
+    unsubscribeVisible();
     unsubscribeOutbox();
     activeRuntimeRetries.delete(requestRun);
     activeRuntimeControls.delete(runtimeControl);

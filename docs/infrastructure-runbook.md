@@ -699,8 +699,8 @@ only copy of a change. Never delete queue rows or clear storage to force logout.
   in and browser storage is available. Use **Check again**. An unreadable queue
   or a change of identity cannot safely authorize sign-out.
 - **Delayed upload** — Reconnect and wait for the delay to pass. The deadline
-  alone does not start synchronization. Check again and use **Retry sync** when
-  available. A request still respects dependencies and retry delays.
+  alone does not start synchronization. Returning to the app does. Check again
+  and use **Retry sync** when available. A request still respects dependencies and retry delays.
 - **Provider conflict** — Reconnect and use **Review provider conflict**. Check
   the proposed provider and affected records before confirming. An older
   untyped failure cannot use this review.

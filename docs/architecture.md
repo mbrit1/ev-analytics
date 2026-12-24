@@ -162,9 +162,11 @@ Domain screens read from Dexie. Feature hooks scope records to the authenticated
 [`App`](../src/app/App.tsx) starts the sync runtime only for an authenticated user.
 The runtime hydrates on startup and processes the outbox even after a failed
 pull. Browser `online` events and committed outbox insertions request another
-pass. Overlapping triggers coalesce into one rerun. An explicit retry requests
-a sync pass. After successful hydration, that pass can replay queued writes
-without another download. If hydration fails or replay detects a missing
+pass. Returning to the app while online repeats the pull and then the replay, so
+changes from other devices arrive without a reload. If the app reopens offline,
+the next pass repeats the pull. Overlapping triggers coalesce into one rerun. An
+explicit retry requests a sync pass. After successful hydration, that pass can
+replay queued writes without another download. If hydration fails or replay detects a missing
 local session receipt, the next pass repeats the pull.
 
 Hydration and outbox replay require the browser's Web Locks API to hold a
