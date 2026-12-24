@@ -635,7 +635,7 @@ describe('App mobile action dock', () => {
     await user.click(screen.getAllByRole('button', { name: 'Sign Out' })[0]);
 
     // Assert: The alert is surfaced and the app shell remains interactive.
-    expect(screen.getByRole('alert')).toHaveTextContent('network down');
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
     expect(screen.getByRole('button', { name: 'Add Session' })).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });
@@ -659,8 +659,8 @@ describe('App mobile action dock', () => {
     await user.click(screen.getAllByRole('button', { name: 'Sign Out' })[0]);
 
     // Assert: The auth error is logged and the shell stays mounted.
-    expect(consoleErrorSpy).toHaveBeenCalledWith('Sign-out failed:', authError);
-    expect(screen.getByRole('alert')).toHaveTextContent('Token revoked');
+    expect(consoleErrorSpy).toHaveBeenCalledWith('Sign-out failed.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
     expect(screen.getByRole('button', { name: 'Add Session' })).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });

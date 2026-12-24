@@ -18,7 +18,10 @@ const { auth, dispose, isMockMode } = vi.hoisted(() => ({
 
 vi.mock('../../../infra/mocks', () => ({ isMockMode }));
 vi.mock('../../../infra/supabase', () => ({ supabase: { auth } }));
-vi.mock('../../offline-sync', () => ({ disposeActiveSyncRuntime: dispose }));
+vi.mock('../../offline-sync', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../offline-sync')>(),
+  disposeActiveSyncRuntime: dispose,
+}));
 vi.mock('../../../infra/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../infra/db')>();
   return { ...actual, clearLocalUserData: vi.fn(actual.clearLocalUserData) };
@@ -288,6 +291,163 @@ describe.each(['production', 'mock'])('%s sign-out guard', (mode) => {
     expectNoSignOut();
     expect(response).toMatchObject({ blocked: 'uncertain' });
     expect(JSON.stringify(response)).not.toContain('private auth detail');
+  });
+
+  it.each<[string, SyncOutbox[], string]>([
+    ['new upload', [upload], 'retry'],
+    ['retry due', [{ ...upload, ...failure, next_attempt_at: timestamp }], 'retry'],
+    ['delayed parent and dependent', [
+      { ...conflict, failure_kind: undefined, next_attempt_at: new Date('2099-01-01') },
+      upload,
+    ], 'delayed'],
+    ['later independent upload', [
+      { ...upload, ...failure, next_attempt_at: new Date('2099-01-01') },
+      createSyncOutboxEntry('providers', 'INSERT', provider, timestamp),
+    ], 'retry'],
+    ['terminal failure before another write', [
+      { ...upload, ...failure }, createSyncOutboxEntry('providers', 'INSERT', provider, timestamp),
+    ], 'blocked'],
+    ['untyped provider conflict', [{ ...conflict, failure_kind: undefined }, upload], 'blocked'],
+    ['known tariff overlap', [{
+      ...createSyncOutboxEntry('charging_plans', 'UPDATE', plan, timestamp), ...failure,
+      last_error: 'Paid tariff validity overlaps with another active paid tariff for this provider',
+    }], 'overlap'],
+    ['unrecognized tariff error', [{
+      ...createSyncOutboxEntry('charging_plans', 'UPDATE', plan, timestamp), ...failure,
+    }], 'blocked'],
+  ])('offers safe guidance for %s', async (_label, rows, kind) => {
+    // Arrange
+    await db.sync_outbox.bulkAdd(rows);
+    const { result } = await start();
+
+    // Act
+    const response = await result.current.signOut();
+
+    // Assert
+    expect(response).toMatchObject({ blocked: 'pending', guidance: { kind } });
+    expectNoSignOut();
+  });
+
+  it('restricts provider review to both verified identifiers and rechecks ownership', async () => {
+    // Arrange
+    const terminalOutboxId = await db.sync_outbox.add(conflict);
+    const { result } = await start();
+
+    // Act
+    const response = await result.current.signOut();
+    if (!response.blocked) throw new Error('Expected a blocked attempt');
+    await db.sync_outbox.add({ ...upload, payload: { ...receipt, user_id: other.user.id } });
+
+    // Assert
+    expect(response.guidance).toEqual({ kind: 'provider', terminalOutboxId, stagedProviderId: provider.id });
+    await expect(response.checkAgain()).resolves.toEqual({ kind: 'uncertain' });
+    expectNoSignOut();
+  });
+
+  it('keeps the warning when a queued session no longer has a local receipt', async () => {
+    // Arrange
+    await db.sessions.clear();
+    await db.sync_outbox.add(upload);
+    const { result } = await start();
+
+    // Act
+    const response = await result.current.signOut();
+
+    // Assert
+    expect(response).toMatchObject({ blocked: 'pending', guidance: { kind: 'missing' } });
+    expectNoSignOut();
+  });
+
+  it.each([1, 2] as const)('starts a fresh attempt after cancelling outstanding read %i', async number => {
+    // Arrange
+    const { result } = await start();
+    const { reads, release } = holdRead(number);
+    const controller = new AbortController();
+    const first = result.current.signOut({ signal: controller.signal, onExecuting: vi.fn() });
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(number));
+
+    // Act
+    controller.abort();
+    await db.sync_outbox.add(upload);
+    const second = result.current.signOut();
+    expect(result.current.signOut()).toBe(second);
+    expect(reads).toHaveBeenCalledTimes(number);
+    release([]);
+    await first;
+    const response = await second;
+
+    // Assert
+    expect(response.blocked).toBe('pending');
+    if (!response.blocked) throw new Error('Expected the new receipt to block sign-out');
+    await db.sync_outbox.clear();
+    await expect(response.checkAgain()).resolves.toEqual({ kind: 'empty' });
+    expectNoSignOut();
+  });
+
+  it.each(['due', 'older', 'mixed', 'delayed'])('checks a %s overlap repair against replay ordering', async mode => {
+    // Arrange
+    const terminal = {
+      ...createSyncOutboxEntry('charging_plans', 'INSERT', plan, timestamp), ...failure,
+      last_error: 'Paid tariff validity overlaps with another active paid tariff for this provider',
+    };
+    const delayed = new Date('2099-01-01');
+    const repair = {
+      ...createSyncOutboxEntry('charging_plans', 'UPDATE', plan, timestamp), ...failure,
+      next_attempt_at: mode === 'delayed' ? delayed : timestamp,
+    };
+    await db.sync_outbox.bulkAdd([
+      ...(mode === 'mixed' ? [{ ...terminal, next_attempt_at: delayed }] : []),
+      ...(mode === 'older' ? [repair, terminal] : [terminal, repair]),
+      createSyncOutboxEntry('provider_plan_selections', 'INSERT', selection, timestamp),
+    ]);
+    const { result } = await start();
+
+    // Act
+    const response = await result.current.signOut();
+
+    // Assert
+    expect(response).toMatchObject({ blocked: 'pending', guidance: { kind: mode === 'due' ? 'retry' : 'overlap' } });
+    expectNoSignOut();
+  });
+
+  it('can cancel while the final queue read is outstanding', async () => {
+    // Arrange
+    const { result } = await start();
+    const { reads, release } = holdRead(2);
+    const controller = new AbortController();
+    const onExecuting = vi.fn();
+
+    // Act
+    const attempt = result.current.signOut({ signal: controller.signal, onExecuting });
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+    controller.abort();
+    release([]);
+    await attempt;
+
+    // Assert
+    expectNoSignOut();
+    expect(onExecuting).not.toHaveBeenCalled();
+    expect(await db.sessions.get(receipt.id)).toEqual(receipt);
+  });
+
+  it('rechecks without signing out, even after recovery, and rejects stale owner results', async () => {
+    // Arrange
+    const { result } = await start();
+    auth.getSession.mockRejectedValueOnce(new Error('private'));
+    const attempt = await result.current.signOut();
+    if (!attempt.blocked) throw new Error('Expected a blocked attempt');
+
+    // Act
+    await db.sync_outbox.add(upload);
+    await expect(attempt.checkAgain()).resolves.toMatchObject({ kind: 'pending' });
+    await db.sync_outbox.clear();
+    await expect(attempt.checkAgain()).resolves.toEqual({ kind: 'empty' });
+    act(() => auth.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', other));
+
+    // Assert
+    await expect(attempt.checkAgain()).resolves.toEqual({ kind: 'uncertain' });
+    expectNoSignOut();
+    expect(await db.sessions.get(receipt.id)).toEqual(receipt);
   });
 
   it('requires a new explicit attempt after the queue empties, then drains and clears once', async () => {

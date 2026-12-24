@@ -6,7 +6,7 @@ import { isMockMode } from '../../../infra/mocks';
 import { MOCK_AUTH_CREDENTIALS, MOCK_AUTH_SESSION, MOCK_AUTH_USER } from '../../../infra/mocks/mockAuth';
 import { clearLocalUserData } from '../../../infra/db';
 import { disposeActiveSyncRuntime } from '../../offline-sync';
-import { guardSignOut, uncertainSignOut, type SignOutResult } from '../services/signOutGuard';
+import { guardSignOut, uncertainSignOut, type SignOutOptions, type SignOutResult } from '../services/signOutGuard';
 
 interface AuthContextType {
   /** The current Supabase user, or the local mock user when mock mode is active. */
@@ -18,7 +18,7 @@ interface AuthContextType {
   /** Signs a user in via email/password; mock mode accepts any credentials. */
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
   /** Checks for unsynced changes before signing out and clearing local data. */
-  signOut: () => Promise<SignOutResult>;
+  signOut: (options?: SignOutOptions) => Promise<SignOutResult>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -55,7 +55,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Invalidate even a change away and back during one read, before React rerenders.
   const identity = useRef({ id: user?.id });
-  const activeSignOut = useRef<{ owner: typeof identity.current; promise: Promise<SignOutResult> } | null>(null);
+  const activeSignOut = useRef<{
+    owner: typeof identity.current;
+    promise: Promise<SignOutResult>;
+    cancelled: () => boolean;
+  } | null>(null);
 
   function observeIdentity(id: string | undefined) {
     if (identity.current.id !== id) identity.current = { id };
@@ -115,7 +119,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signOut = (): Promise<SignOutResult> => {
+  const signOut = (options?: SignOutOptions): Promise<SignOutResult> => {
     const owner = identity.current;
     if (
       loading || typeof owner.id !== 'string' || !owner.id.trim()
@@ -125,11 +129,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const active = activeSignOut.current;
-    if (active) return active.owner === owner ? active.promise : Promise.resolve(uncertainSignOut());
+    if (active && active.owner !== owner) return Promise.resolve(uncertainSignOut());
+    if (active && !active.cancelled()) return active.promise;
 
-    const promise = guardSignOut(owner.id, () => identity.current === owner, executeSignOut)
-      .finally(() => { activeSignOut.current = null; });
-    activeSignOut.current = { owner, promise };
+    // A dismissed check may still be reading Dexie. Queue the new explicit
+    // request behind it without inheriting the cancelled check or its signal.
+    const userId = owner.id;
+    let executing = false;
+    const run = () => guardSignOut(userId, () => identity.current === owner, () => {
+      executing = true;
+      return executeSignOut();
+    }, options);
+    const promise = (active ? active.promise.then(run) : run()).finally(() => {
+      if (activeSignOut.current?.promise === promise) activeSignOut.current = null;
+    });
+    activeSignOut.current = { owner, promise, cancelled: () => !executing && !!options?.signal.aborted };
     return promise;
   };
 

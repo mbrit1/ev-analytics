@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted architectural direction, amended 2026-12-23. Implementation pending.
+Accepted architectural direction, amended 2026-12-23. Shared guard implemented.
 
 [Issue #373](https://github.com/mbrit1/ev-analytics/issues/373) tracks delivery.
 The [architecture guide](../architecture.md#sign-out-isolation) describes the
@@ -249,4 +249,4 @@ remain applicable if that architecture is revived.
 The reduced sign-out guard has its own acceptance criteria in
 [issue #373](https://github.com/mbrit1/ev-analytics/issues/373).
 
-Update the architecture guide and recovery guidance when the guard ships.
+See [blocked sign-out recovery](../infrastructure-runbook.md#blocked-sign-out) for operational guidance.

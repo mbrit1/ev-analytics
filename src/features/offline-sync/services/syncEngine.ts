@@ -224,6 +224,44 @@ function canContinuePastTerminalOutboxItem(item: SyncOutbox): boolean {
   return isBlockedProviderNameConflict(item) || isBlockedChargingPlanOverlap(item);
 }
 
+/** Safe suggestions only. The runtime remains responsible for ordering and acknowledgement. */
+export type PendingSyncGuidance =
+  | { kind: 'provider'; terminalOutboxId: number; stagedProviderId: string }
+  | { kind: 'overlap' | 'blocked' | 'delayed' | 'retry' | 'missing' };
+
+/** Describe only a verified owner's queue. Never expose a stored error or payload. */
+export async function describePendingSync(rows: SyncOutbox[]): Promise<PendingSyncGuidance> {
+  const ordered = [...rows].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+    || (a.id ?? 0) - (b.id ?? 0));
+  const conflict = ordered.find(isTypedTerminalProviderNameConflict);
+  if (conflict?.id != null && conflict.payload.id) {
+    return { kind: 'provider', terminalOutboxId: conflict.id, stagedProviderId: conflict.payload.id };
+  }
+
+  const { sessionQueues, blockedDependencies } = indexOutbox(ordered);
+  let fallback: PendingSyncGuidance = { kind: 'blocked' };
+  const now = new Date();
+  for (const row of ordered) {
+    if (isTerminalOutboxItem(row)) {
+      if (!canContinuePastTerminalOutboxItem(row)) break;
+      if (isBlockedChargingPlanOverlap(row)) fallback = { kind: 'overlap' };
+      continue;
+    }
+    if (row.table_name === 'sessions' && sessionQueues.get(row.payload.id)?.entries[0] !== row) continue;
+    if (!getOutboxIdentity(row) || blockedDependencies(row).size > 0) continue;
+    if (row.next_attempt_at && row.next_attempt_at > now) {
+      if (fallback.kind === 'blocked') fallback = { kind: 'delayed' };
+      continue;
+    }
+    if (row.table_name === 'sessions') {
+      const receipt = await db.sessions.get(row.payload.id);
+      if (receipt?.user_id !== row.payload.user_id) return { kind: 'missing' };
+    }
+    return { kind: 'retry' };
+  }
+  return fallback;
+}
+
 interface TerminalOverlapInsertSummary {
   count: number;
   latestItem: SyncOutbox;
@@ -747,29 +785,9 @@ function getInitialSyncSelectColumns(tableName: 'providers' | 'charging_plans' |
   return '*';
 }
 
-/**
- * Processes all entries in the sync outbox, uploading them to Supabase.
- *
- * Items are processed oldest-first to preserve the order in which local writes
- * occurred. An item is deleted only after Supabase accepts it; failures leave
- * the item in place so a later sync attempt can retry the same payload.
- */
-export async function processOutbox(options: ProcessOutboxOptions): Promise<void> {
-  const now = options.now ?? (() => new Date());
-  const items = (await db.sync_outbox.orderBy('timestamp').toArray())
-    .filter(item => item.table_name !== 'sessions' || item.payload.user_id === options.userId);
-  if (options.signal?.aborted) {
-    return;
-  }
-
-  // Announce a confirmed loss before the next network wait, once per pass.
-  let reportedMissing = false;
-  const reportMissing = () => {
-    if (reportedMissing || options.signal?.aborted) return;
-    reportedMissing = true;
-    options.onMissingSession?.();
-  };
-
+// Guidance and replay must agree on delayed parents, same-session ordering
+// and which newer corrections may supersede a terminal tariff overlap.
+function indexOutbox(items: SyncOutbox[]) {
   // The snapshot already excludes foreign sessions. IndexedDB orders equal
   // timestamps by outbox ID. Keep every action in that order, even during backoff.
   const sessionQueues = new Map<string, { entries: SyncOutbox[]; next: number }>();
@@ -832,6 +850,70 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     }
   }
 
+  function blockedDependencies(item: SyncOutbox): Set<string> {
+    const identity = getOutboxIdentity(item);
+    const identityKey = identity ? getOutboxIdentityKey(identity) : undefined;
+    const blockedDependencyKeys = new Set<string>();
+    const canBypassOwnParentInsert = identityKey !== undefined
+      && canSupersedeOwnChargingPlanInsert(
+        item,
+        identityKey,
+        pendingParentInsertCounts,
+        terminalOverlapInsertSummaries,
+      );
+    if (
+      item.action !== 'INSERT'
+      && identityKey !== undefined
+      && (pendingParentInsertCounts.get(identityKey) ?? 0) > 0
+      && pendingDescendantIdentityKeys.has(identityKey)
+      && !legacyProviderInsertIdentityKeys.has(identityKey)
+      && !canBypassOwnParentInsert
+    ) {
+      blockedDependencyKeys.add(identityKey);
+    }
+    for (const dependency of getOutboxDependencies(item)) {
+      const dependencyKey = getOutboxIdentityKey(dependency);
+      if ((pendingParentInsertCounts.get(dependencyKey) ?? 0) > 0) {
+        blockedDependencyKeys.add(dependencyKey);
+      }
+    }
+    return blockedDependencyKeys;
+  }
+
+  return {
+    sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
+    recordTerminalOverlapInsert, removeTerminalOverlapInsert, blockedDependencies,
+  };
+}
+
+/**
+ * Processes all entries in the sync outbox, uploading them to Supabase.
+ *
+ * Items are processed oldest-first to preserve the order in which local writes
+ * occurred. An item is deleted only after Supabase accepts it; failures leave
+ * the item in place so a later sync attempt can retry the same payload.
+ */
+export async function processOutbox(options: ProcessOutboxOptions): Promise<void> {
+  const now = options.now ?? (() => new Date());
+  const items = (await db.sync_outbox.orderBy('timestamp').toArray())
+    .filter(item => item.table_name !== 'sessions' || item.payload.user_id === options.userId);
+  if (options.signal?.aborted) {
+    return;
+  }
+
+  // Announce a confirmed loss before the next network wait, once per pass.
+  let reportedMissing = false;
+  const reportMissing = () => {
+    if (reportedMissing || options.signal?.aborted) return;
+    reportedMissing = true;
+    options.onMissingSession?.();
+  };
+
+  const {
+    sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
+    recordTerminalOverlapInsert, removeTerminalOverlapInsert, blockedDependencies,
+  } = indexOutbox(items);
+
   const worklist = [...items];
   const queuedItems = new Set(items);
   const finishedItems = new Set<SyncOutbox>();
@@ -880,32 +962,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     const sessionQueue = item.table_name === 'sessions' ? sessionQueues.get(item.payload.id) : undefined;
     if (sessionQueue && sessionQueue.entries[sessionQueue.next] !== item) continue;
 
-    const identity = getOutboxIdentity(item);
-    const identityKey = identity ? getOutboxIdentityKey(identity) : undefined;
-    const blockedDependencyKeys = new Set<string>();
-    const canBypassOwnParentInsert = identityKey !== undefined
-      && canSupersedeOwnChargingPlanInsert(
-        item,
-        identityKey,
-        pendingParentInsertCounts,
-        terminalOverlapInsertSummaries,
-      );
-    if (
-      item.action !== 'INSERT'
-      && identityKey !== undefined
-      && (pendingParentInsertCounts.get(identityKey) ?? 0) > 0
-      && pendingDescendantIdentityKeys.has(identityKey)
-      && !legacyProviderInsertIdentityKeys.has(identityKey)
-      && !canBypassOwnParentInsert
-    ) {
-      blockedDependencyKeys.add(identityKey);
-    }
-    for (const dependency of getOutboxDependencies(item)) {
-      const dependencyKey = getOutboxIdentityKey(dependency);
-      if ((pendingParentInsertCounts.get(dependencyKey) ?? 0) > 0) {
-        blockedDependencyKeys.add(dependencyKey);
-      }
-    }
+    const blockedDependencyKeys = blockedDependencies(item);
     if (blockedDependencyKeys.size > 0) {
       // Leave dependent entries untouched until every parent INSERT for each
       // referenced identity has been accepted or repaired.

@@ -1,5 +1,7 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { SignOutDialog } from './SignOutDialog'
+import { useSignOutFlow } from './useSignOutFlow'
 import { useAuth, LoginForm } from '../features/auth'
 import { TariffList, type TariffEditTarget } from '../features/charging-plans'
 import {
@@ -79,7 +81,6 @@ function App() {
   const [tariffFormState, setTariffFormState] = useState<TariffFormState>({ mode: 'closed' })
   const [tariffRestoreRequest, setTariffRestoreRequest] = useState<TariffRestoreRequest | null>(null)
   const [tariffModalState, setTariffModalState] = useState<TariffModalState>({ isOpen: false, isPending: false })
-  const [logoutError, setLogoutError] = useState<string | null>(null)
   const isSessionFormOpen = sessionFormState.mode !== 'closed'
   const historyScrollSnapshotRef = useRef(0)
   const addSessionButtonRef = useRef<HTMLButtonElement>(null)
@@ -270,26 +271,11 @@ function App() {
     }
   }
 
-  const handleLogout = async () => {
-    setLogoutError(null)
-    try {
-      const { error } = await signOut()
-      if (error) {
-        setLogoutError(error.message || 'Sign-out failed. Please try again.')
-        console.error('Sign-out failed:', error)
-        return
-      }
-      activeTariffEditKeyRef.current = null
-      setTariffFormState({ mode: 'closed' })
-      setTariffRestoreRequest(null)
-    } catch (error) {
-      const message = error instanceof Error && error.message
-        ? error.message
-        : 'Sign-out failed. Please try again.'
-      setLogoutError(message)
-      console.error('Sign-out failed:', error)
-    }
-  }
+  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open, () => {
+    activeTariffEditKeyRef.current = null
+    setTariffFormState({ mode: 'closed' })
+    setTariffRestoreRequest(null)
+  })
 
   const handleOpenCreateSession = () => {
     shouldRestoreCreateFocusRef.current = false
@@ -481,7 +467,8 @@ function App() {
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-[12px]">
                 <SyncStatusIndicator userId={userId} />
                 <button
-                  onClick={handleLogout}
+                  data-sign-out
+                  onClick={event => void logout.begin(event.currentTarget)}
                   className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center p-[8px] text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface motion-reduce:transition-none"
                   aria-label="Sign Out"
                 >
@@ -493,11 +480,12 @@ function App() {
 
           {/* Desktop Header (Only Logout button, right aligned) */}
           <header className="hidden md:flex bg-surface/80 backdrop-blur-md sticky top-0 z-10 border-b border-secondary/10">
-             <div className="flex-1 px-8 h-16 flex items-center justify-end gap-4">
+             <div className="flex-1 px-8 min-h-16 py-2 flex flex-wrap items-center justify-end gap-4">
                 <SyncStatusIndicator userId={userId} />
                 <button
-                  onClick={handleLogout}
-                  className="flex items-center gap-2 p-2 text-secondary hover:text-primary transition-colors min-h-[44px]"
+                  data-sign-out
+                  onClick={event => void logout.begin(event.currentTarget)}
+                  className="flex items-center gap-2 p-2 text-secondary hover:text-primary transition-colors min-h-[44px] focus-visible:outline-2 focus-visible:outline-accent"
                   aria-label="Sign Out"
                 >
                   <span className="font-bold">Sign Out</span>
@@ -515,9 +503,9 @@ function App() {
                 ? 'mx-auto w-full min-w-0'
                 : 'mx-auto max-w-2xl'}
             >
-              {logoutError && (
+              {logout.failed && (
                 <div role="alert" className="mb-4 p-3 text-sm text-red-500 bg-red-500/10 rounded-lg">
-                  {logoutError}
+                  Sign-out failed. Please try again.
                 </div>
               )}
               {!syncStatus.isLoading && syncStatus.hasBlockingSyncError && (
@@ -612,6 +600,9 @@ function App() {
               )}
             </div>
           </main>
+          {logout.dialog && (
+            <SignOutDialog {...logout.dialog} dismiss={logout.dismiss} recover={logout.recover} />
+          )}
           {isProviderRecoveryVisible && providerConflictRecovery.state.kind !== 'closed' && (
             <ProviderConflictRecoveryDialog
               state={providerConflictRecovery.state}

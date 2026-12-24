@@ -4,7 +4,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AuthError } from '@supabase/supabase-js';
 import App from './App';
-import { useAuth } from '../features/auth';
+import { useAuth, type SignOutCheck } from '../features/auth';
 import { retryActiveSyncRuntime, useSyncStatus } from '../features/offline-sync';
 import type {
   ProviderConflictRecoveryController,
@@ -287,6 +287,83 @@ describe('App auth gating', () => {
     expect(mockSignOut).toHaveBeenCalledTimes(1);
   });
 
+  function renderBlocked(guidance: Extract<SignOutCheck, { kind: 'pending' }>['guidance']) {
+    const checkAgain = vi.fn<() => Promise<SignOutCheck>>().mockResolvedValue({ kind: 'pending', guidance });
+    mockSignOut.mockResolvedValueOnce({ blocked: 'pending', guidance, checkAgain, error: { message: 'blocked' } });
+    vi.mocked(useAuth).mockReturnValue({
+      user: { id: 'user-1' } as never, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
+    });
+    render(<App />);
+    return checkAgain;
+  }
+
+  it('requests an eligible retry and stays signed in after a successful check', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const check = renderBlocked({ kind: 'retry' });
+    const trigger = screen.getAllByRole('button', { name: 'Sign Out' })[0];
+
+    // Act
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Retry sync' }));
+    expect(screen.getByText('Sync requested')).toBeInTheDocument();
+    check.mockResolvedValueOnce({ kind: 'empty' });
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await user.click(screen.getByRole('button', { name: 'Keep working' }));
+
+    // Assert
+    expect(retryActiveSyncRuntime).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('suppresses an outdated retry and ignores a late check after cancellation', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const check = renderBlocked({ kind: 'retry' });
+    check.mockResolvedValueOnce({ kind: 'pending', guidance: { kind: 'delayed' } });
+    let finish!: (view: SignOutCheck) => void;
+    check.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+
+    // Act
+    await user.click(screen.getByText('Sign Out'));
+    await user.click(screen.getByRole('button', { name: 'Retry sync' }));
+    expect(screen.getByText(/an upload is delayed/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await user.keyboard('{Escape}');
+    await act(async () => finish({ kind: 'empty' }));
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(retryActiveSyncRuntime).not.toHaveBeenCalled();
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands only the current typed provider conflict to review and preserves the form', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const conflict = { kind: 'provider', terminalOutboxId: 7, stagedProviderId: 'staged' } as const;
+    const check = renderBlocked(conflict);
+    const next = { ...conflict, terminalOutboxId: 8 };
+    check.mockResolvedValue({ kind: 'pending', guidance: next });
+    await user.click(screen.getByRole('button', { name: 'Add Session' }));
+
+    // Act
+    await user.click(screen.getByText('Sign Out'));
+    await user.click(screen.getByRole('button', { name: 'Review provider conflict' }));
+    expect(recoveryOpen).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Review provider conflict' }));
+
+    // Assert
+    expect(recoveryOpen).toHaveBeenCalledExactlyOnceWith({ terminalOutboxId: 8, stagedProviderId: 'staged' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Session Form')).toBeInTheDocument();
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(retryActiveSyncRuntime).not.toHaveBeenCalled();
+  });
+
   it('wires failed session hydration and retry into charging history', async () => {
     // Arrange: Authenticate with an isolated session hydration failure.
     const user = userEvent.setup();
@@ -389,7 +466,7 @@ describe('App auth gating', () => {
 
     // Assert: Logout was attempted, error is surfaced, and app remains rendered.
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('alert')).toHaveTextContent('network down');
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
     expect(screen.getByText('Navigation')).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });
@@ -424,8 +501,8 @@ describe('App auth gating', () => {
 
     // Assert: Error path is handled, error is surfaced, and app remains mounted.
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-    expect(consoleErrorSpy).toHaveBeenCalledWith('Sign-out failed:', authError);
-    expect(screen.getByRole('alert')).toHaveTextContent('Token revoked');
+    expect(consoleErrorSpy).toHaveBeenCalledWith('Sign-out failed.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
     expect(screen.getByText('Navigation')).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });

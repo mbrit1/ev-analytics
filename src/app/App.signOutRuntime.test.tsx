@@ -69,7 +69,7 @@ describe('App sync runtime during sign-out', () => {
       auth.onAuthStateChange.mock.calls[0][0]('TOKEN_REFRESHED', refreshed);
       return { data: { session: refreshed }, error: null };
     });
-    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+
 
     // Act
     await user.click(screen.getByText('Sign Out'));
@@ -80,6 +80,56 @@ describe('App sync runtime during sign-out', () => {
     expect(await db.sync_outbox.count()).toBe(1);
     expect(signal?.aborted).toBe(false);
     expect(processOutbox).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 1])('allows a safe recheck and keyboard dismissal from control %i', async (index) => {
+    // Arrange
+    const user = userEvent.setup();
+    render(<AuthProvider><App /></AuthProvider>);
+    const trigger = (await screen.findAllByRole('button', { name: 'Sign Out' }))[index];
+    auth.getSession.mockRejectedValueOnce(new Error('private details'));
+
+    // Act
+    await user.click(trigger);
+    await screen.findByRole('dialog', { name: 'Unable to check your changes' });
+    const keep = screen.getByRole('button', { name: 'Keep working' });
+    expect(keep).toHaveFocus();
+    await user.tab({ shift: true });
+    const check = screen.getByRole('button', { name: 'Check again' });
+    expect(check).toHaveFocus();
+    await user.tab();
+    expect(keep).toHaveFocus();
+    await user.click(check);
+    await screen.findByText('No changes waiting to sync');
+    await user.keyboard('{Escape}');
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(screen.queryByText(/private details/)).not.toBeInTheDocument();
+  });
+
+  it('records a sanitized cleanup failure even after the SDK signs the owner out', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cleanup = vi.spyOn(db.provider_reconciliations, 'clear').mockRejectedValueOnce(new Error('private storage detail'));
+    render(<AuthProvider><App /></AuthProvider>);
+    await waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(1));
+    auth.signOut.mockImplementationOnce(async () => {
+      auth.onAuthStateChange.mock.calls[0][0]('SIGNED_OUT', null);
+      return { error: null };
+    });
+
+    // Act
+    await user.click(screen.getByText('Sign Out'));
+    await waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+
+    // Assert
+    await waitFor(() => expect(log).toHaveBeenCalledWith('Sign-out failed.'));
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private storage detail');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('disposes the previous runtime on owner replacement and the next one on sign-out', async () => {
