@@ -19,7 +19,7 @@ barrier remain unchanged.
 
 ## Last updated
 
-2026-12-23
+2026-12-24
 
 ## Context
 
@@ -73,6 +73,10 @@ authenticated owner and session ID.
 
 - Each pass reads a snapshot of the durable outbox by original timestamp, breaking ties by outbox ID. For each owned session, only the first outstanding mutation may upload. After exact acknowledgement the next mutation can run in the same pass if eligible. It must satisfy its own retry and dependency checks. New writes enter a later pass.
 - Future `next_attempt_at` values and pending parent inserts hold all later mutations for that session. Independent eligible work can continue. A terminal session stops the pass until explicit resolution, even if an earlier mutation already holds that session.
+- A tariff version change waiting for its retry holds all later version changes of the same provider. Ordering each version on its own is not enough: extending one version could pass the waiting deletion of the next and be rejected as an overlap, and a paid-tariff switch changes two tariffs at once. The accepted cost is that one delayed upload holds up that provider's other tariff changes.
+- A plan selection change waiting for its retry holds later changes to the same selection only. Supabase has no constraint between selections, so they need no shared order.
+- Only changes waiting for a retry hold up later ones. A change rejected as an overlap does not, so a correction can still replace it. Neither does a waiting change that is also blocked by a parent, because a rejected parent may never be released.
+- Providers are not ordered this way. The app cannot edit a provider after creating it, so no newer change exists that an older one could undo. Add an order if provider editing is introduced.
 - A successful item is removed from the outbox only after Supabase accepts it.
 - Replay derives a durable dependency graph and runs a fixed-point worklist. Charging plans wait for provider inserts, selections wait for provider and plan inserts, and plan-mode sessions wait for provider, plan and any referenced selection inserts. This applies to inserts, updates and soft-delete upserts. Terminal parents keep descendants blocked.
 - Provider and tariff upserts are separate remote operations, so Supabase may temporarily contain the provider without its tariff. The recognized canonical provider-name `23505` conflict is terminal and never auto-rebinds. Its typed, explicit, authenticated local recovery path is defined by [ADR 010](./010-provider-conflict-reconciliation.md); generic or legacy terminal conflicts remain for explicit resolution.

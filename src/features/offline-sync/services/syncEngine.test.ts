@@ -10,7 +10,7 @@ import {
 } from '../../../infra/db'
 import Dexie, { type Transaction } from 'dexie'
 import {
-  processOutbox as replayForOwner, initialSync as pullForOwner,
+  describePendingSync, processOutbox as replayForOwner, initialSync as pullForOwner,
   type InitialSyncOptions, type ProcessOutboxOptions,
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
@@ -3270,6 +3270,207 @@ describe('syncEngine', () => {
   })
 
   /** A pending session always protects the committed receipt, including during network waits. */
+  describe('changes behind a delayed retry', () => {
+    const start = new Date('2026-05-21T12:00:00.000Z')
+    const at = (seconds: number) => new Date(start.getTime() + seconds * 1000)
+    const upcomingStart = utc('2026-07-01')
+    const current = buildChargingPlan({ id: 'current', valid_from: utc('2026-01-01'), valid_to: null })
+    const upcoming = buildChargingPlan({ id: 'upcoming', valid_from: upcomingStart, valid_to: null })
+    const outage = { code: '503', message: 'Service unavailable' }
+
+    const queue = (
+      table: SyncOutbox['table_name'], action: SyncOutbox['action'], payload: SyncOutbox['payload'],
+      timestamp: Date, retry: Partial<SyncOutbox> = {},
+    ) => db.sync_outbox.add({ table_name: table, action, payload, timestamp, ...retry })
+
+    /** Simulates the server, including its rejection of overlapping versions. */
+    function mockServer(plans: ChargingPlan[] = []) {
+      const server = {
+        plans: new Map(plans.map(plan => [plan.id, plan])),
+        selections: new Map<string, ProviderPlanSelection>(),
+        uploads: [] as string[],
+        /** Return true to fail this upload with a temporary error. */
+        fails: (() => false) as (id: string) => boolean,
+      }
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        upsert: async (row: ChargingPlan | ProviderPlanSelection) => {
+          if (server.fails(row.id)) return { error: outage }
+          if (table === 'charging_plans') {
+            const plan = row as ChargingPlan
+            if (!plan.deleted_at && hasRemoteOverlap(plan, [...server.plans.values()])) {
+              return { error: { code: '23P01', message: 'charging_plans_no_overlapping_active_versions' } }
+            }
+            server.plans.set(plan.id, plan)
+          }
+          if (table === 'provider_plan_selections') server.selections.set(row.id, row as ProviderPlanSelection)
+          server.uploads.push(row.id)
+          return { error: null }
+        },
+      }) as unknown as ReturnType<typeof supabase.from>)
+      return server
+    }
+
+    it('keeps upcoming prices deleted when a tariff is retired before their failed upload is retried', async () => {
+      // Arrange: The new end date uploads, but the upcoming version fails once.
+      vi.useFakeTimers({ toFake: ['Date'], now: start })
+      onTestFinished(() => { vi.useRealTimers() })
+      await db.providers.add(buildProvider())
+      await db.charging_plans.add(current)
+      const server = mockServer([current])
+      server.fails = id => id !== current.id
+      const openTariff = async () => ({
+        userId: 'user-1', providerId: current.provider_id, name: current.name,
+        openedVersions: (await db.charging_plans.toArray()).map(plan => ({
+          id: plan.id, updated_at: plan.updated_at, valid_from: plan.valid_from, valid_to: plan.valid_to ?? null,
+        })),
+      })
+      await changeTariff({
+        kind: 'add-version', tariff: await openTariff(), validFrom: upcomingStart, validTo: null,
+        affiliation: undefined, notes: undefined, prices: buildPrices({ ac_price_per_kwh: 65 }),
+      })
+      await processOutbox()
+      server.fails = () => false
+
+      // Act: Retire during the wait, sync, and sync again once the retry is due.
+      vi.setSystemTime(at(10))
+      await changeTariff({ kind: 'retire', tariff: await openTariff(), lastDay: utc('2026-05-21') })
+      await processOutbox()
+      vi.setSystemTime(at(3600))
+      await processOutbox()
+
+      // Assert: The server ends in the state the user confirmed.
+      const active = [...server.plans.values()].filter(plan => !plan.deleted_at)
+      expect(active).toEqual([expect.objectContaining({ id: 'current', valid_to: utc('2026-05-22') })])
+      expect(server.plans.size).toBe(2)
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it.each([
+      { failure: 'every upload', failing: ['current', 'upcoming'] },
+      { failure: 'only the upload of the new version', failing: ['upcoming'] },
+    ])('keeps removed upcoming prices deleted after $failure failed', async ({ failing }) => {
+      // Arrange: Add upcoming prices, fail to upload them, then remove them again.
+      const server = mockServer([current])
+      await queue('charging_plans', 'UPDATE', { ...current, valid_to: upcomingStart }, start)
+      await queue('charging_plans', 'INSERT', upcoming, start)
+      server.fails = id => failing.includes(id)
+      await processOutbox({ now: () => start })
+      await queue('charging_plans', 'DELETE', { ...upcoming, deleted_at: at(10) }, at(10))
+      await queue('charging_plans', 'UPDATE', current, at(10))
+      await processOutbox({ now: () => at(10) })
+
+      // Act: Reconnect before the failed upload is due, then sync after the wait.
+      server.fails = () => false
+      await processOutbox({ now: () => at(30) })
+      await processOutbox({ now: () => at(3600) })
+
+      // Assert: The previous version continues and the removed one stays deleted.
+      expect(server.plans.get('current')?.valid_to).toBeNull()
+      expect(server.plans.get('upcoming')?.deleted_at).toEqual(at(10))
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it('holds newer versions of any tariff of that provider, but not of other providers', async () => {
+      // Arrange: One delayed change, then changes to the same provider and to another one.
+      const server = mockServer()
+      const otherTariff = buildChargingPlan({ id: 'other-tariff', name: 'Other tariff' })
+      const otherProvider = buildChargingPlan({ id: 'other-provider', provider_id: 'provider-2' })
+      await queue('charging_plans', 'UPDATE', current, start, { retry_count: 1, next_attempt_at: at(60) })
+      await queue('charging_plans', 'INSERT', otherTariff, at(1))
+      await queue('charging_plans', 'INSERT', otherProvider, at(2))
+
+      // Act: Sync during the wait and again after it.
+      await processOutbox({ now: () => at(59) })
+      const uploadedDuringWait = [...server.uploads]
+      await processOutbox({ now: () => at(60) })
+
+      // Assert: Only the other provider moved ahead; the rest kept its order.
+      expect(uploadedDuringWait).toEqual(['other-provider'])
+      expect(server.uploads).toEqual(['other-provider', 'current', 'other-tariff'])
+    })
+
+    it('never lets an older plan selection change overwrite a newer one', async () => {
+      // Arrange: The first upload of a selection fails, then the selection is deleted.
+      const server = mockServer()
+      const selection = buildProviderPlanSelection({ id: 'selection' })
+      const other = buildProviderPlanSelection({ id: 'other-selection' })
+      await queue('provider_plan_selections', 'UPDATE', selection, start)
+      server.fails = () => true
+      await processOutbox({ now: () => start })
+      server.fails = () => false
+      await queue('provider_plan_selections', 'DELETE', { ...selection, deleted_at: at(10) }, at(10))
+      await queue('provider_plan_selections', 'INSERT', other, at(11))
+
+      // Act: Sync during the wait and again after it.
+      await processOutbox({ now: () => at(30) })
+      const uploadedDuringWait = [...server.uploads]
+      await processOutbox({ now: () => at(3600) })
+
+      // Assert: The deletion wins, and an unrelated selection did not have to wait.
+      expect(server.selections.get('selection')?.deleted_at).toEqual(at(10))
+      expect(uploadedDuringWait).toEqual(['other-selection'])
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it.each([
+      { attempt: 'first uploaded', retry: {} },
+      { attempt: 'retried', retry: { retry_count: 1, next_attempt_at: at(60) } },
+    ])('lets a correction replace a change that is rejected as an overlap when $attempt', async ({ retry }) => {
+      // Arrange: The first version overlaps the current one; its correction does not.
+      const server = mockServer([{ ...current, valid_to: upcomingStart }])
+      await queue('charging_plans', 'INSERT', { ...upcoming, valid_from: utc('2026-06-01') }, start, retry)
+      await queue('charging_plans', 'UPDATE', upcoming, at(10))
+
+      // Act: Reject the change and send its correction in one pass.
+      await processOutbox({ now: () => at(60) })
+
+      // Assert: The rejection held nothing up and the correction cleared it.
+      expect(server.plans.get('upcoming')?.valid_from).toEqual(upcomingStart)
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it('does not hold tariff changes behind a delayed one that a rejected change blocks', async () => {
+      // Arrange: A session still needs the rejected version, so its deletion cannot upload.
+      const server = mockServer([current])
+      await queue('charging_plans', 'INSERT', upcoming, start, {
+        retry_count: 1, last_attempt_at: at(1),
+        last_error: 'Tariff validity overlaps with an existing active version for this provider and name',
+      })
+      await queue('charging_plans', 'DELETE', { ...upcoming, deleted_at: at(2) }, at(2), {
+        retry_count: 1, last_attempt_at: at(2), next_attempt_at: at(60),
+      })
+      await queue('charging_plans', 'UPDATE', { ...current, notes: 'edited' }, at(3))
+      await queueWithLocalSessions({
+        table_name: 'sessions', action: 'UPDATE', timestamp: at(4),
+        payload: buildChargingSession({ tariff_plan_id: upcoming.id }),
+      })
+
+      // Act: Sync after the wait.
+      await processOutbox({ now: () => at(60) })
+
+      // Assert: The independent edit went through.
+      expect(server.uploads).toEqual(['current'])
+    })
+
+    it('describes a change behind a delayed one as delayed, not ready to retry', async () => {
+      // Arrange: Guidance uses the real clock.
+      vi.useFakeTimers({ toFake: ['Date'], now: at(30) })
+      onTestFinished(() => { vi.useRealTimers() })
+      await queue('charging_plans', 'UPDATE', current, start, { retry_count: 1, next_attempt_at: at(60) })
+      await queue('charging_plans', 'INSERT', upcoming, at(10))
+      const rows = await db.sync_outbox.toArray()
+
+      // Act: Ask during the wait and after it.
+      const duringWait = await describePendingSync(rows)
+      vi.setSystemTime(at(60))
+      const afterWait = await describePendingSync(rows)
+
+      // Assert: Guidance agrees with what a sync pass would do.
+      expect(duringWait).toEqual({ kind: 'delayed' })
+      expect(afterWait).toEqual({ kind: 'retry' })
+    })
+  })
+
   describe('pending session receipts', () => {
     const now = utc('2026-06-01')
     const delayed = {
