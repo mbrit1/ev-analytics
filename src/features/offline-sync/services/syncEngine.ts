@@ -223,8 +223,13 @@ function getRetryOrderKey(item: SyncOutbox): string | undefined {
       return `${item.table_name}:${(item.payload as ChargingPlan).provider_id}`;
     case 'provider_plan_selections':
       return `${item.table_name}:${item.payload.id}`;
-    default:
+    case 'providers':
+    case 'sessions':
       return undefined;
+    default: {
+      const unhandledTable: never = item.table_name;
+      void unhandledTable;
+    }
   }
 }
 
@@ -907,13 +912,18 @@ function indexOutbox(items: SyncOutbox[]) {
     return blockedDependencyKeys;
   }
 
+  function getRetryOrder(item: SyncOutbox): Set<SyncOutbox> | undefined {
+    const key = getRetryOrderKey(item);
+    return key === undefined ? undefined : retryOrders.get(key);
+  }
+
   /**
    * Whether an earlier change in the same order still waits for its retry. One
    * that is also blocked by a parent does not count: a rejected parent may never
    * be released, and would hold up the provider's tariff changes for good.
    */
   function isBehindRetry(item: SyncOutbox): boolean {
-    for (const earlier of retryOrders.get(getRetryOrderKey(item) ?? '') ?? []) {
+    for (const earlier of getRetryOrder(item) ?? []) {
       if (earlier === item) return false;
       if (earlier.next_attempt_at && blockedDependencies(earlier).size === 0) return true;
     }
@@ -921,7 +931,7 @@ function indexOutbox(items: SyncOutbox[]) {
   }
 
   function leaveRetryOrder(item: SyncOutbox): void {
-    retryOrders.get(getRetryOrderKey(item) ?? '')?.delete(item);
+    getRetryOrder(item)?.delete(item);
   }
 
   return {
@@ -1005,8 +1015,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     // Check terminal boundaries first, even for a successor waiting its turn.
     const sessionQueue = item.table_name === 'sessions' ? sessionQueues.get(item.payload.id) : undefined;
     if (sessionQueue && sessionQueue.entries[sessionQueue.next] !== item) continue;
-    // The earlier change stays delayed for the rest of this pass, so a later
-    // pass picks this one up.
+    // Leave it queued. A later pass sends it once the earlier change is accepted.
     if (isBehindRetry(item)) continue;
 
     const blockedDependencyKeys = blockedDependencies(item);

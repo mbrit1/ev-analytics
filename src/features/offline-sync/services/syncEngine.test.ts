@@ -3269,7 +3269,7 @@ describe('syncEngine', () => {
     await replay(q2)
   })
 
-  /** A pending session always protects the committed receipt, including during network waits. */
+  /** A change waiting for its retry must not upload after, and so undo, a newer one. */
   describe('changes behind a delayed retry', () => {
     const start = new Date('2026-05-21T12:00:00.000Z')
     const at = (seconds: number) => new Date(start.getTime() + seconds * 1000)
@@ -3471,6 +3471,7 @@ describe('syncEngine', () => {
     })
   })
 
+  /** A pending session always protects the committed receipt, including during network waits. */
   describe('pending session receipts', () => {
     const now = utc('2026-06-01')
     const delayed = {

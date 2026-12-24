@@ -282,9 +282,10 @@ same provider wait too, across all of its tariffs. Otherwise the older change
 would upload last and undo the newer one. Plan selections wait only for earlier
 changes to the same selection. Other providers and selections continue. A
 rejected overlap holds nothing up, so a correction can replace it, even in the
-pass that rejected it. Providers have no such order because the app cannot edit
-them after creation. [ADR 005](./adr/005-outbox-sync-strategy.md) records the
-reasons.
+pass that rejected it. Neither does a waiting change that is also blocked by a
+parent, because a rejected parent may never be released. Providers have no such
+order because the app cannot edit them after creation.
+[ADR 005](./adr/005-outbox-sync-strategy.md) records the reasons.
 
 Database constraint failures are non-retryable. Sync distinguishes a same-name
 version conflict ("Tariff validity overlaps with an existing active version for
