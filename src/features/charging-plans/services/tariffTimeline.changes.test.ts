@@ -498,6 +498,126 @@ describe('tariff changes', () => {
     });
   });
 
+  describe('removing upcoming prices', () => {
+    const remove = async (versionId: string) => changeTariff({
+      kind: 'remove-upcoming', tariff: await openTariff(), versionId,
+    });
+
+    it.each<[string, string | null, string[]]>([
+      ['the last version', null, []],
+      ['a middle version', '2026-10-01', ['later']],
+    ])('continues the earlier prices up to the end of %s', async (_case, end, laterIds) => {
+      // Arrange: Upcoming prices directly follow the current ones.
+      const validTo = end ? utc(end) : null;
+      await db.charging_plans.bulkAdd([
+        buildPlan({ valid_to: utc('2026-09-01') }),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: validTo, ac_price_per_kwh: 29 }),
+        ...laterIds.map((id) => buildPlan({ id, valid_from: utc('2026-10-01'), ac_price_per_kwh: 55 })),
+      ]);
+      const later = await db.charging_plans.bulkGet(laterIds);
+
+      // Act: Remove them.
+      await remove('upcoming');
+
+      // Assert: The deletion is queued first, because the server refuses overlapping versions.
+      expect(await db.charging_plans.get('current')).toEqual(buildPlan({ valid_to: validTo, updated_at: now }));
+      expect(await db.charging_plans.get('upcoming')).toMatchObject({ ac_price_per_kwh: 29, deleted_at: now, updated_at: now });
+      expect(await db.charging_plans.bulkGet(laterIds)).toEqual(later);
+      expect(await queued()).toEqual([['charging_plans', 'DELETE', 'upcoming'], ['charging_plans', 'UPDATE', 'current']]);
+    });
+
+    it.each<[string, Partial<ChargingPlan>[]]>([
+      ['start after a gap', [{ id: 'current', valid_to: utc('2026-08-25') }]],
+      ['lie between a gap and later prices', [{ id: 'current', valid_to: utc('2026-08-25') }, { id: 'later', valid_from: utc('2026-10-01') }]],
+      ['lie between a gap and a later gap', [{ id: 'current', valid_to: utc('2026-08-25') }, { id: 'later', valid_from: utc('2026-11-01') }]],
+      ['follow prices that have already ended', [{ id: 'current', valid_to: utc('2026-06-01') }]],
+      ['are the first of a tariff that has not started', [{ id: 'later', valid_from: utc('2026-10-01') }]],
+    ])('removes only the prices themselves when they %s', async (_case, others) => {
+      // Arrange: No other version ends where the removed one starts.
+      await db.charging_plans.bulkAdd([
+        ...others.map((overrides) => buildPlan(overrides)),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: utc('2026-10-01') }),
+      ]);
+
+      // Act: Remove the upcoming prices.
+      await remove('upcoming');
+
+      // Assert: The other versions keep their dates, even if that widens a gap.
+      const remaining = (await db.charging_plans.toArray()).filter((plan) => !plan.deleted_at);
+      expect(remaining).toHaveLength(others.length);
+      expect(remaining).toEqual(expect.arrayContaining(others.map((overrides) => buildPlan(overrides))));
+      expect(await queued()).toEqual([['charging_plans', 'DELETE', 'upcoming']]);
+    });
+
+    it('ends overlapping earlier prices where the next ones start', async () => {
+      // Arrange: Synced prices without an end overlap both later versions.
+      await db.charging_plans.bulkAdd([
+        buildPlan(),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: utc('2026-10-01') }),
+        buildPlan({ id: 'later', valid_from: utc('2026-10-01') }),
+      ]);
+
+      // Act: Remove the version in the middle.
+      await remove('upcoming');
+
+      // Assert: The timeline has neither an overlap nor a gap.
+      expect((await db.charging_plans.get('current'))?.valid_to).toEqual(utc('2026-10-01'));
+    });
+
+    it('refuses prices that have started since', async () => {
+      // Arrange: Open the confirmation, then let the prices begin.
+      await seedCurrentAndUpcoming();
+      const tariff = await openTariff();
+      vi.setSystemTime(utc('2026-09-01'));
+
+      // Act and Assert: Prices that apply by now stay.
+      await expectNothingWritten(
+        () => changeTariff({ kind: 'remove-upcoming', tariff, versionId: 'upcoming' }),
+        'These prices have already started, so they can no longer be removed.',
+      );
+    });
+
+    it('refuses the only version of a tariff', async () => {
+      // Arrange: The tariff starts in September.
+      await db.charging_plans.add(buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01') }));
+
+      // Act and Assert: Removing it would delete the tariff.
+      await expectNothingWritten(() => remove('upcoming'), 'These are the only prices of this tariff. Delete the tariff instead.');
+    });
+
+    it('refuses continuing prices with a monthly fee into those of another tariff', async () => {
+      // Arrange: The upcoming prices drop the fee, and another tariff charges one from October.
+      await db.charging_plans.bulkAdd([
+        buildPlan({ valid_to: utc('2026-09-01'), monthly_base_fee: 499 }),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01') }),
+        buildPlan({ id: 'other', name: 'Other', valid_from: utc('2026-10-01'), monthly_base_fee: 999 }),
+      ]);
+
+      // Act and Assert: The advice fits removing, which has no dates to change.
+      await expectNothingWritten(
+        () => remove('upcoming'),
+        'The earlier prices have a monthly fee and would continue, but “Other” already has a monthly fee from 01 Oct 2026. '
+        + 'Only one tariff per provider can have a monthly fee at a time. '
+        + 'Edit the upcoming prices instead, or change that tariff first.',
+      );
+    });
+
+    it('ignores the monthly fee of another tariff when no earlier prices continue', async () => {
+      // Arrange: The earlier prices ended in August, before the other tariff charges its fee.
+      await db.charging_plans.bulkAdd([
+        buildPlan({ valid_to: utc('2026-08-25'), monthly_base_fee: 499 }),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01') }),
+        buildPlan({ id: 'other', name: 'Other', valid_from: utc('2026-10-01'), monthly_base_fee: 999 }),
+      ]);
+
+      // Act: Remove the upcoming prices.
+      await remove('upcoming');
+
+      // Assert: They are gone.
+      expect((await db.charging_plans.get('upcoming'))?.deleted_at).toEqual(now);
+    });
+  });
+
   describe('switching to another paid tariff', () => {
     const replacement = buildPlan({ id: 'new', name: ' New ', valid_from: utc('2026-09-01'), monthly_base_fee: 999 });
 

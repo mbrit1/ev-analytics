@@ -6,8 +6,9 @@ import {
   hydrateChargingPlanDates,
   resolveEffectivePlanForDate,
 } from './logicalTariffs';
-import { TariffChangeRefusedError } from './tariffChangeRefusal';
-import { assertValidVersion, isNamingVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
+import { quoteTariffName, TariffChangeRefusedError } from './tariffChangeRefusal';
+import { assertValidVersion, findVersion, isNamingVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
+import { planUpcomingRemoval } from './upcomingRemoval';
 
 /*
  * What each kind of tariff change means: the versions it writes and the mistakes
@@ -80,6 +81,13 @@ export interface AddVersionChange extends TariffVersionDetails {
   validTo: Date | null;
 }
 
+/** Removes prices that have not started yet. Earlier prices that they directly follow continue in their place. */
+export interface RemoveUpcomingChange {
+  kind: 'remove-upcoming';
+  tariff: OpenedTariff;
+  versionId: string;
+}
+
 /** Adds temporary prices and, after their last day, the prices they interrupt. */
 export interface AddPromotionChange {
   kind: 'add-promotion';
@@ -118,6 +126,7 @@ export type TariffChange =
   | EditCurrentChange
   | EditUpcomingChange
   | AddVersionChange
+  | RemoveUpcomingChange
   | AddPromotionChange
   | RetireTariffChange
   | SwitchPaidTariffChange
@@ -176,16 +185,6 @@ function editVersion(version: ChargingPlan, details: TariffVersionDetails, now: 
     notes: details.notes,
     updated_at: now,
   };
-}
-
-function findVersion(versions: readonly ChargingPlan[], id: string): ChargingPlan {
-  const version = versions.find((other) => other.id === id);
-
-  if (!version) {
-    throw new Error('This tariff version no longer exists.');
-  }
-
-  return version;
 }
 
 function findReplacedVersion(versions: readonly ChargingPlan[], start: Date): ChargingPlan {
@@ -277,6 +276,36 @@ function addVersion(change: AddVersionChange, { now, versions }: TariffChangeCon
         notes: change.notes,
       }, now),
     },
+  ];
+}
+
+function removeUpcoming(
+  change: RemoveUpcomingChange,
+  { now, versions, providerVersions }: TariffChangeContext,
+): TariffVersionWrite[] {
+  const { removed, continued, feeConflict } = planUpcomingRemoval(versions, change.versionId, providerVersions());
+
+  if (removed.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
+    throw new TariffChangeRefusedError('dates', 'These prices have already started, so they can no longer be removed.');
+  }
+
+  if (versions.length === 1) {
+    throw new TariffChangeRefusedError('dates', 'These are the only prices of this tariff. Delete the tariff instead.');
+  }
+
+  if (feeConflict) {
+    throw new TariffChangeRefusedError(
+      'paid-overlap',
+      'The earlier prices have a monthly fee and would continue, but '
+      + `${quoteTariffName(feeConflict.name, 'another tariff')} already has a monthly fee from ${formatLongDisplayDate(feeConflict.valid_from)}. `
+      + 'Only one tariff per provider can have a monthly fee at a time. Edit the upcoming prices instead, or change that tariff first.',
+    );
+  }
+
+  // The server refuses overlapping versions and receives one write at a time, so the deletion goes first.
+  return [
+    { action: 'DELETE', plan: { ...removed, deleted_at: now, updated_at: now } },
+    ...(continued ? [{ action: 'UPDATE' as const, plan: { ...continued, updated_at: now } }] : []),
   ];
 }
 
@@ -404,6 +433,8 @@ export function buildTariffWrites(
       return editUpcoming(change, context);
     case 'add-version':
       return addVersion(change, context);
+    case 'remove-upcoming':
+      return removeUpcoming(change, context);
     case 'add-promotion':
       return addPromotion(change, context);
     case 'retire':

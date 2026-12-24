@@ -14,6 +14,8 @@ export interface TariffFormShellProps {
   submitError?: string;
   /** Links to other forms of the same tariff, placed between the title and the form. */
   navigation?: ReactNode;
+  /** An exceptional action, kept apart from the form and its buttons. */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
@@ -28,6 +30,7 @@ export function TariffFormShell({
   submitDisabled = false,
   submitError,
   navigation,
+  footer,
   children,
 }: TariffFormShellProps): React.ReactElement {
   return (
@@ -66,6 +69,7 @@ export function TariffFormShell({
           </button>
         </div>
       </form>
+      {footer && <div className="mt-8 border-t border-slab-border pt-8">{footer}</div>}
     </Slab>
   );
 }

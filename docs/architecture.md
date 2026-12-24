@@ -64,8 +64,11 @@ Exceptional actions remain feature-local: below 768 CSS pixels, or whenever
 pointer/hover capability is coarse, absent, or ambiguous, the body-portalled
 sheet is used; regular fine-pointer/hover layouts use the body-portalled,
 visual-viewport and dock-aware popover. Both preserve action identity and
-trigger restoration. Retire and Delete are separate destructive confirmations;
-only one Tariffs modal owns inert background, scroll lock, Escape, and focus at a
+trigger restoration. Retire and Delete are separate destructive confirmations.
+Removing upcoming prices belongs to their editor instead, where Delete tariff takes
+its place if the tariff has no other version. After a removal the list focuses the
+tariff, opening the retired section if it moved there; after a deletion it focuses
+Add tariff. Only one Tariffs modal owns inert background, scroll lock, Escape, and focus at a
 time. Provider-conflict recovery is an app-shell exclusion handshake and cannot
 overlap a Tariffs modal.
 
@@ -423,7 +426,8 @@ conflict recovery write plan rows without these rules.
 - **Gaps:** existing gaps may stay or shrink, but an edit must not create or
   widen one. Correcting an overlap may uncover a gap that the overlap was
   hiding. A paid-tariff switch may leave a gap, because it ends the incumbent on
-  purpose.
+  purpose. Removing upcoming prices may create or widen one when no earlier prices
+  directly precede them.
 - **Paid tariffs:** the provider-level rule from
   [ADR 009](./adr/009-provider-active-tariff-invariants.md) applies separately.
 
@@ -448,6 +452,25 @@ versions, and queues every changed plan in `sync_outbox`; any failed write
 rolls back the complete mutation. Retirement does not change charging sessions
 or `provider_plan_selections`: selections remain session-derived history and
 are not authoritative subscription-validity records.
+
+Upcoming prices can be removed one version at a time until they start. The
+[removal plan](../src/features/charging-plans/model/upcomingRemoval.ts) decides the
+result for both the confirmation and the saved change:
+
+- Earlier prices that reach the removed ones continue to the end of the removed period,
+  which can be no end at all. Otherwise only the removed version changes: a gap may
+  get longer, the tariff may start later, or it is retired if its earlier prices have
+  ended and nothing follows.
+- The only version of a tariff cannot be removed; the tariff is deleted instead.
+- If the continued monthly fee would overlap that of another tariff, removing is
+  refused and the confirmation explains the conflict instead of offering it. The app
+  does not resolve it, because it does not know the contract.
+
+One transaction soft-deletes the version and then extends the earlier one, queued in
+that order. Supabase rejects overlapping versions and receives one change at a time,
+so the reverse order would be refused. Between the two uploads the server briefly has
+a gap. Sessions dated in the removed period and their plan selections stay unchanged,
+as with retirement.
 
 Fully retired timelines are immutable through normal edit, promotion, and
 successor workflows. Creating a tariff from retired history

@@ -159,8 +159,10 @@ async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Pr
 
     writes.forEach(({ plan }) => assertValidVersion(plan));
     await assertInsertsAreNew(writes);
-    // A switch ends the opened tariff on purpose, so it may leave a gap there.
-    assertResultFollowsRules(writes, opened && { name: opened.name, versions }, stored, now, change.kind === 'switch-paid');
+    // A switch ends the opened tariff on purpose, and removed prices leave their days empty
+    // when no earlier ones continue, so both may leave a gap there.
+    const allowsGap = change.kind === 'switch-paid' || change.kind === 'remove-upcoming';
+    assertResultFollowsRules(writes, opened && { name: opened.name, versions }, stored, now, allowsGap);
 
     for (const write of writes) {
       await writeVersion(write, now);

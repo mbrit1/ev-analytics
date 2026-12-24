@@ -56,6 +56,10 @@ Use this checklist for every UI-facing change. The default baseline is
   full-width row per current or upcoming version, always with the year. Mark the
   open one with the accent tint and a check mark, and keep its dates in primary
   text. Below a 28rem list width, put the dates of every row on a second line.
+- Removing upcoming prices is a local exception (issue #380). Place the action below
+  the form's buttons, after a divider, as an outlined button in the error foreground,
+  and use the same treatment in its confirmation. State the result in one sentence
+  and list the continuing prices as labelled values, never as a single amount.
 
 ## 5) Interaction and motion
 - Hover-only feedback is gated by both `(hover: hover)` and `(pointer: fine)`; touch feedback uses active state rather than sticky hover.

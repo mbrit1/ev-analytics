@@ -130,6 +130,17 @@ export function assertNotRetired(versions: readonly ChargingPlan[], now: Date): 
   }
 }
 
+/** Finds the version a change names. Fails when it is not part of the tariff. */
+export function findVersion(versions: readonly ChargingPlan[], id: string): ChargingPlan {
+  const version = versions.find((other) => other.id === id);
+
+  if (!version) {
+    throw new Error('This tariff version no longer exists.');
+  }
+
+  return version;
+}
+
 /** Finds the first version of the timeline that starts after the given one. */
 export function findFollowingVersion(
   versions: readonly ChargingPlan[],

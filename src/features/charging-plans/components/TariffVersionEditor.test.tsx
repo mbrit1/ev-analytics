@@ -23,13 +23,14 @@ const REGULAR = plan('regular', '2027-02-01', null, { ac_price_per_kwh: 44 });
 
 const toTariff = (versions: ChargingPlan[], today = TODAY): LogicalTariff => buildLogicalTariffs(versions, today)[0];
 
-type HarnessProps = Partial<Pick<TariffVersionEditorProps, 'onSwitch' | 'onSubmit' | 'onDialogOpenChange' | 'isDialogBlocked' | 'today'>> & {
+type HarnessProps = Partial<Pick<TariffVersionEditorProps, 'onSwitch' | 'onSubmit' | 'onDialogOpenChange' | 'isDialogBlocked' | 'today' | 'providerVersions'>> & {
   versions: ChargingPlan[];
   initialTarget?: TariffEditTarget;
 };
 
 function Harness({
   versions, initialTarget = { kind: 'default' }, today = TODAY, onSwitch, onSubmit, onDialogOpenChange, isDialogBlocked = false,
+  providerVersions = versions,
 }: HarnessProps) {
   const [target, setTarget] = useState(initialTarget);
   const [noop] = useState(() => vi.fn());
@@ -44,6 +45,7 @@ function Harness({
       target={target}
       opened={opened}
       today={today}
+      providerVersions={providerVersions}
       getHref={({ kind }) => `#${kind}`}
       onSwitch={(next) => { onSwitch?.(next); setTarget(next); }}
       onSubmit={onSubmit ?? noop}
@@ -194,7 +196,7 @@ describe('TariffVersionEditor', () => {
     const dialog = screen.getByRole('dialog', { name: 'Discard changes?' });
     expect(dialog).toHaveTextContent('Your changes to the current prices haven’t been saved.');
     expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
-    expect(onDialogOpenChange).toHaveBeenLastCalledWith(true);
+    expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, false);
     await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
     expect(rows()[1]).toHaveFocus();
     await user.click(rows()[1]);
@@ -202,7 +204,7 @@ describe('TariffVersionEditor', () => {
 
     // Assert: Nothing was switched or lost.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(onDialogOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onDialogOpenChange).toHaveBeenLastCalledWith(false, false);
     expect(onSwitch).not.toHaveBeenCalled();
     expect(screen.getByLabelText('AC Price')).toHaveValue('0,55');
 
@@ -310,5 +312,146 @@ describe('TariffVersionEditor', () => {
     // Assert: The reason is announced and nothing typed is lost.
     expect(await screen.findByRole('alert')).toHaveTextContent('This tariff changed since you opened it.');
     expect(screen.getByLabelText('AC Price')).toHaveValue('0,55');
+  });
+
+  describe('removing upcoming prices', () => {
+    const openRemoval = (versionId: string, props: HarnessProps) => {
+      render(<Harness {...props} initialTarget={{ kind: 'upcoming', versionId }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
+      return screen.getByRole('dialog', { name: 'Remove upcoming prices?' });
+    };
+    const listed = (dialog: HTMLElement) => within(dialog).queryAllByRole('term')
+      .map((term) => `${term.textContent}: ${term.nextElementSibling?.textContent}`.replaceAll('\u00a0', ' '));
+
+    it.each<[string, TariffEditTarget, ChargingPlan[]]>([
+      ['current prices', { kind: 'default' }, [CURRENT, PROMOTION]],
+      ['new prices', { kind: 'new' }, [CURRENT, PROMOTION]],
+      ['the only prices of a tariff that has started', { kind: 'default' }, [{ ...CURRENT, valid_to: null }]],
+    ])('is not offered for %s', (_case, initialTarget, versions) => {
+      // Arrange and Act: Open prices that are not upcoming ones.
+      render(<Harness versions={versions} initialTarget={initialTarget} />);
+
+      // Assert: Neither way of removing them is there.
+      expect(screen.queryByRole('button', { name: /remove|delete/i })).not.toBeInTheDocument();
+    });
+
+    const ENDED = { ...CURRENT, valid_to: utc('2026-12-01') };
+    const EARLY_END = { ...CURRENT, valid_to: utc('2027-01-01') };
+
+    it.each<[string, string, ChargingPlan[], string]>([
+      ['the current prices replace the last ones', 'promotion', [CURRENT, { ...PROMOTION, valid_to: null }], 'The current prices will continue with no end date.'],
+      ['the current prices replace a middle version', 'promotion', [CURRENT, PROMOTION, REGULAR], 'The current prices will continue until 31 Jan 2027.'],
+      ['a promotion becomes permanent', 'regular', [CURRENT, PROMOTION, REGULAR], 'The prices from 10 Jan 2027 will continue with no end date.'],
+      ['a gap gets longer', 'promotion', [EARLY_END, PROMOTION, REGULAR], 'There will be no prices from 01 Jan 2027 to 31 Jan 2027.'],
+      ['a gap that has begun gets longer', 'promotion', [ENDED, PROMOTION, REGULAR], 'There will be no prices until 31 Jan 2027.'],
+      ['nothing follows a gap', 'promotion', [EARLY_END, PROMOTION], 'This tariff will end on 31 Dec 2026.'],
+      ['the tariff starts later', 'promotion', [PROMOTION, REGULAR], 'This tariff will start on 01 Feb 2027.'],
+      ['the tariff becomes retired', 'promotion', [ENDED, PROMOTION], 'The earlier prices ended on 30 Nov 2026. This tariff will move to Retired tariffs and can no longer be edited.'],
+    ])('states the result when %s', (_case, versionId, versions, result) => {
+      // Arrange and Act: Ask to remove one version.
+      const dialog = openRemoval(versionId, { versions });
+
+      // Assert: The dialog names the removed prices and what follows from it.
+      const start = versionId === 'regular' ? '01 Feb 2027' : '10 Jan 2027';
+      expect(dialog).toHaveAccessibleDescription(`The prices from ${start} will be removed. ${result}`);
+    });
+
+    it('lists the continuing prices, including those they lack', () => {
+      // Arrange: The removed prices have a DC price and a fee, which the current ones lack.
+      const upcoming = { ...PROMOTION, valid_to: null, dc_price_per_kwh: 59, session_fee: 100 };
+
+      // Act: Ask to remove them.
+      const dialog = openRemoval('promotion', { versions: [CURRENT, upcoming] });
+
+      // Assert: A missing price is unavailable, not free.
+      expect(listed(dialog)).toEqual(['Domestic AC: 0,39 €', 'Domestic DC: Unavailable', 'Session Fee: 0,00 €']);
+    });
+
+    it('explains a monthly fee conflict instead of offering to remove', async () => {
+      // Arrange: The current prices have a monthly fee, and another tariff charges one from March.
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      const versions = [{ ...CURRENT, monthly_base_fee: 499 }, { ...PROMOTION, valid_to: null }];
+      const other = plan('other', '2027-03-01', null, { name: 'Plus', monthly_base_fee: 999 });
+      render(<Harness versions={versions} providerVersions={[...versions, other]} onSubmit={onSubmit} initialTarget={{ kind: 'upcoming', versionId: 'promotion' }} />);
+      change('AC Price', '0,31');
+
+      // Act: Ask to remove the prices, then go back.
+      await user.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
+      const dialog = screen.getByRole('dialog', { name: 'These prices can’t be removed' });
+      expect(dialog).toHaveTextContent('overlap with that of “Plus”, which starts on 01 Mar 2027. Edit these upcoming prices, or change that tariff first.');
+      expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing']);
+      await user.click(within(dialog).getByRole('button'));
+
+      // Assert: Nothing was sent, and the input is still there.
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('AC Price')).toHaveValue('0,31');
+      expect(screen.getByRole('button', { name: 'Remove upcoming prices' })).toHaveFocus();
+    });
+
+    it('keeps the prices and the input on Keep prices or Escape', async () => {
+      // Arrange: Change a price, which the dialog does not ask about.
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      render(<Harness versions={[CURRENT, PROMOTION]} onSubmit={onSubmit} initialTarget={{ kind: 'upcoming', versionId: 'promotion' }} />);
+      change('AC Price', '0,31');
+      const trigger = screen.getByRole('button', { name: 'Remove upcoming prices' });
+
+      // Act and Assert: Both ways lead back to the button.
+      for (const close of [() => user.click(screen.getByRole('button', { name: 'Keep prices' })), () => user.keyboard('{Escape}')]) {
+        await user.click(trigger);
+        expect(screen.getByRole('button', { name: 'Keep prices' })).toHaveFocus();
+        await close();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+      }
+      expect(screen.getByLabelText('AC Price')).toHaveValue('0,31');
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('sends the removal once, stays open while saving and shows why it was refused', async () => {
+      // Arrange: Saving takes a moment and is then refused.
+      const user = userEvent.setup();
+      let refuse!: (error: Error) => void;
+      const onSubmit = vi.fn(() => new Promise<void>((_resolve, reject) => { refuse = reject; }));
+      const onDialogOpenChange = vi.fn();
+      openRemoval('promotion', { versions: [CURRENT, PROMOTION], onSubmit, onDialogOpenChange });
+
+      // Act: Confirm, then try to leave while it is being saved.
+      await user.click(screen.getByRole('button', { name: 'Remove prices' }));
+      await user.keyboard('{Escape}');
+
+      // Assert: The dialog blocks both actions and reports that it must not be interrupted.
+      expect(screen.getByRole('button', { name: 'Removing prices…' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Keep prices' })).toBeDisabled();
+      expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, true);
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'remove-upcoming', versionId: 'promotion' },
+        [expect.objectContaining({ id: 'current' }), expect.objectContaining({ id: 'promotion' })],
+      );
+
+      // Act: Refuse it.
+      refuse(new Error('This tariff changed since you opened it.'));
+
+      // Assert: The reason is shown, and the user can leave again.
+      expect(await screen.findByRole('alert')).toHaveTextContent('This tariff changed since you opened it.');
+      expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, false);
+      expect(screen.getByRole('button', { name: 'Keep prices' })).toBeEnabled();
+    });
+
+    it('offers to delete the tariff when it has no other version', async () => {
+      // Arrange: Open the only prices of a tariff that has not started.
+      const user = userEvent.setup();
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(<Harness versions={[PROMOTION]} onSubmit={onSubmit} />);
+      expect(screen.queryByRole('button', { name: 'Remove upcoming prices' })).not.toBeInTheDocument();
+
+      // Act: Delete it.
+      await user.click(screen.getByRole('button', { name: 'Delete tariff' }));
+      await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+
+      // Assert: The whole tariff is deleted, guarded by the opened version.
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ kind: 'delete' }, [expect.objectContaining({ id: 'promotion' })]);
+    });
   });
 });
