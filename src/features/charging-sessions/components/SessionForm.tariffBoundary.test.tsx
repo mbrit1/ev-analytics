@@ -181,4 +181,29 @@ describe('SessionForm tariff version boundary', () => {
       total_cost: 20 * 50 + 25,
     });
   });
+
+  it.each(['new', 'stored'])('can save a %s session as soon as Save is enabled', async (kind) => {
+    // Arrange: Open the form while its tariffs are still loading.
+    const onSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>().mockResolvedValue(undefined);
+    const newValues = newSessionValues('2026-06-30', 'DC', 'standard');
+    const initialValues = kind === 'new' ? newValues : (await submit(newValues)).session;
+    render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: /save session/i });
+    expect(save).toBeDisabled();
+
+    // Act: Click the moment they have loaded, before React has run any later effects.
+    await new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (save.disabled) return;
+        observer.disconnect();
+        fireEvent.click(save);
+        resolve();
+      });
+      observer.observe(save, { attributes: true });
+    });
+
+    // Assert: The tariff on show was already selected.
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].session).toMatchObject({ tariff_plan_id: 'predecessor' });
+  });
 });
