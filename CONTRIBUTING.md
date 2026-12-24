@@ -146,6 +146,12 @@ dependencies. Vitest also includes tests with no saved result when using
 `--since-last-run`. Run the full verification gate above before proposing a
 push or pull request.
 
+Vitest runs two projects. Tests of DOM-free layers, such as feature `model/`
+code, run in plain Node; all other tests run in jsdom. The `nodeTests` globs in
+`vitest.config.ts` define the split. A test under those globs that needs a DOM
+can start with `// @vitest-environment jsdom`. CI splits the suite across three
+parallel shards, and the required `test` check passes only when all of them pass.
+
 Vitest and `@vitest/ui` must use matching versions. To open the test UI, run
 `npm run test -- --ui` and open the authenticated URL printed by Vitest. Vitest 5
 requires the token in that URL for the UI page and API access.
@@ -158,7 +164,7 @@ Changes to the canonical schema, table-access rules, or the live RLS verifier mu
 node --test scripts/schema-grants.node-test.mjs scripts/verify-rls-live.node-test.mjs
 ```
 
-These tests use mocked network responses and do not validate live production RLS. CI always runs this command in its test job, independently of the Vitest suite.
+These tests use mocked network responses and do not validate live production RLS. CI always runs this command in its first test shard, independently of the Vitest suite.
 
 For performance-sensitive changes, including dependencies, major UI work, or bundling/runtime changes, also run:
 
