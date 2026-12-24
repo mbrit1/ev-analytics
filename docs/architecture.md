@@ -277,6 +277,16 @@ and records the retry count, last attempt, next eligible attempt and last error.
 Backoff starts at one minute and caps at fifteen minutes. A future runtime
 trigger starts the next eligible pass. There is no dedicated retry timer.
 
+While a tariff version change waits for its retry, later version changes of the
+same provider wait too, across all of its tariffs. Otherwise the older change
+would upload last and undo the newer one. Plan selections wait only for earlier
+changes to the same selection. Other providers and selections continue. A
+rejected overlap holds nothing up, so a correction can replace it, even in the
+pass that rejected it. Neither does a waiting change that is also blocked by a
+parent, because a rejected parent may never be released. Providers have no such
+order because the app cannot edit them after creation.
+[ADR 005](./adr/005-outbox-sync-strategy.md) records the reasons.
+
 Database constraint failures are non-retryable. Sync distinguishes a same-name
 version conflict ("Tariff validity overlaps with an existing active version for
 this provider and name") from a provider-level paid conflict ("Paid tariff

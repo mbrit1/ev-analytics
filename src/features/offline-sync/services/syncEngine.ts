@@ -138,6 +138,8 @@ function isEarlierOutboxItem(candidate: SyncOutbox, item: SyncOutbox): boolean {
   return (candidate.id ?? Number.POSITIVE_INFINITY) < (item.id ?? Number.NEGATIVE_INFINITY);
 }
 
+// Entries rejected in this pass are included. Their snapshots predate the
+// rejection, so the caller, not their retry fields, says that they are blocked.
 async function removeSupersededBlockedEntries(
   item: SyncOutbox,
   blockedEntries: SyncOutbox[],
@@ -147,7 +149,6 @@ async function removeSupersededBlockedEntries(
     && candidate.table_name === item.table_name
     && candidate.payload.id === item.payload.id
     && isEarlierOutboxItem(candidate, item)
-    && isBlockedChargingPlanOverlap(candidate)
   ));
 
   await db.sync_outbox.bulkDelete(supersededEntries.flatMap((candidate) => candidate.id ?? []));
@@ -209,6 +210,29 @@ function getOutboxIdentity(item: SyncOutbox): OutboxDependency | undefined {
   return getOutboxDependency(item.table_name, getOutboxRecordValue(item, 'id'));
 }
 
+/**
+ * Names the changes that may not pass an earlier one waiting for its retry, or
+ * undefined. Tariff versions share one order per provider, because changing one
+ * can depend on an earlier change to another. Plan selections are independent of
+ * each other. Sessions have their own stricter queue, and providers cannot be
+ * edited once they are created.
+ */
+function getRetryOrderKey(item: SyncOutbox): string | undefined {
+  switch (item.table_name) {
+    case 'charging_plans':
+      return `${item.table_name}:${(item.payload as ChargingPlan).provider_id}`;
+    case 'provider_plan_selections':
+      return `${item.table_name}:${item.payload.id}`;
+    case 'providers':
+    case 'sessions':
+      return undefined;
+    default: {
+      const unhandledTable: never = item.table_name;
+      void unhandledTable;
+    }
+  }
+}
+
 function isTerminalOutboxItem(item: SyncOutbox): boolean {
   return isBlockedProviderNameConflict(item)
     || isBlockedChargingPlanOverlap(item)
@@ -238,7 +262,7 @@ export async function describePendingSync(rows: SyncOutbox[]): Promise<PendingSy
     return { kind: 'provider', terminalOutboxId: conflict.id, stagedProviderId: conflict.payload.id };
   }
 
-  const { sessionQueues, blockedDependencies } = indexOutbox(ordered);
+  const { isBehindRetry, sessionQueues, blockedDependencies } = indexOutbox(ordered);
   let fallback: PendingSyncGuidance = { kind: 'blocked' };
   const now = new Date();
   for (const row of ordered) {
@@ -248,6 +272,7 @@ export async function describePendingSync(rows: SyncOutbox[]): Promise<PendingSy
       continue;
     }
     if (row.table_name === 'sessions' && sessionQueues.get(row.payload.id)?.entries[0] !== row) continue;
+    if (isBehindRetry(row)) continue;
     if (!getOutboxIdentity(row) || blockedDependencies(row).size > 0) continue;
     if (row.next_attempt_at && row.next_attempt_at > now) {
       if (fallback.kind === 'blocked') fallback = { kind: 'delayed' };
@@ -785,7 +810,7 @@ function getInitialSyncSelectColumns(tableName: 'providers' | 'charging_plans' |
   return '*';
 }
 
-// Guidance and replay must agree on delayed parents, same-session ordering
+// Guidance and replay must agree on delayed parents, retry and session ordering
 // and which newer corrections may supersede a terminal tariff overlap.
 function indexOutbox(items: SyncOutbox[]) {
   // The snapshot already excludes foreign sessions. IndexedDB orders equal
@@ -796,6 +821,7 @@ function indexOutbox(items: SyncOutbox[]) {
   const legacyProviderInsertIdentityKeys = new Set<string>();
   const blockedChargingPlanEntriesByIdentity = new Map<string, Set<SyncOutbox>>();
   const terminalOverlapInsertSummaries = new Map<string, TerminalOverlapInsertSummary>();
+  const retryOrders = new Map<string, Set<SyncOutbox>>();
   const recordTerminalOverlapInsert = (item: SyncOutbox): void => {
     if (item.table_name !== 'charging_plans' || item.action !== 'INSERT') return;
     const identity = getOutboxIdentity(item);
@@ -828,6 +854,12 @@ function indexOutbox(items: SyncOutbox[]) {
       const queue = sessionQueues.get(item.payload.id) ?? { entries: [], next: 0 };
       queue.entries.push(item);
       sessionQueues.set(item.payload.id, queue);
+    }
+    const retryOrderKey = getRetryOrderKey(item);
+    if (retryOrderKey) {
+      const order = retryOrders.get(retryOrderKey) ?? new Set<SyncOutbox>();
+      order.add(item);
+      retryOrders.set(retryOrderKey, order);
     }
     for (const dependency of getOutboxDependencies(item)) {
       pendingDescendantIdentityKeys.add(getOutboxIdentityKey(dependency));
@@ -880,8 +912,30 @@ function indexOutbox(items: SyncOutbox[]) {
     return blockedDependencyKeys;
   }
 
+  function getRetryOrder(item: SyncOutbox): Set<SyncOutbox> | undefined {
+    const key = getRetryOrderKey(item);
+    return key === undefined ? undefined : retryOrders.get(key);
+  }
+
+  /**
+   * Whether an earlier change in the same order still waits for its retry. One
+   * that is also blocked by a parent does not count: a rejected parent may never
+   * be released, and would hold up the provider's tariff changes for good.
+   */
+  function isBehindRetry(item: SyncOutbox): boolean {
+    for (const earlier of getRetryOrder(item) ?? []) {
+      if (earlier === item) return false;
+      if (earlier.next_attempt_at && blockedDependencies(earlier).size === 0) return true;
+    }
+    return false;
+  }
+
+  function leaveRetryOrder(item: SyncOutbox): void {
+    getRetryOrder(item)?.delete(item);
+  }
+
   return {
-    sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
+    isBehindRetry, leaveRetryOrder, sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
     recordTerminalOverlapInsert, removeTerminalOverlapInsert, blockedDependencies,
   };
 }
@@ -910,7 +964,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
   };
 
   const {
-    sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
+    isBehindRetry, leaveRetryOrder, sessionQueues, pendingParentInsertCounts, blockedChargingPlanEntriesByIdentity,
     recordTerminalOverlapInsert, removeTerminalOverlapInsert, blockedDependencies,
   } = indexOutbox(items);
 
@@ -961,6 +1015,8 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     // Check terminal boundaries first, even for a successor waiting its turn.
     const sessionQueue = item.table_name === 'sessions' ? sessionQueues.get(item.payload.id) : undefined;
     if (sessionQueue && sessionQueue.entries[sessionQueue.next] !== item) continue;
+    // Leave it queued. A later pass sends it once the earlier change is accepted.
+    if (isBehindRetry(item)) continue;
 
     const blockedDependencyKeys = blockedDependencies(item);
     if (blockedDependencyKeys.size > 0) {
@@ -1017,6 +1073,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
     }
 
     if (result.success) {
+      leaveRetryOrder(item);
       // Only a committed exact acknowledgement advances this session. A parent
       // may have released its head after the successor's original worklist turn.
       if (sessionQueue) {
@@ -1048,6 +1105,9 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
       }
     } else if (shouldContinueAfterFailure(item, result)) {
       if (item.table_name === 'charging_plans' && result.isOverlapConflict) {
+        // This snapshot still carries the old retry time. A rejected change no
+        // longer waits for one, so its correction may follow in this pass.
+        leaveRetryOrder(item);
         const failedIdentity = getOutboxIdentity(item);
         if (failedIdentity) {
           const key = getOutboxIdentityKey(failedIdentity);
