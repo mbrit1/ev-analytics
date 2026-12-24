@@ -437,6 +437,91 @@ describe('App auth gating', () => {
     expect(main).toHaveClass('md:pb-8');
   });
 
+  function signedInAs(id: string | null) {
+    vi.mocked(useAuth).mockReturnValue({
+      user: id ? { id } as never : null, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
+    });
+  }
+
+  it('reports an executing failure after the owner changed without disturbing the newer attempt', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let finish!: (result: { error: AuthError }) => void;
+    let newer!: AbortSignal;
+    mockSignOut.mockImplementationOnce(({ onExecuting }: { onExecuting: () => void }) => {
+      onExecuting();
+      return new Promise(resolve => { finish = resolve; });
+    });
+    mockSignOut.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+      newer = signal;
+      return new Promise(() => {});
+    });
+    signedInAs('user-1');
+    const { rerender } = render(<App />);
+    await user.click(screen.getByText('Sign Out'));
+    signedInAs(null);
+    rerender(<App />);
+    signedInAs('user-2');
+    rerender(<App />);
+    await user.click(screen.getByText('Sign Out'));
+
+    // Act
+    await act(async () => finish({ error: { message: 'private detail' } as AuthError }));
+
+    // Assert
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
+    expect(screen.getByRole('dialog', { name: 'Checking your changes…' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Keep working' }));
+    expect(newer.aborted).toBe(true);
+    log.mockRestore();
+  });
+
+  it.each(['dismissed', 'cancelled by an owner change'])('keeps a failed check silent once %s', async (how) => {
+    // Arrange
+    const user = userEvent.setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let fail!: (error: Error) => void;
+    mockSignOut.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    signedInAs('user-1');
+    const { rerender } = render(<App />);
+    await user.click(screen.getByText('Sign Out'));
+    if (how === 'dismissed') {
+      await user.keyboard('{Escape}');
+    } else {
+      signedInAs('user-2');
+      rerender(<App />);
+    }
+
+    // Act
+    await act(async () => fail(new Error('private detail')));
+
+    // Assert
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    log.mockRestore();
+  });
+
+  it('ignores Escape while sign-out is executing, even with focus outside the dialog', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    mockSignOut.mockImplementationOnce(({ onExecuting }: { onExecuting: () => void }) => {
+      onExecuting();
+      return new Promise(() => {});
+    });
+    signedInAs('user-1');
+    render(<App />);
+    await user.click(screen.getByText('Sign Out'));
+    const dialog = screen.getByRole('dialog', { name: 'Signing out…' });
+
+    // Act
+    await user.click(dialog.parentElement!);
+    await user.keyboard('{Escape}');
+
+    // Assert
+    expect(dialog).toBeInTheDocument();
+  });
+
   it('handles signOut rejection without crashing and still attempts logout', async () => {
     // Arrange: Mock auth context for an authenticated user with rejecting signOut.
     const user = userEvent.setup();

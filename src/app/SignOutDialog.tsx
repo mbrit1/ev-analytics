@@ -26,7 +26,12 @@ function describe(view: SignOutView, online: boolean) {
     case 'executing': return ['Signing out…', 'Please wait while sign-out finishes.']
     case 'empty': return ['No changes waiting to sync', 'You’re still signed in. Choose Sign Out again when you’re ready.']
     case 'requested': return ['Sync requested', 'You’re still signed in. Check again to see if any changes are waiting.']
-    case 'uncertain': return ['Unable to check your changes', 'We stopped sign-out because we couldn’t verify your changes. Keep your browser data and check again.']
+    case 'uncertain': return [
+      'Unable to check your changes',
+      'We stopped sign-out because we couldn’t verify your changes. '
+        // An expired session cannot be verified without a connection.
+        + (online ? 'Keep your browser data and check again.' : 'Keep your browser data, reconnect, then check again.'),
+    ]
     case 'pending': {
       const guidance = {
         provider: online ? 'Review the provider conflict before signing out.' : 'Reconnect to review the provider conflict.',
@@ -59,6 +64,35 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
     : guidance === 'retry' && online
       ? { action: 'retry', label: 'Retry sync' } as const
       : { action: 'check', label: 'Check again' } as const
+
+  const latestDismiss = useRef(dismiss)
+  useLayoutEffect(() => { latestDismiss.current = dismiss }, [dismiss])
+
+  // Listen on the document, because a backdrop click moves focus out of the panel.
+  useLayoutEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        // Capture phase: the background's document-level Escape handlers stay quiet.
+        event.stopPropagation()
+        latestDismiss.current()
+      }
+      const element = panel.current
+      if (event.key !== 'Tab' || !element) return
+      const targets = element.querySelectorAll<HTMLElement>('button, [tabindex="0"]')
+      const first = targets[0]
+      const last = targets[targets.length - 1]
+      const focused = document.activeElement
+      const outside = focused === element || !element.contains(focused)
+      if (!first || outside || focused === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        if (first) (event.shiftKey ? last : first).focus()
+        else element.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => document.removeEventListener('keydown', handleKeyDown, true)
+  }, [])
 
   useLayoutEffect(() => {
     document.body.appendChild(portal)
@@ -101,21 +135,6 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
         aria-describedby="sign-out-detail"
         tabIndex={-1}
         className="flex max-h-full w-full max-w-[28rem] flex-col overflow-y-auto overscroll-contain rounded-slab border border-slab-border bg-surface p-[min(5vw,20px)] text-primary shadow-slab [overflow-wrap:anywhere] md:p-[24px]"
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            dismiss()
-          }
-          if (event.key !== 'Tab') return
-          const targets = event.currentTarget.querySelectorAll<HTMLElement>('button, [tabindex="0"]')
-          const first = targets[0]
-          const last = targets[targets.length - 1]
-          if (!first || (event.shiftKey ? event.target === first : event.target === last)) {
-            event.preventDefault()
-            if (first) (event.shiftKey ? last : first).focus()
-          }
-        }}
       >
         <div
           ref={copy}

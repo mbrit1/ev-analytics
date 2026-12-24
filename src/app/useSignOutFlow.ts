@@ -27,7 +27,6 @@ export function useSignOutFlow(
     active.current?.controller.abort()
     active.current = null
     setDialog(null)
-    setFailed(false)
   }, [userId])
 
   function dismiss() {
@@ -65,8 +64,11 @@ export function useSignOutFlow(
     } catch {
       // The SDK can emit SIGNED_OUT before local cleanup finishes.
       console.error('Sign-out failed.')
-      if (active.current !== attempt) return
+      // A dismissed check stays silent. Once execution started, the failure is
+      // reported even if the owner changed, until the next explicit attempt.
+      if (!attempt.executing && active.current !== attempt) return
       setFailed(true)
+      if (active.current !== attempt) return
     }
     active.current = null
     setDialog(null)

@@ -444,7 +444,19 @@ function App() {
   }
 
   if (!user) {
-    return <LoginForm />
+    // The stable wrapper keeps typed credentials when a late failure adds the notice.
+    return (
+      <div className="bg-environment">
+        {logout.failed && (
+          <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))]">
+            <div role="alert" className="mx-auto w-full max-w-md rounded-lg bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-300 [overflow-wrap:anywhere]">
+              Sign-out didn’t finish. Some data may still be on this device. Sign in, then sign out again to clear it.
+            </div>
+          </div>
+        )}
+        <LoginForm />
+      </div>
+    )
   }
 
   return (

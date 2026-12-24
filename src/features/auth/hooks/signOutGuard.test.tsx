@@ -77,6 +77,22 @@ function holdRead(number: 1 | 2) {
   return { reads, release };
 }
 
+/** Makes the next SDK sign-out stall until the test settles it, after the guard has finished. */
+function holdSdkSignOut() {
+  let resolve!: (value: { error: null }) => void;
+  let reject!: (reason: Error) => void;
+  const pending = new Promise<{ error: null }>((res, rej) => { resolve = res; reject = rej; });
+  const called = new Promise<void>((entered) => {
+    auth.signOut.mockImplementationOnce(() => { entered(); return pending; });
+  });
+  return { called, resolve, reject };
+}
+
+/** Fakes only the timeout functions, so fake IndexedDB keeps its own scheduling. */
+function fakeTimeouts() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+}
+
 async function start() {
   const hook = renderHook(() => useAuth(), { wrapper: AuthProvider });
   await waitFor(() => expect(hook.result.current.user?.id).toBe(owner));
@@ -107,6 +123,7 @@ describe.each(['production', 'mock'])('%s sign-out guard', (mode) => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -549,5 +566,131 @@ describe.each(['production', 'mock'])('%s sign-out guard', (mode) => {
       expect(auth.signOut).not.toHaveBeenCalled();
       expect(result.current.user?.id).toBe(owner);
     }
+  });
+
+  /** Starts a sign-out whose SDK call stalls, then lets the whole time limit pass. */
+  async function stallPastLimit() {
+    const { result } = await start();
+    const sdk = holdSdkSignOut();
+    fakeTimeouts();
+    const onSettled = vi.fn();
+    const attempt = result.current.signOut();
+    void attempt.then(onSettled);
+    await sdk.called;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    return { result, sdk, attempt, onSettled };
+  }
+
+  it.runIf(mode === 'production')('releases a stalled SDK sign-out after 10 seconds without cleanup', async () => {
+    // Arrange
+    const { result } = await start();
+    const before = await snapshot();
+    const sdk = holdSdkSignOut();
+    fakeTimeouts();
+    const onSettled = vi.fn();
+
+    // Act
+    const attempt = result.current.signOut();
+    void attempt.then(onSettled);
+    await sdk.called;
+    await act(() => vi.advanceTimersByTimeAsync(9_999));
+    const settledEarly = onSettled.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    // Assert
+    expect(settledEarly).toBe(0);
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith({ error: { message: expect.any(String) } });
+    expect(dispose).not.toHaveBeenCalled();
+    expect(clearLocalUserData).not.toHaveBeenCalled();
+    expect(result.current.user?.id).toBe(owner);
+    vi.useRealTimers();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it.runIf(mode === 'production')('never cleans up when the SDK succeeds after the limit', async () => {
+    // Arrange
+    const { sdk, onSettled } = await stallPastLimit();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    await db.sync_outbox.add(upload);
+    const before = await snapshot();
+
+    // Act
+    await act(async () => {
+      sdk.resolve({ error: null });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Assert
+    expect(dispose).not.toHaveBeenCalled();
+    expect(clearLocalUserData).not.toHaveBeenCalled();
+    expect(await snapshot()).toEqual(before);
+    expect(await db.sync_outbox.toArray()).toMatchObject([upload]);
+  });
+
+  it.runIf(mode === 'production')('ignores an SDK rejection that arrives after the limit', async () => {
+    // Arrange: Vitest fails the run on any unhandled rejection.
+    const { sdk, onSettled } = await stallPastLimit();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    const before = await snapshot();
+
+    // Act
+    await act(async () => {
+      sdk.reject(new Error('Late SDK failure'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Assert
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(clearLocalUserData).not.toHaveBeenCalled();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it.runIf(mode === 'production')('rechecks on a new attempt after a timeout and cleans up once', async () => {
+    // Arrange
+    const { result, sdk, attempt, onSettled } = await stallPastLimit();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    const reads = vi.spyOn(db.sync_outbox, 'toArray');
+
+    // Act
+    const next = result.current.signOut();
+    const response = await act(() => next);
+    await act(async () => {
+      sdk.resolve({ error: null });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Assert
+    expect(next).not.toBe(attempt);
+    expect(response).toEqual({ error: null });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(auth.signOut).toHaveBeenCalledTimes(2);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(clearLocalUserData).toHaveBeenCalledTimes(1);
+    expect(await snapshot()).toEqual([[], [], [], [], [], []]);
+  });
+
+  it.runIf(mode === 'production')('leaves no timer behind after a normal sign-out', async () => {
+    // Arrange
+    const { result } = await start();
+    const sdk = holdSdkSignOut();
+    fakeTimeouts();
+
+    // Act
+    const attempt = result.current.signOut();
+    await sdk.called;
+    const pendingDuringCall = vi.getTimerCount();
+    const response = await act(async () => {
+      sdk.resolve({ error: null });
+      return attempt;
+    });
+
+    // Assert
+    expect(response).toEqual({ error: null });
+    expect(pendingDuringCall).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

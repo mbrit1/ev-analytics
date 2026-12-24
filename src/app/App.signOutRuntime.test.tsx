@@ -130,6 +130,67 @@ describe('App sync runtime during sign-out', () => {
     await waitFor(() => expect(log).toHaveBeenCalledWith('Sign-out failed.'));
     expect(JSON.stringify(log.mock.calls)).not.toContain('private storage detail');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const signIn = await screen.findByRole('button', { name: 'Sign In' });
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveTextContent(
+      'Sign-out didn’t finish. Some data may still be on this device. Sign in, then sign out again to clear it.',
+    );
+    expect(notice.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/private storage detail/)).not.toBeInTheDocument();
+
+    // Act
+    act(() => auth.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', MOCK_AUTH_SESSION));
+
+    // Assert
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
+
+    // Act
+    auth.getSession.mockRejectedValueOnce(new Error('private details'));
+    await user.click(screen.getByText('Sign Out'));
+    await screen.findByRole('dialog', { name: 'Unable to check your changes' });
+
+    // Assert
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  async function openFromControlAndClickBackdrop(user: ReturnType<typeof userEvent.setup>) {
+    render(<AuthProvider><App /></AuthProvider>);
+    const trigger = (await screen.findAllByRole('button', { name: 'Sign Out' }))[1];
+    auth.getSession.mockRejectedValueOnce(new Error('private details'));
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: 'Unable to check your changes' });
+    await user.click(dialog.parentElement!);
+    return { dialog, trigger };
+  }
+
+  it('closes on Escape and restores focus after a backdrop click moved focus away', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const { dialog, trigger } = await openFromControlAndClickBackdrop(user);
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).not.toContainElement(document.activeElement as HTMLElement);
+
+    // Act
+    await user.keyboard('{Escape}');
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it.each([
+    { shift: false, name: 'Keep working' },
+    { shift: true, name: 'Check again' },
+  ])('returns Tab focus into the dialog (shift: $shift)', async ({ shift, name }) => {
+    // Arrange
+    const user = userEvent.setup();
+    await openFromControlAndClickBackdrop(user);
+
+    // Act
+    await user.tab({ shift });
+
+    // Assert
+    expect(screen.getByRole('button', { name })).toHaveFocus();
   });
 
   it('disposes the previous runtime on owner replacement and the next one on sign-out', async () => {

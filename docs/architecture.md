@@ -306,6 +306,10 @@ conflict and both current identifiers. Recovery never resumes sign-out.
 
 Production calls Supabase sign-out with the existing default scope, then drains
 the runtime and calls [clearLocalUserData](../src/infra/db/db.ts) on success.
+An SDK request that takes longer than ten seconds counts as failed, so the owner
+can keep working. Its late success never clears local data. A cleanup failure
+after SDK sign-out is reported on the login screen and stays visible after
+signing in until the next sign-out attempt.
 Development mocks drain and clear before SDK sign-out. Local cleanup clears
 all four domain tables, the outbox and reconciliation records in one transaction.
 Session expiry alone never authorizes cleanup.

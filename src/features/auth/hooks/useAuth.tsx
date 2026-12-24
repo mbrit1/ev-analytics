@@ -21,6 +21,9 @@ interface AuthContextType {
   signOut: (options?: SignOutOptions) => Promise<SignOutResult>;
 }
 
+/** How long the SDK sign-out may block the app before the owner gets it back. */
+const SDK_SIGN_OUT_TIMEOUT_MS = 10_000;
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 /**
@@ -102,7 +105,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    const { error } = await supabase.auth.signOut();
+    // Only an SDK success within the limit may reach disposal and cleanup. After a
+    // timeout the owner may keep working and record receipts, so a late result from
+    // this attempt must never remove local data (a late success may still end the session).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<{ error: AuthError }>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ error: { message: 'Sign-out timed out' } as AuthError }),
+        SDK_SIGN_OUT_TIMEOUT_MS,
+      );
+    });
+    const { error } = await Promise.race([supabase.auth.signOut(), timedOut])
+      .finally(() => clearTimeout(timer));
     if (error) {
       return { error };
     }
