@@ -4,8 +4,7 @@ import { formatCurrency } from '../../../shared/lib';
 import { Slab } from '../../../shared/ui';
 import { isolateDialogBackground } from '../../../shared/ui/isolateDialogBackground';
 import { formatLongDisplayDate, listComparedPrices } from '../model/logicalTariffs';
-import { quoteTariffName } from '../model/tariffChangeRefusal';
-import { describeUpcomingRemoval, type UpcomingRemoval } from '../model/upcomingRemoval';
+import { describeFeeConflict, describeUpcomingRemoval, type UpcomingRemoval } from '../model/upcomingRemoval';
 import { LabeledValues } from './LabeledValues';
 
 /** Props for {@link RemoveUpcomingPricesDialog}. */
@@ -98,11 +97,7 @@ export function RemoveUpcomingPricesDialog({
             </h2>
             <div id="remove-upcoming-description" className="space-y-2 text-sm text-primary">
               {feeConflict ? (
-                <p>
-                  The earlier prices would continue, and their monthly fee would overlap with that
-                  of {quoteTariffName(feeConflict.name, 'another tariff')}, which starts
-                  on {formatLongDisplayDate(feeConflict.valid_from)}. Edit these upcoming prices, or change that tariff first.
-                </p>
+                <p>{describeFeeConflict(feeConflict)}</p>
               ) : (
                 <>
                   <p>The prices from {formatLongDisplayDate(removed.valid_from)} will be removed.</p>{' '}

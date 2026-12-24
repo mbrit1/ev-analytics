@@ -1,6 +1,7 @@
 import type { ChargingPlan } from '../../../infra/db';
 import { findPaidTariffConflicts } from './chargingPlanInvariants';
-import { addUtcDays, formatLongDisplayDate, sortPlansByStartDate } from './logicalTariffs';
+import { addUtcDays, formatLongDisplayDate, getLogicalTariffKey, sortPlansByStartDate } from './logicalTariffs';
+import { quoteTariffName } from './tariffChangeRefusal';
 import { findFollowingVersion, findVersion } from './tariffTimelineRules';
 
 /** What removing upcoming prices does to the other versions of the tariff. */
@@ -17,6 +18,17 @@ export interface UpcomingRemoval {
 }
 
 /**
+ * Finds the end of earlier prices that take over the removed period. Stored versions can
+ * overlap, so they never end sooner than before, except where the next prices start.
+ */
+function findContinuedEnd(earlier: ChargingPlan, removed: ChargingPlan, later: ChargingPlan | undefined): Date | null {
+  const toTime = (end: Date | null | undefined) => end?.getTime() ?? Infinity;
+  const end = toTime(earlier.valid_to) > toTime(removed.valid_to) ? earlier.valid_to : removed.valid_to;
+
+  return later && toTime(end) > later.valid_from.getTime() ? later.valid_from : end ?? null;
+}
+
+/**
  * Works out what removing one upcoming version changes. The confirmation and the
  * saved change both use it, so the user confirms what is then written.
  */
@@ -29,19 +41,26 @@ export function planUpcomingRemoval(
   const earlier = sortPlansByStartDate(versions)
     .filter((version) => version.valid_from.getTime() < removed.valid_from.getTime())
     .at(-1);
-  // Earlier prices that overlap the removed ones also end where those do, which repairs the overlap.
+  const later = findFollowingVersion(versions, removed);
   const reachesRemoved = earlier != null
     && (earlier.valid_to == null || earlier.valid_to.getTime() >= removed.valid_from.getTime());
-  const continued = reachesRemoved ? { ...earlier, valid_to: removed.valid_to ?? null } : null;
-  const otherTariffs = providerVersions.filter(({ id }) => !versions.some((version) => version.id === id));
+  const continued = reachesRemoved ? { ...earlier, valid_to: findContinuedEnd(earlier, removed, later) } : null;
+  const otherTariffs = providerVersions.filter((version) => getLogicalTariffKey(version) !== getLogicalTariffKey(removed));
 
   return {
     removed,
     earlier: earlier ?? null,
-    later: findFollowingVersion(versions, removed) ?? null,
+    later: later ?? null,
     continued,
     feeConflict: (continued && sortPlansByStartDate(findPaidTariffConflicts(continued, otherTariffs))[0]) ?? null,
   };
+}
+
+/** Explains why the earlier prices cannot continue, and what the user can do instead. */
+export function describeFeeConflict(conflict: ChargingPlan): string {
+  return `The earlier prices have a monthly fee and would continue, but ${quoteTariffName(conflict.name, 'another tariff')} `
+    + `already has a monthly fee from ${formatLongDisplayDate(conflict.valid_from)}. `
+    + 'Only one tariff per provider can have a monthly fee at a time. Edit these upcoming prices, or change that tariff first.';
 }
 
 /** States in one or two sentences what the tariff looks like once the prices are removed. */

@@ -458,7 +458,8 @@ Upcoming prices can be removed one version at a time until they start. The
 result for both the confirmation and the saved change:
 
 - Earlier prices that reach the removed ones continue to the end of the removed period,
-  which can be no end at all. Otherwise only the removed version changes: a gap may
+  which can be no end at all. If stored versions overlap, they do not end sooner than
+  before, except where the next prices start. Otherwise only the removed version changes: a gap may
   get longer, the tariff may start later, or it is retired if its earlier prices have
   ended and nothing follows.
 - The only version of a tariff cannot be removed; the tariff is deleted instead.

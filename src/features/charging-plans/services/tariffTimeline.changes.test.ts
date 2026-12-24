@@ -549,19 +549,26 @@ describe('tariff changes', () => {
       expect(await queued()).toEqual([['charging_plans', 'DELETE', 'upcoming']]);
     });
 
-    it('ends overlapping earlier prices where the next ones start', async () => {
-      // Arrange: Synced prices without an end overlap both later versions.
+    it.each<[string, string | null, string | null, string | null, string | null]>([
+      ['where directly following ones start', null, '2026-10-01', '2026-10-01', '2026-10-01'],
+      ['where later ones start after a gap', null, '2026-10-01', '2026-11-01', '2026-11-01'],
+      ['where later ones start that the removed ones overlapped', '2026-09-01', null, '2026-10-01', '2026-10-01'],
+      ['never when nothing follows', null, '2026-10-01', null, null],
+      ['no earlier than before', '2026-11-01', '2026-10-01', null, '2026-11-01'],
+    ])('ends earlier prices of overlapping versions %s', async (_case, currentEnd, removedEnd, laterStart, expected) => {
+      // Arrange: Another device has left versions that overlap.
+      const toDate = (day: string | null) => (day ? utc(day) : null);
       await db.charging_plans.bulkAdd([
-        buildPlan(),
-        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: utc('2026-10-01') }),
-        buildPlan({ id: 'later', valid_from: utc('2026-10-01') }),
+        buildPlan({ valid_to: toDate(currentEnd) }),
+        buildPlan({ id: 'upcoming', valid_from: utc('2026-09-01'), valid_to: toDate(removedEnd) }),
+        ...(laterStart ? [buildPlan({ id: 'later', valid_from: utc(laterStart) })] : []),
       ]);
 
-      // Act: Remove the version in the middle.
+      // Act: Remove the upcoming prices.
       await remove('upcoming');
 
-      // Assert: The timeline has neither an overlap nor a gap.
-      expect((await db.charging_plans.get('current'))?.valid_to).toEqual(utc('2026-10-01'));
+      // Assert: No day loses its prices, and no overlap is left.
+      expect((await db.charging_plans.get('current'))?.valid_to).toEqual(toDate(expected));
     });
 
     it('refuses prices that have started since', async () => {
@@ -598,7 +605,7 @@ describe('tariff changes', () => {
         () => remove('upcoming'),
         'The earlier prices have a monthly fee and would continue, but “Other” already has a monthly fee from 01 Oct 2026. '
         + 'Only one tariff per provider can have a monthly fee at a time. '
-        + 'Edit the upcoming prices instead, or change that tariff first.',
+        + 'Edit these upcoming prices, or change that tariff first.',
       );
     });
 

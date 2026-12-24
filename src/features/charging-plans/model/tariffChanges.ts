@@ -6,9 +6,9 @@ import {
   hydrateChargingPlanDates,
   resolveEffectivePlanForDate,
 } from './logicalTariffs';
-import { quoteTariffName, TariffChangeRefusedError } from './tariffChangeRefusal';
+import { TariffChangeRefusedError } from './tariffChangeRefusal';
 import { assertValidVersion, findVersion, isNamingVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
-import { planUpcomingRemoval } from './upcomingRemoval';
+import { describeFeeConflict, planUpcomingRemoval } from './upcomingRemoval';
 
 /*
  * What each kind of tariff change means: the versions it writes and the mistakes
@@ -294,12 +294,7 @@ function removeUpcoming(
   }
 
   if (feeConflict) {
-    throw new TariffChangeRefusedError(
-      'paid-overlap',
-      'The earlier prices have a monthly fee and would continue, but '
-      + `${quoteTariffName(feeConflict.name, 'another tariff')} already has a monthly fee from ${formatLongDisplayDate(feeConflict.valid_from)}. `
-      + 'Only one tariff per provider can have a monthly fee at a time. Edit the upcoming prices instead, or change that tariff first.',
-    );
+    throw new TariffChangeRefusedError('paid-overlap', describeFeeConflict(feeConflict));
   }
 
   // The server refuses overlapping versions and receives one write at a time, so the deletion goes first.

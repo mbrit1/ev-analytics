@@ -372,14 +372,19 @@ describe('TariffVersionEditor', () => {
       const user = userEvent.setup();
       const onSubmit = vi.fn();
       const versions = [{ ...CURRENT, monthly_base_fee: 499 }, { ...PROMOTION, valid_to: null }];
-      const other = plan('other', '2027-03-01', null, { name: 'Plus', monthly_base_fee: 999 });
-      render(<Harness versions={versions} providerVersions={[...versions, other]} onSubmit={onSubmit} initialTarget={{ kind: 'upcoming', versionId: 'promotion' }} />);
+      // The other tariff exists already, and only its fee starts then.
+      const others = [
+        plan('other', '2026-01-01', '2027-03-01', { name: 'Plus' }),
+        plan('other-fee', '2027-03-01', null, { name: 'Plus', monthly_base_fee: 999 }),
+      ];
+      render(<Harness versions={versions} providerVersions={[...versions, ...others]} onSubmit={onSubmit} initialTarget={{ kind: 'upcoming', versionId: 'promotion' }} />);
       change('AC Price', '0,31');
 
       // Act: Ask to remove the prices, then go back.
       await user.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
       const dialog = screen.getByRole('dialog', { name: 'These prices can’t be removed' });
-      expect(dialog).toHaveTextContent('overlap with that of “Plus”, which starts on 01 Mar 2027. Edit these upcoming prices, or change that tariff first.');
+      expect(dialog).toHaveTextContent('“Plus” already has a monthly fee from 01 Mar 2027.');
+      expect(dialog).toHaveTextContent('Edit these upcoming prices, or change that tariff first.');
       expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing']);
       await user.click(within(dialog).getByRole('button'));
 
@@ -437,6 +442,51 @@ describe('TariffVersionEditor', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('This tariff changed since you opened it.');
       expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, false);
       expect(screen.getByRole('button', { name: 'Keep prices' })).toBeEnabled();
+    });
+
+    it('does not blame the tariff itself for a monthly fee that arrived while it was open', () => {
+      // Arrange: Sync has replaced the upcoming prices, which the open editor does not show yet.
+      const versions = [{ ...CURRENT, monthly_base_fee: 499 }, { ...PROMOTION, valid_to: null }];
+      const arrived = plan('arrived', '2027-01-10', null, { monthly_base_fee: 999 });
+
+      // Act: Ask to remove the opened prices.
+      const dialog = openRemoval('promotion', { versions, providerVersions: [versions[0], arrived] });
+
+      // Assert: Saving refuses this as a changed tariff, not as a conflict.
+      expect(within(dialog).getByRole('button', { name: 'Remove prices' })).toBeInTheDocument();
+    });
+
+    it.each([
+      ['removal', [CURRENT, PROMOTION], 'Remove upcoming prices'],
+      ['deletion', [PROMOTION], 'Delete tariff'],
+    ])('closes the %s without taking focus when another dialog needs the screen', async (_case, versions, name) => {
+      // Arrange: Open the confirmation.
+      const user = userEvent.setup();
+      const initialTarget: TariffEditTarget = { kind: 'upcoming', versionId: 'promotion' };
+      const { rerender } = render(<Harness versions={versions} initialTarget={initialTarget} />);
+      const trigger = screen.getByRole('button', { name });
+      await user.click(trigger);
+      const focus = vi.spyOn(trigger, 'focus');
+
+      // Act: Block the editor's dialog.
+      rerender(<Harness versions={versions} initialTarget={initialTarget} isDialogBlocked />);
+
+      // Assert: Focus is left to the other dialog.
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it('returns to the button when deleting is cancelled', async () => {
+      // Arrange: Open the confirmation.
+      const user = userEvent.setup();
+      render(<Harness versions={[PROMOTION]} />);
+      await user.click(screen.getByRole('button', { name: 'Delete tariff' }));
+
+      // Act: Cancel it.
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+
+      // Assert: The user continues where they were.
+      expect(screen.getByRole('button', { name: 'Delete tariff' })).toHaveFocus();
     });
 
     it('offers to delete the tariff when it has no other version', async () => {

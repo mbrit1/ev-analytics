@@ -466,7 +466,6 @@ export function TariffList({
     // Until the list has reloaded, the tariff can still have the card that removing its prices replaces.
     const removedVersionId = removedVersionIdRef.current;
     if (logicalTariffs.some(({ versions }) => versions.some(({ id }) => id === removedVersionId))) return;
-    removedVersionIdRef.current = null;
 
     if (restorationRequest.type === 'position') {
       window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
@@ -487,7 +486,8 @@ export function TariffList({
         onRestorationComplete();
         return;
       }
-      if (logicalTariffsByKey.get(focusKey)?.lifecycle.kind === 'retired') {
+      // Only a removal retires a tariff here. One that was added again still looks retired until the list reloads.
+      if (removedVersionId != null && logicalTariffsByKey.get(focusKey)?.lifecycle.kind === 'retired') {
         const heading = retiredHeadingElementsRef.current[focusKey];
         if (!heading) {
           setIsRetiredTariffsOpen(true);
@@ -495,11 +495,13 @@ export function TariffList({
         }
         heading.focus({ preventScroll: true });
         heading.scrollIntoView?.({ block: 'center' });
+        removedVersionIdRef.current = null;
         onRestorationComplete();
         return;
       }
       const editButton = editButtonElementsRef.current[focusKey];
       if (!editButton) return;
+      removedVersionIdRef.current = null;
       window.setTimeout(() => {
         editButtonElementsRef.current[focusKey]?.focus();
         onRestorationComplete();
@@ -600,9 +602,7 @@ export function TariffList({
       return;
     }
 
-    if (change.kind === 'remove-upcoming') {
-      removedVersionIdRef.current = change.versionId;
-    }
+    removedVersionIdRef.current = change.kind === 'remove-upcoming' ? change.versionId : null;
 
     onSaveComplete(getLogicalTariffKey({
       provider_id: logicalTariff.providerId,

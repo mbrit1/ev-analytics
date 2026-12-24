@@ -30,7 +30,7 @@ function Harness() {
   return (
     <TariffList
       tariffFormState={formState}
-      onCreateTariff={vi.fn()}
+      onCreateTariff={() => setFormState({ mode: 'create' })}
       getTariffEditHref={(key) => `#tariffs/edit/${encodeURIComponent(key)}`}
       onEditTariff={(logicalTariffKey, event) => {
         event.preventDefault();
@@ -283,6 +283,22 @@ describe('TariffList with stored tariffs', () => {
       { id: 'base', name: 'eCharge', ac_price_per_kwh: 44 },
       { id: 'second', name: 'eCharge', ac_price_per_kwh: 39 },
     ]));
+  });
+
+  it('focuses the card of a retired tariff that was added again, not its old entry', async () => {
+    // Arrange: The tariff ended yesterday.
+    await db.charging_plans.update('base', { valid_to: today });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('button', { name: /retired tariffs/i }));
+
+    // Act: Add it again under the same name.
+    await user.click(screen.getByRole('button', { name: 'Create new from retired' }));
+    await user.click(await screen.findByRole('button', { name: 'Save Tariff' }));
+
+    // Assert: The same tariff is active again, and focus is on its card.
+    const card = await screen.findByRole('link', { name: /open tariff lidl/i });
+    await waitFor(() => expect(card).toHaveFocus());
   });
 
   describe('removing upcoming prices', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import * as z from 'zod';
@@ -144,7 +144,6 @@ function PriceForm({
   const [pendingSwitch, setPendingSwitch] = useState<{ target: TariffEditTarget; link: HTMLAnchorElement } | null>(null);
   const [removalState, setRemovalState] = useState<'closed' | 'open' | 'pending'>('closed');
   const removeButtonRef = useRef<HTMLButtonElement>(null);
-  const resolveRemoveButton = useCallback(() => removeButtonRef.current, []);
   // Without another version, removing these prices would delete the tariff.
   const isOnlyVersion = versions.length === 1;
   const startRange = getNewVersionStartRange(versions, today);
@@ -234,6 +233,11 @@ function PriceForm({
         message: error instanceof Error ? error.message : 'Unable to save tariff. Please try again.',
       });
     }
+  };
+
+  const closeRemoval = () => {
+    focusAfterDialogRef.current = removeButtonRef.current;
+    setRemovalState('closed');
   };
 
   /** Saves a removal and passes a refusal on to the dialog, which stays open to show it. */
@@ -389,20 +393,17 @@ function PriceForm({
           today={today}
           isPending={isRemovalPending}
           onConfirm={() => saveRemoval({ kind: 'remove-upcoming', versionId: version.id })}
-          onKeep={() => {
-            focusAfterDialogRef.current = removeButtonRef.current;
-            setRemovalState('closed');
-          }}
+          onKeep={closeRemoval}
         />
       )}
       {removalState !== 'closed' && isOnlyVersion && (
         <DeleteLogicalTariffDialog
           logicalTariffLabel={tariffLabel}
           isDeleting={isRemovalPending}
-          resolveRestoreFocusElement={resolveRemoveButton}
-          suppressFocusRestore={isDialogBlocked}
+          // The editor places focus itself, so that another dialog taking over keeps it.
+          suppressFocusRestore
           onConfirm={() => saveRemoval({ kind: 'delete' })}
-          onCancel={() => setRemovalState('closed')}
+          onCancel={closeRemoval}
         />
       )}
     </>
