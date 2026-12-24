@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import type { ChargingPlan } from '../../../infra/db';
 
@@ -104,6 +104,12 @@ describe('TemporaryPromotionForm', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // The date picker opens on today and is stepped month by month to fixed 2026 dates.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-01T12:00:00.000Z') });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders both dates and all six price and fee fields', () => {

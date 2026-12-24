@@ -54,6 +54,15 @@ const createDeferred = <T>(): Deferred<T> => {
   return { promise, resolve };
 };
 
+const installImmediateWebLocks = (): void => {
+  Object.defineProperty(globalThis.navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, _options: unknown, callback: (lock: unknown) => Promise<unknown>) => callback({}),
+    },
+  });
+};
+
 const installQueuedWebLocks = (): void => {
   const pendingByName = new Map<string, Promise<void>>();
   Object.defineProperty(globalThis.navigator, 'locks', {
@@ -133,12 +142,7 @@ describe('prepareProviderConflictRecovery', () => {
         ? [buildStagedProvider({ id: 'canonical-provider' })]
         : [],
     ));
-    Object.defineProperty(globalThis.navigator, 'locks', {
-      configurable: true,
-      value: {
-        request: async (_name: string, _options: unknown, callback: (lock: unknown) => Promise<unknown>) => callback({}),
-      },
-    });
+    installImmediateWebLocks();
   });
 
   it('returns a ready descriptor only for the authenticated staged-provider terminal conflict', async () => {
@@ -965,6 +969,7 @@ describe('confirmProviderConflictRecovery', () => {
         ? [buildStagedProvider({ id: 'canonical-provider' })]
         : [],
     ));
+    installImmediateWebLocks();
   });
 
   it('replaces the no-reference staged provider only with durable completion evidence', async () => {

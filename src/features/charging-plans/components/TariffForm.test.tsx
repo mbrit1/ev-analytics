@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { TariffForm } from './TariffForm';
 import { useProviders } from '../hooks/useProviders';
 import { useAuth } from '../../auth';
@@ -57,6 +57,8 @@ describe('TariffForm', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // The date picker opens on today and is stepped month by month to fixed 2026 dates.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-16T12:00:00.000Z') });
     vi.mocked(useProviders).mockReturnValue({
       providers: [{ id: 'p1', name: 'ChargePoint', user_id: 'user-1', created_at: new Date(), updated_at: new Date() }],
       isLoading: false
@@ -69,6 +71,10 @@ describe('TariffForm', () => {
       signIn: vi.fn(),
       signOut: vi.fn(),
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders grouped tariff sections', () => {

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { ChargingHistory } from './ChargingHistory';
@@ -84,6 +84,8 @@ describe('ChargingHistory', () => {
   });
 
   afterEach(() => {
+    // Unmount first: a pending effect may still scroll, and jsdom has no scrollIntoView.
+    cleanup();
     vi.restoreAllMocks();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
