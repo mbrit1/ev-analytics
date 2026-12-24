@@ -30,8 +30,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
 
-  test:
+  test-shard:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2, 3 ]
     steps:
       - uses: actions/checkout@v7
       - name: Setup Node.js
@@ -41,14 +45,28 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - name: Run Tests
-        run: npm run test -- --run
+        run: npm run test -- --run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           VITE_SUPABASE_URL: "https://placeholder.supabase.co"
           VITE_SUPABASE_PUBLISHABLE_KEY: "placeholder-key"
       - name: Test GitHub publication privacy gate
+        if: matrix.shard == 1
         run: npm run test:github-publication
       - name: Run schema and live-verifier contract tests
+        if: matrix.shard == 1
         run: node --test scripts/schema-grants.node-test.mjs scripts/verify-rls-live.node-test.mjs
+
+  # Branch protection requires a check named "test". It must run even when a
+  # shard fails, because GitHub treats a skipped required check as passed.
+  test:
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test shard to pass
+        run: test "$SHARDS_RESULT" = "success"
+        env:
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
 
   build:
     runs-on: ubuntu-latest
