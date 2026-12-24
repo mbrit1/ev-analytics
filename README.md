@@ -20,6 +20,22 @@ This app replaces spreadsheet workflows with structured EV charging session trac
 - Lifetime Overall Price, including applicable fixed costs ([calculation semantics](./docs/architecture.md#lifetime-overall-price))
 - PWA service worker and mobile-first UX
 
+## Signing out with offline changes
+
+Sign Out checks this browser’s upload queue. If a change is waiting or the
+check fails, the app stops sign-out to protect work that may exist only on
+this device. Choose **Keep working** or press Escape to return to your form.
+While signed in, you can still record receipts offline.
+
+Keep this browser’s data, and keep a private window open until sync finishes.
+Reconnect before retrying. **Check again** only checks the queue and your
+session. **Retry sync** requests a sync pass when eligible work is waiting.
+If you see **Review provider conflict**, review the two providers before
+confirming any changes. After recovery, choose **Sign Out** again.
+
+See [blocked sign-out recovery](./docs/infrastructure-runbook.md#blocked-sign-out)
+if uploads remain delayed or blocked.
+
 ## Tech Stack
 
 - React 19 + TypeScript + Vite

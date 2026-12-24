@@ -74,9 +74,13 @@ const installQueuedWebLocks = (): void => {
  */
 describe('syncRuntime', () => {
   let addOnlineListener: SyncRuntimeDeps['addOnlineListener'];
+  let addVisibleListener: SyncRuntimeDeps['addVisibleListener'];
   let subscribeOutboxCreates: SyncRuntimeDeps['subscribeOutboxCreates'];
   let triggerOnline: (() => void) | undefined;
   let triggerOutboxCreate: (() => void) | undefined;
+  let triggerVisible: (() => void) | undefined;
+  let unsubscribeVisible: () => void;
+  let unsubscribeVisibleCount: number;
   let unsubscribeOnline: () => void;
   let unsubscribeOutbox: () => void;
   let unsubscribeOnlineCount: number;
@@ -90,6 +94,15 @@ describe('syncRuntime', () => {
     triggerOutboxCreate = undefined;
     unsubscribeOnlineCount = 0;
     unsubscribeOutboxCount = 0;
+    triggerVisible = undefined;
+    unsubscribeVisibleCount = 0;
+    unsubscribeVisible = () => {
+      unsubscribeVisibleCount += 1;
+    };
+    addVisibleListener = vi.fn((listener: () => void) => {
+      triggerVisible = listener;
+      return unsubscribeVisible;
+    });
     unsubscribeOnline = () => {
       unsubscribeOnlineCount += 1;
     };
@@ -123,6 +136,7 @@ describe('syncRuntime', () => {
     const deps: SyncRuntimeDeps = {
       loadSyncEngine,
       addOnlineListener,
+      addVisibleListener,
       subscribeOutboxCreates,
       logger
     };
@@ -403,6 +417,7 @@ describe('syncRuntime', () => {
         triggerSecondOnline = listener;
         return () => undefined;
       },
+      addVisibleListener: () => () => undefined,
       subscribeOutboxCreates: (listener) => {
         triggerSecondOutbox = listener;
         return () => undefined;
@@ -534,6 +549,7 @@ describe('syncRuntime', () => {
     const deps: SyncRuntimeDeps = {
       loadSyncEngine,
       addOnlineListener,
+      addVisibleListener,
       subscribeOutboxCreates,
       logger: { error: vi.fn() }
     };
@@ -562,6 +578,7 @@ describe('syncRuntime', () => {
     const deps: SyncRuntimeDeps = {
       loadSyncEngine,
       addOnlineListener,
+      addVisibleListener,
       subscribeOutboxCreates,
       logger: { error: vi.fn() }
     };
@@ -597,6 +614,7 @@ describe('syncRuntime', () => {
     const deps: SyncRuntimeDeps = {
       loadSyncEngine,
       addOnlineListener,
+      addVisibleListener,
       subscribeOutboxCreates,
       logger: { error: vi.fn() }
     };
@@ -653,6 +671,7 @@ describe('syncRuntime', () => {
     const deps: SyncRuntimeDeps = {
       loadSyncEngine,
       addOnlineListener,
+      addVisibleListener,
       subscribeOutboxCreates,
       logger
     };
@@ -755,6 +774,122 @@ describe('syncRuntime', () => {
     expect(processOutbox).toHaveBeenCalledTimes(2);
   });
 
+  it('pulls again and then replays the outbox when the app becomes visible', async () => {
+    // Arrange: Complete a ready hydration and record the order of later phases.
+    const callOrder: string[] = [];
+    const signals: AbortSignal[] = [];
+    const initialSync = vi.fn(async (options: { signal?: AbortSignal }) => {
+      callOrder.push('initialSync');
+      signals.push(options.signal!);
+      return readyHydrationResult;
+    });
+    const processOutbox = vi.fn(async () => {
+      callOrder.push('processOutbox');
+    });
+    const { deps } = createDeps({ initialSync, processOutbox });
+    const dispose = startSyncRuntime({ userId: 'user-1' }, deps);
+    await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(1));
+
+    // Act: The user reopens the app.
+    triggerVisible?.();
+
+    // Assert: A full pass runs on the same, still active runtime.
+    await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(2));
+    expect(callOrder).toEqual(['initialSync', 'processOutbox', 'initialSync', 'processOutbox']);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
+    await dispose();
+  });
+
+  it('coalesces becoming visible during a pass into one rerun without aborting it', async () => {
+    // Arrange: Hold the first outbox pass open.
+    const firstPass = createDeferred<void>();
+    let activeSignal: AbortSignal | undefined;
+    const initialSync = vi.fn(async () => readyHydrationResult);
+    const processOutbox = vi.fn(async (options: { signal?: AbortSignal }) => {
+      activeSignal ??= options.signal;
+      await firstPass.promise;
+    });
+    const { deps } = createDeps({ initialSync, processOutbox });
+    const dispose = startSyncRuntime({ userId: 'user-1' }, deps);
+    await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(1));
+
+    // Act: The app becomes visible twice while the pass is in flight.
+    triggerVisible?.();
+    triggerVisible?.();
+    await Promise.resolve();
+
+    // Assert: Nothing runs in parallel, then exactly one full rerun follows.
+    expect(initialSync).toHaveBeenCalledTimes(1);
+    expect(processOutbox).toHaveBeenCalledTimes(1);
+    expect(activeSignal?.aborted).toBe(false);
+    firstPass.resolve();
+    await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(initialSync).toHaveBeenCalledTimes(2);
+    expect(processOutbox).toHaveBeenCalledTimes(2);
+    await dispose();
+  });
+
+  it('waits for the online event before pulling when the app becomes visible offline', async () => {
+    // Arrange: Complete a ready hydration, then lose connectivity.
+    const initialSync = vi.fn(async () => readyHydrationResult);
+    const processOutbox = vi.fn(async () => undefined);
+    const { deps } = createDeps({ initialSync, processOutbox });
+    const dispose = startSyncRuntime({ userId: 'user-1' }, deps);
+    await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(1));
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+    try {
+      // Act: Reopen the app without a connection.
+      triggerVisible?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // Assert: No request is made while offline.
+      expect(initialSync).toHaveBeenCalledTimes(1);
+      expect(processOutbox).toHaveBeenCalledTimes(1);
+
+      // Act: Connectivity returns.
+      onLine.mockReturnValue(true);
+      triggerOnline?.();
+
+      // Assert: The deferred pull runs before the replay.
+      await vi.waitFor(() => expect(processOutbox).toHaveBeenCalledTimes(2));
+      expect(initialSync).toHaveBeenCalledTimes(2);
+      expect(initialSync.mock.invocationCallOrder[1])
+        .toBeLessThan(processOutbox.mock.invocationCallOrder[1]);
+    } finally {
+      onLine.mockRestore();
+      await dispose();
+    }
+  });
+
+  it('reports only visible visibility changes from the default listener until cleanup', () => {
+    // Arrange: Subscribe through the production dependency.
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const listener = vi.fn();
+    const unsubscribe = createDefaultSyncRuntimeDeps().addVisibleListener(listener);
+    const change = () => document.dispatchEvent(new Event('visibilitychange'));
+
+    try {
+      // Act: Hide, show, then clean up and show again.
+      change();
+      const callsWhileHidden = listener.mock.calls.length;
+      visibility.mockReturnValue('visible');
+      change();
+      const callsWhileVisible = listener.mock.calls.length;
+      unsubscribe();
+      change();
+
+      // Assert: Only the subscribed, visible change is reported.
+      expect(callsWhileHidden).toBe(0);
+      expect(callsWhileVisible).toBe(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      visibility.mockRestore();
+    }
+  });
+
   it('cleans up listeners on dispose', async () => {
     // Arrange: Start with successful startup sync.
     const { deps } = createDeps({
@@ -767,8 +902,9 @@ describe('syncRuntime', () => {
     await Promise.resolve();
     dispose();
 
-    // Assert: Both trigger subscriptions are torn down.
+    // Assert: Every trigger subscription is torn down.
     expect(unsubscribeOnlineCount).toBe(1);
+    expect(unsubscribeVisibleCount).toBe(1);
     expect(unsubscribeOutboxCount).toBe(1);
   });
 

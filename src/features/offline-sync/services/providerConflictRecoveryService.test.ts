@@ -1474,6 +1474,7 @@ describe('confirmProviderConflictRecovery', () => {
         triggerReconnect = listener;
         return () => undefined;
       },
+      addVisibleListener: () => () => undefined,
       subscribeOutboxCreates: (listener) => {
         triggerOutboxCreate = listener;
         return () => undefined;

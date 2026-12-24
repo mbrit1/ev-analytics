@@ -689,6 +689,38 @@ route to confirm Cloudflare is serving the emitted policy.
 
 ## Troubleshooting
 
+### Blocked sign-out
+
+Keep the current browser profile and its site data intact. Keep private windows
+open. Save any open form before leaving the page. A queued upload may be the
+only copy of a change. Never delete queue rows or clear storage to force logout.
+
+- **Unable to check your changes** — Verify that the expected owner is signed
+  in and browser storage is available. An expired session cannot be verified
+  offline, so reconnect first. Use **Check again**. An unreadable queue or a
+  change of identity cannot safely authorize sign-out.
+- **Delayed upload** — Reconnect and wait for the delay to pass. The deadline
+  alone does not start synchronization. Returning to the app does. Check again
+  and use **Retry sync** when available. A request still respects dependencies and retry delays.
+- **Provider conflict** — Reconnect and use **Review provider conflict**. Check
+  the proposed provider and affected records before confirming. An older
+  untyped failure cannot use this review.
+- **Tariff overlap** — Review the affected validity dates in Tariffs. Correct
+  them only if the editor permits a valid change. Other terminal failures or a
+  missing receipt may require investigation and can keep sign-out blocked.
+
+**Sign-out didn’t finish** on the login screen means that local data may remain
+on the device. Sign in and sign out again. Do not clear storage by hand, because
+queued changes may exist only there.
+
+After recovery, make a fresh **Sign Out** request. If sync still cannot run,
+check [sync exclusion](#sync-exclusion-unavailable). For a disposable offline
+test, verify the saved receipt, its pricing snapshot and its queued upload
+before and after a blocked attempt and an offline reload. Confirm one upload
+after reconnecting and continued sign-in until explicit sign-out. Record browser
+and installed-app outcomes separately. In-page mock responses can acknowledge
+uploads even without a connection.
+
 ### Sync exclusion unavailable
 
 Inspect `navigator.locks` in the affected browser and check the console for
