@@ -18,6 +18,10 @@ _Avoid_: Scheduled tariff, successor, update
 All versions of one tariff in date order. Versions never overlap; a gap is a period when the tariff did not apply.
 _Avoid_: Logical timeline, version history
 
+**Base fee**:
+The amount a tariff charges per month, regardless of energy used.
+_Avoid_: Subscription fee, fixed cost
+
 **Current prices**:
 The tariff version that applies today.
 _Avoid_: Current tariff, baseline
@@ -44,3 +48,9 @@ _Avoid_: Cancel, archive, deactivate
 **Delete**:
 To remove a tariff with all its versions, including past ones. Recorded charging sessions keep their prices.
 _Avoid_: Remove tariff
+
+### Analytics
+
+**Observed session rate**:
+Recorded session spend divided by billed energy, without base fees.
+_Avoid_: Provider price, tariff price
