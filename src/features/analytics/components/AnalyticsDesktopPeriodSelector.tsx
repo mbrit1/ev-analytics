@@ -169,7 +169,7 @@ export function AnalyticsDesktopPeriodSelector({
           role="dialog"
           aria-label="Choose month and year"
           data-analytics-period-control="month"
-          className="absolute left-0 top-full z-30 mt-2 w-full max-w-[22rem] rounded-xl border border-slab-border bg-surface p-4 shadow-slab"
+          className="absolute left-0 top-full z-30 mt-2 w-full max-w-[22rem] rounded-xl border border-slab-border bg-surface p-4 shadow-slab @max-[27.5rem]/desktop-period:p-2"
         >
           <div className="mb-3 flex items-center justify-between">
             <button
@@ -191,7 +191,7 @@ export function AnalyticsDesktopPeriodSelector({
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2 @max-[27.5rem]/desktop-period:grid-cols-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(5.25rem,calc((100%_-_1rem)/3))),1fr))] gap-2">
             {MONTHS.map(({ value, label }) => {
               const isSelected = pickerYear === selectedMonth.year && value === selectedMonth.month
               const isFuture = pickerYear > currentMonth.year
@@ -204,7 +204,7 @@ export function AnalyticsDesktopPeriodSelector({
                   aria-pressed={isSelected}
                   disabled={isFuture}
                   onClick={() => finishSelection({ kind: 'month', month: { year: pickerYear, month: value } }, monthTriggerRef.current)}
-                  className={`min-h-11 rounded-lg px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:pointer-events-none disabled:opacity-35 ${isSelected ? 'bg-primary text-surface' : 'text-primary hover:bg-slab-border/40'}`}
+                  className={`min-h-11 rounded-lg px-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:pointer-events-none disabled:opacity-35 ${isSelected ? 'bg-primary text-surface' : 'text-primary hover:bg-slab-border/40'}`}
                 >
                   <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 wrap-anywhere">
                     {label}
