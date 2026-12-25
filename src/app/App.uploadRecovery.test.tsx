@@ -61,7 +61,7 @@ describe('upload recovery', () => {
   it('keeps the first failure quiet, skips early reconnect and enables one ordinary retry only after backoff', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: new Date(+timestamp + 300) });
     const connection = online().mockReturnValue(false);
     render(<App />);
@@ -107,7 +107,7 @@ describe('upload recovery', () => {
   it('exposes a delayed retry without scheduling it, even after another failed request', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sync_outbox.toCollection().modify({ ...failure, next_attempt_at: new Date(+timestamp + 400) });
     upsert.mockResolvedValue({ error: { message: failure.last_error } });
     render(<App />);
@@ -136,7 +136,7 @@ describe('upload recovery', () => {
   it('stays quiet offline after the first retry delay ends but still warns after repeated failures', async () => {
     // Arrange: The delay is over, but no pass has tried again.
     vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
     online().mockReturnValue(false);
     lock.mockResolvedValue(undefined);
@@ -159,9 +159,9 @@ describe('upload recovery', () => {
   it('offers retry for a receipt that was never tried because an earlier upload failed again', async () => {
     // Arrange: The first receipt is due again and fails, which ends the pass before the second.
     vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
-    await saveSession({ ...receipt, id: 'stranded' });
+    await saveSession({ session: { ...receipt, id: 'stranded' }, mode: 'new' });
     upsert.mockResolvedValueOnce({ error: { message: failure.last_error } });
     render(<App />);
     expect(await screen.findByText(/waiting alone/i)).toBeVisible();
@@ -256,7 +256,7 @@ describe('upload recovery', () => {
 
   it('keeps a missing receipt out of manual retry', async () => {
     // Arrange
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sessions.delete(receipt.id);
     await db.sync_outbox.toCollection().modify({ ...failure, next_attempt_at: timestamp });
 
@@ -274,14 +274,14 @@ describe('upload recovery', () => {
   it('keeps offline saves behind a generic terminal boundary and never offers retry for later work', async () => {
     // Arrange
     online().mockReturnValue(false);
-    await saveSession(receipt);
+    await saveSession({ session: receipt, mode: 'new' });
     await db.sync_outbox.toCollection().modify(failure);
     render(<App />);
     await screen.findByText(/later uploads/i);
 
     // Act
     const second = { ...receipt, id: 'later', notes: 'offline' };
-    await saveSession(second);
+    await saveSession({ session: second, mode: 'new' });
     await waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
     await lock.mock.results[1].value;
 

@@ -16,7 +16,7 @@ import {
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
 import { changeTariff, setActivePlanSelection } from '../../charging-plans'
-import { getSessions, saveSession, updateSession } from '../../charging-sessions'
+import { getSessions, saveSession } from '../../charging-sessions'
 
 // Bind service calls to the authenticated fixture owner, including the original loss witness.
 const initialSync = (options: Partial<InitialSyncOptions> = {}) => pullForOwner({ userId: 'user-1', ...options })
@@ -2181,15 +2181,16 @@ describe('syncEngine', () => {
       priceSnapshot: { label: 'Default Snapshot', kWhPrice: 79 }
     })
 
-    await saveSession(
-      buildChargingSession({
+    await saveSession({
+      session: buildChargingSession({
         id: 'service-flow-session',
         user_id: 'user-1',
         provider_id: 'provider-default',
         tariff_plan_id: 'plan-default',
         plan_selection_id: selection.id
-      })
-    )
+      }),
+      mode: 'new',
+    })
 
     // Act
     await processOutbox()
@@ -3271,7 +3272,7 @@ describe('syncEngine', () => {
     await expectState(seed, seed, [])
 
     // Act: Save offline, then pull the same ID while the server still has the old note.
-    await updateSession({ ...seed, notes: 'offline new' })
+    await saveSession({ session: { ...seed, notes: 'offline new' }, mode: 'edit' })
     const q1 = await captureUpdate({ ...seed, notes: 'offline new' })
     await expectState(q1.receipt, seed, [q1.entry])
     const pull = await initialSync()
@@ -3285,7 +3286,7 @@ describe('syncEngine', () => {
     // Act: Reopen the stored receipt and change only the odometer.
     const reopened = await db.sessions.get(seed.id)
     if (!reopened) throw new Error('Missing receipt after first replay')
-    await updateSession({ ...reopened, odometer_km: 28000 })
+    await saveSession({ session: { ...reopened, odometer_km: 28000 }, mode: 'edit' })
 
     // Assert: A distinct full update carries the correction through the second acknowledgement.
     const q2 = await captureUpdate({ ...q1.receipt, odometer_km: 28000 })
@@ -3569,17 +3570,17 @@ describe('syncEngine', () => {
         if (row.id === seed.id) queuedAtSend.push(await db.sync_outbox.toArray())
         return { error: null }
       })
-      await updateSession({ ...seed, notes: 'Q1' })
+      await saveSession({ session: { ...seed, notes: 'Q1' }, mode: 'edit' })
       await processOutbox({ now: () => now })
       const retryAt = new Date(now.getTime() + 60_000)
       const [q1] = await db.sync_outbox.toArray()
       expect(q1).toMatchObject({
         action: 'UPDATE', retry_count: 1, last_attempt_at: now, next_attempt_at: retryAt, last_error: 'offline',
       })
-      await updateSession({ ...seed, notes: 'Q2', odometer_km: 28000 })
+      await saveSession({ session: { ...seed, notes: 'Q2', odometer_km: 28000 }, mode: 'edit' })
       const [, q2] = await db.sync_outbox.toArray()
       expect(q2).toMatchObject({ action: 'UPDATE', retry_count: 0, next_attempt_at: undefined })
-      await saveSession(buildAdHocChargingSession({ id: 'independent', notes: 'independent' }))
+      await saveSession({ session: buildAdHocChargingSession({ id: 'independent', notes: 'independent' }), mode: 'new' })
 
       // Act: Capture both passes before asserting so an out-of-order retry is observable.
       await processOutbox({ now: () => new Date(retryAt.getTime() - 1) })
@@ -3724,7 +3725,7 @@ describe('syncEngine', () => {
 
       // Act: Local writes can commit while both network operations are pending.
       try {
-        await updateSession({ ...seed, notes: 'first' })
+        await saveSession({ session: { ...seed, notes: 'first' }, mode: 'edit' })
       } finally {
         finishPull()
         await pull
@@ -3738,7 +3739,7 @@ describe('syncEngine', () => {
       const replay = processOutbox()
       await vi.waitFor(() => expect(upsert).toHaveBeenCalledOnce())
       try {
-        await updateSession({ ...seed, notes: 'second', odometer_km: 28000 })
+        await saveSession({ session: { ...seed, notes: 'second', odometer_km: 28000 }, mode: 'edit' })
       } finally {
         finishUpload()
         await replay
@@ -3837,7 +3838,7 @@ describe('syncEngine', () => {
       expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
 
       // Neither the foreign session nor the delayed provider is a predecessor of this update.
-      await updateSession({ ...owned, notes: 'owned edit' })
+      await saveSession({ session: { ...owned, notes: 'owned edit' }, mode: 'edit' })
       await processOutbox({ now: () => now })
       expect(upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: owned.id, notes: 'owned edit' }))
       expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
@@ -3855,7 +3856,7 @@ describe('syncEngine', () => {
           ...delayed, next_attempt_at: now,
         })
         const evidence = await db.sync_outbox.toArray()
-        await saveSession(buildAdHocChargingSession({ id: 'independent' }))
+        await saveSession({ session: buildAdHocChargingSession({ id: 'independent' }), mode: 'new' })
         const { upsert } = mockSessions(scenario === 'empty' ? [] : [
           { ...lost, notes: 'stale' }, buildAdHocChargingSession({ id: 'fresh' }),
         ])
@@ -3901,8 +3902,8 @@ describe('syncEngine', () => {
     it('reports a receipt lost during upload before waiting for another response', async () => {
       // Arrange: The next independent upload may remain outstanding indefinitely.
       const first = buildAdHocChargingSession({ id: 'first' })
-      await saveSession(first)
-      await saveSession(buildAdHocChargingSession({ id: 'second' }))
+      await saveSession({ session: first, mode: 'new' })
+      await saveSession({ session: buildAdHocChargingSession({ id: 'second' }), mode: 'new' })
       const onMissingSession = vi.fn()
       const { upsert } = mockSessions()
       let reportedAtSecondRequest = false
@@ -3926,7 +3927,7 @@ describe('syncEngine', () => {
     it('checks a replacement for a missing receipt without applying the stale reply', async () => {
       // Arrange: An in-place queue update does not trigger a new outbox-create pass.
       const receipt = buildAdHocChargingSession()
-      await saveSession(receipt)
+      await saveSession({ session: receipt, mode: 'new' })
       const [entry] = await db.sync_outbox.toArray()
       const replacement = { ...entry, payload: { ...receipt, notes: 'new correction' } }
       const { upsert } = mockSessions()
@@ -3989,7 +3990,7 @@ describe('syncEngine', () => {
       async (scenario) => {
         // Arrange: The transport settles after another local writer commits.
         const receipt = buildAdHocChargingSession()
-        await saveSession(receipt)
+        await saveSession({ session: receipt, mode: 'new' })
         const evidence = await db.sync_outbox.toArray()
         const onMissingSession = vi.fn()
         const { upsert } = mockSessions()
@@ -4018,8 +4019,8 @@ describe('syncEngine', () => {
       // Arrange: A previous remote wait allows an outbox replacement before send.
       const first = buildAdHocChargingSession({ id: 'first' })
       const second = buildAdHocChargingSession({ id: 'second' })
-      await saveSession(first)
-      await saveSession(second)
+      await saveSession({ session: first, mode: 'new' })
+      await saveSession({ session: second, mode: 'new' })
       const [, later] = await db.sync_outbox.toArray()
       const replacement = { ...later, payload: { ...second, notes: 'changed before send' } }
       const { upsert } = mockSessions()
@@ -4041,7 +4042,7 @@ describe('syncEngine', () => {
       async (change) => {
         // Arrange: Change one component of the immutable attempt during transport.
         const receipt = buildAdHocChargingSession()
-        await saveSession(receipt)
+        await saveSession({ session: receipt, mode: 'new' })
         const [entry] = await db.sync_outbox.toArray()
         const { upsert } = mockSessions()
         const onMissingSession = vi.fn()
@@ -4075,7 +4076,7 @@ describe('syncEngine', () => {
     it('acknowledges a canonically equal attempt in the same transaction as the local ownership check', async () => {
       // Arrange: Reordering object keys is not a new edit.
       const receipt = buildAdHocChargingSession()
-      await saveSession(receipt)
+      await saveSession({ session: receipt, mode: 'new' })
       const [entry] = await db.sync_outbox.toArray()
       const { upsert } = mockSessions()
       let duringUpload: Transaction | null = null
@@ -4115,7 +4116,7 @@ describe('syncEngine', () => {
 
     it('rolls back an acknowledgement cancelled during the queue deletion', async () => {
       // Arrange: Disposal can land after the transport has already returned.
-      await saveSession(buildAdHocChargingSession())
+      await saveSession({ session: buildAdHocChargingSession(), mode: 'new' })
       const evidence = await db.sync_outbox.toArray()
       mockSessions()
       const controller = new AbortController()
@@ -4137,7 +4138,7 @@ describe('syncEngine', () => {
     it('reads pending work and writes eligible sessions in the same short transaction', async () => {
       // Arrange: An ineligible row still participates in the application decision.
       const local = buildAdHocChargingSession({ id: 'queued' })
-      await saveSession(local)
+      await saveSession({ session: local, mode: 'new' })
       const { select } = mockSessions()
       let fetchTransaction: Transaction | null = null
       select.mockImplementationOnce(async () => {

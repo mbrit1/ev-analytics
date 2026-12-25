@@ -2,12 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionForm } from './SessionForm';
 import {
-  saveSessionWithPlanSelection,
-  updateSessionWithPlanSelection,
-  type SessionPersistenceRequest,
+  saveSession,
+  type SaveSessionRequest,
 } from '../services/sessionService';
 import { db, type ChargingPlan, type ChargingSession } from '../../../infra/db';
 import { useAuth } from '../../auth';
+import { getActivePlanSelectionAt, setActivePlanSelection } from '../../charging-plans';
 
 vi.mock('../../auth', () => ({
   useAuth: vi.fn(),
@@ -51,6 +51,12 @@ const successor = buildVersion({
   roaming_dc_price_per_kwh: 88,
   monthly_base_fee: 599,
   session_fee: 35,
+});
+
+const otherTariff = buildVersion({
+  id: 'other-tariff',
+  name: 'Other Tariff',
+  dc_price_per_kwh: 55,
 });
 
 const rates = [
@@ -109,8 +115,8 @@ describe('SessionForm tariff version boundary', () => {
   });
 
   /** Submits the form once its live tariff data has loaded and returns the request. */
-  async function submit(initialValues: Partial<ChargingSession>): Promise<SessionPersistenceRequest> {
-    const onSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>();
+  async function submit(initialValues: Partial<ChargingSession>): Promise<SaveSessionRequest> {
+    const onSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>();
     onSubmit.mockResolvedValue(undefined);
     const view = render(
       <SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />,
@@ -147,7 +153,7 @@ describe('SessionForm tariff version boundary', () => {
 
       // Act: Submit the form and persist the prepared request locally.
       const request = await submit(values);
-      await saveSessionWithPlanSelection(request);
+      await saveSession(request);
 
       // Assert: The stored row carries that version's rate, total, and fees.
       const price = version[field] as number;
@@ -165,12 +171,12 @@ describe('SessionForm tariff version boundary', () => {
   it('keeps the old price when a stored session is edited after the successor took effect', async () => {
     // Arrange: Persist a session priced by the predecessor.
     const created = await submit(newSessionValues('2026-06-30', 'DC', 'standard'));
-    await saveSessionWithPlanSelection(created);
+    await saveSession(created);
     const stored = (await db.sessions.get(created.session.id))!;
 
     // Act: Edit only the billed energy, keeping the pricing identity.
     const request = await submit({ ...stored, kwh_billed: 20 });
-    await updateSessionWithPlanSelection(request);
+    await saveSession(request);
 
     // Assert: The historical reference and snapshot are not repriced.
     expect(await db.sessions.get(stored.id)).toMatchObject({
@@ -182,9 +188,61 @@ describe('SessionForm tariff version boundary', () => {
     });
   });
 
+  it.each(['new', 'edit'] as const)(
+    'stores and queues the current tariff selection when it changes during submission (%s)',
+    async (mode) => {
+      // Arrange: An earlier session leaves an open selection that the form can reuse.
+      const day = '2026-06-29';
+      await saveSession(await submit(newSessionValues('2026-06-01', 'DC', 'standard')));
+      let initialValues = newSessionValues(day, 'DC', 'standard');
+      if (mode === 'edit') {
+        const created = await submit(initialValues);
+        await saveSession(created);
+        initialValues = (await db.sessions.get(created.session.id))!;
+      }
+
+      // Another tab selects a different tariff from a date in between while this form submits.
+      // The starts differ because equal starts are ordered by random ID.
+      const onSubmit = vi.fn(async (request: SaveSessionRequest) => {
+        await db.charging_plans.add(otherTariff);
+        await setActivePlanSelection({
+          userId: 'user-1',
+          providerId: 'boundary-provider',
+          tariffPlanId: otherTariff.id,
+          validFrom: utc('2026-06-15'),
+          priceSnapshot: { label: 'Other Tariff', kWhPrice: 55, sessionFee: 0 },
+        });
+        await saveSession(request);
+      });
+      render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);
+      const save = screen.getByRole('button', { name: /save session/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      if (mode === 'edit') {
+        fireEvent.click(screen.getByRole('radio', { name: /roaming dc/i }));
+      }
+
+      // Act: Submit the form into the real save.
+      fireEvent.click(save);
+      await waitFor(() => expect(onSubmit).toHaveResolvedTimes(1));
+      await waitFor(() => expect(save).toBeEnabled());
+
+      // Assert: The session and its queued upload use the selection that now covers the date.
+      const { id } = onSubmit.mock.calls[0][0].session;
+      const current = await getActivePlanSelectionAt('boundary-provider', 'user-1', utc(day));
+      const session = await db.sessions.get(id);
+      expect(session?.tariff_plan_id).toBe('predecessor');
+      expect(session?.plan_selection_id).toBe(current?.id);
+      expect(current?.tariff_plan_id).toBe('predecessor');
+      const uploads = await db.sync_outbox
+        .filter((entry) => entry.table_name === 'sessions' && (entry.payload as ChargingSession).id === id)
+        .sortBy('id');
+      expect(uploads.at(-1)?.payload).toMatchObject({ plan_selection_id: current?.id });
+    },
+  );
+
   it.each(['new', 'stored'])('can save a %s session as soon as Save is enabled', async (kind) => {
     // Arrange: Open the form while its tariffs are still loading.
-    const onSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>().mockResolvedValue(undefined);
+    const onSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>().mockResolvedValue(undefined);
     const newValues = newSessionValues('2026-06-30', 'DC', 'standard');
     const initialValues = kind === 'new' ? newValues : (await submit(newValues)).session;
     render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);

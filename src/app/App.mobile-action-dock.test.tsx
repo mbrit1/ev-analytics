@@ -7,13 +7,12 @@ import App from './App';
 import { useAuth } from '../features/auth';
 import type { ChargingSession } from '../infra/db';
 import { useSyncStatus } from '../features/offline-sync';
-import type { SessionPersistenceRequest } from '../features/charging-sessions';
+import type { SaveSessionRequest } from '../features/charging-sessions';
 
 const {
   existingSession,
   submittedSession,
   mockSaveSession,
-  mockUpdateSession,
   mockUseOverallChargingPrice,
 } = vi.hoisted(() => {
   const timestamp = new Date('2026-06-01T08:00:00.000Z');
@@ -51,9 +50,9 @@ const {
         notes: 'Edited',
         updated_at: new Date('2026-06-02T08:00:00.000Z'),
       },
-    } satisfies SessionPersistenceRequest,
+      mode: 'edit',
+    } satisfies SaveSessionRequest,
     mockSaveSession: vi.fn(),
-    mockUpdateSession: vi.fn(),
     mockUseOverallChargingPrice: vi.fn(),
   };
 });
@@ -146,7 +145,7 @@ vi.mock('../features/charging-sessions', () => ({
     </div>
   ),
   SessionForm: ({ onSubmit, onCancel, initialValues }: {
-    onSubmit: (request: SessionPersistenceRequest) => Promise<void>;
+    onSubmit: (request: SaveSessionRequest) => Promise<void>;
     onCancel: () => void;
     initialValues?: ChargingSession;
   }) => (
@@ -155,7 +154,7 @@ vi.mock('../features/charging-sessions', () => ({
       <button
         type="button"
         onClick={() => {
-          void onSubmit(submittedSession as SessionPersistenceRequest).catch(() => undefined);
+          void onSubmit(submittedSession as SaveSessionRequest).catch(() => undefined);
         }}
       >
         Trigger Session Submit
@@ -164,7 +163,6 @@ vi.mock('../features/charging-sessions', () => ({
     </div>
   ),
   saveSession: mockSaveSession,
-  updateSession: mockUpdateSession,
   useSessions: () => ({ sessions: [], pendingSyncIds: new Set<string>(), isLoading: false }),
 }));
 vi.mock('../features/analytics/hooks/useOverallChargingPrice', () => ({
@@ -277,7 +275,6 @@ describe('App mobile action dock', () => {
     });
     mockSignOut.mockResolvedValue({ error: null });
     mockSaveSession.mockReset();
-    mockUpdateSession.mockReset();
     mockUseOverallChargingPrice.mockReturnValue({
       status: 'success',
       result: { status: 'empty' },
@@ -511,10 +508,9 @@ describe('App mobile action dock', () => {
     expect(screen.getByRole('heading', { name: 'Charging History' })).toBeInTheDocument();
     expect(screen.getByTestId('restore-position')).toHaveTextContent('Restore Position 840');
     expect(mockSaveSession).not.toHaveBeenCalled();
-    expect(mockUpdateSession).not.toHaveBeenCalled();
   });
 
-  it('saves an edited session through update and then opens a blank create form', async () => {
+  it('saves an edited session and then opens a blank create form', async () => {
     // Arrange: open edit mode.
     const user = userEvent.setup();
     render(<App />);
@@ -524,9 +520,8 @@ describe('App mobile action dock', () => {
     await user.click(screen.getByRole('button', { name: 'Trigger Session Submit' }));
     await screen.findByRole('heading', { name: 'Charging History' });
 
-    // Assert: update receives the prepared session and restoration targets the edited card.
-    expect(mockUpdateSession).toHaveBeenCalledWith(submittedSession.session);
-    expect(mockSaveSession).not.toHaveBeenCalled();
+    // Assert: the save receives the form's request and restoration targets the edited card.
+    expect(mockSaveSession).toHaveBeenCalledWith(submittedSession);
     expect(screen.getByTestId('restore-session')).toHaveTextContent('Restore Session session-existing');
 
     // Act: reopen create mode after returning to history.
@@ -557,7 +552,7 @@ describe('App mobile action dock', () => {
   it('keeps edit mode open when the local update rejects', async () => {
     // Arrange: make the offline update transaction fail.
     const user = userEvent.setup();
-    mockUpdateSession.mockRejectedValueOnce(new Error('Outbox failed'));
+    mockSaveSession.mockRejectedValueOnce(new Error('Outbox failed'));
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Open Existing Session' }));
 
