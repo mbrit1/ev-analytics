@@ -622,7 +622,7 @@ adds the fees to the rows, using the fee rules it shares with Overall Price
 - Fees belong to the saved provider and are rounded once per provider. If a
   provider has several recorded names, its newest tariff session in the period
   decides which row gets the fees. A row with only ad-hoc sessions gets none.
-- Others adds up energy, session costs and fees before dividing.
+- Others adds up energy, session spend and fees before dividing.
 - Overlapping paid tariffs on counted days, or a missing tariff version in a
   month the period touches, make the second price unavailable for that provider
   and for Others if it is a member. Unreadable tariff history affects every

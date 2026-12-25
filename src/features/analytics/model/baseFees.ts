@@ -128,6 +128,19 @@ export function getReferencedPlanIds(sessions: readonly ChargingSession[]): stri
   }))].sort()
 }
 
+/**
+ * Returns the saved provider whose fees a plan session belongs to.
+ *
+ * The tariff version decides; the session's own provider is used only when
+ * that version is missing.
+ */
+export function getFeeProviderId(
+  session: Extract<ChargingSession, { session_mode: 'plan' }>,
+  referencedPlan: ChargingPlan | undefined,
+): string {
+  return referencedPlan?.provider_id ?? session.provider_id
+}
+
 function addQualifiedMonth(
   qualifiedMonths: Map<string, Set<LocalMonthKey>>,
   logicalTariffKey: string,
@@ -402,12 +415,12 @@ export function calculateProviderBaseFees(
     const referencedPlan = session.tariff_plan_id
       ? plansById.get(session.tariff_plan_id)
       : undefined
+    const providerId = getFeeProviderId(session, referencedPlan)
     if (!referencedPlan) {
-      providersWithMissingHistory.add(session.provider_id)
+      providersWithMissingHistory.add(providerId)
       continue
     }
 
-    const providerId = referencedPlan.provider_id
     const qualifiedMonths = qualifiedMonthsByProvider.get(providerId)
       ?? new Map<string, Set<LocalMonthKey>>()
     qualifiedMonthsByProvider.set(providerId, qualifiedMonths)

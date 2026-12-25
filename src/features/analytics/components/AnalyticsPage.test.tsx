@@ -79,6 +79,18 @@ const readyOverallPrice: OverallChargingPriceQueryState = {
  * focus recovery, technical error handling, and local-date rollover behavior.
  */
 describe('AnalyticsPage', () => {
+  it('keeps only the provider slab loading while tariff history is read', () => {
+    // Arrange: Sessions are ready before the tariff history.
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, isProviderBreakdownLoading: true })
+
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+
+    // Assert
+    expect(screen.getByText('Loading billing providers')).toBeInTheDocument()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+  })
+
   beforeEach(() => {
     vi.mocked(useMonthlySessionSpend).mockReturnValue(emptyMonthlyQuery)
     vi.mocked(useOverallChargingPrice).mockReturnValue(readyOverallPrice)

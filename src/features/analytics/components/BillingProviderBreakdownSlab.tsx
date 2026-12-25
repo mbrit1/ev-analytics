@@ -100,7 +100,7 @@ function BaseFeeList({ providers }: { providers: readonly BillingProviderGroup[]
   )
 }
 
-const providerPriceExplanation = "Observed session rate is session spend divided by billed energy. Price incl. base fee adds the provider's base fees. A calendar month counts in full, even while it is in progress. Rolling ranges and tariffs that applied for only part of a month count by days. A base fee counts only in months with at least one session on that tariff. Both prices describe past sessions and need a valid cost and billed energy for every session."
+const priceExplanation = "Observed session rate is session spend divided by billed energy. Price incl. base fee adds the provider's base fees. A calendar month counts in full, even while it is in progress. Rolling ranges and tariffs that applied for only part of a month count by days. A base fee counts only in months with at least one session on that tariff. Both prices describe past sessions and need a valid cost and billed energy for every session."
 
 const mobileProviderColumns = 'flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1'
 
@@ -275,7 +275,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
           <AnalyticsInfoDisclosure
             layoutMode={layoutMode}
             heading="About billing providers"
-            explanation={providerPriceExplanation}
+            explanation={priceExplanation}
             figures={!isBlocked && <BaseFeeList providers={providers} />}
             additionalContent={layoutMode === 'bottom-dock' && othersGroup && (
               <div className="mt-2 space-y-1">
@@ -435,8 +435,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                           <span className="block text-[10px]">{group.validBilledEnergySessionCount}/{group.sessionCount} measured</span>
                         )}
                       </p>
-                      <div className="hidden text-right @min-[34rem]/providers:block">
-                        <ObservedProviderRate group={group} className="text-sm font-medium tabular-nums text-primary" />
+                      <div className="hidden text-right text-sm @min-[34rem]/providers:block">
+                        <ObservedProviderRate group={group} className="font-medium tabular-nums text-primary" />
                         <PriceInclBaseFee group={group} />
                       </div>
                       <p className={`ml-auto ${hasSecondPrice(group) ? 'min-w-0 flex-[0_1_8rem]' : 'shrink-0'} text-right text-sm font-semibold tabular-nums text-primary`}>
@@ -464,8 +464,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                               <span className="block text-[10px]">{member.validBilledEnergySessionCount}/{member.sessionCount} measured</span>
                             )}
                           </span>
-                          <span className="hidden text-right @min-[34rem]/providers:block">
-                            <ObservedProviderRate group={member} className="text-sm font-medium tabular-nums text-primary" />
+                          <span className="hidden text-right text-sm @min-[34rem]/providers:block">
+                            <ObservedProviderRate group={member} className="font-medium tabular-nums text-primary" />
                             <PriceInclBaseFee group={member} />
                           </span>
                           <span className={`ml-auto ${hasSecondPrice(member) ? 'min-w-0 flex-[0_1_8rem]' : ''} text-right tabular-nums text-primary`}>

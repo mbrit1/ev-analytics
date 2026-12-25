@@ -66,8 +66,8 @@ export function getObservedProviderRateCtPerKwh(group: BillingProviderGroup): nu
 export function getProviderPriceInclBaseFeeCtPerKwh(group: BillingProviderGroup): number | null {
   const observedRate = getObservedProviderRateCtPerKwh(group)
   if (observedRate === null || !group.baseFee) return observedRate
-  if (group.baseFee.status === 'unavailable') return null
-  return ((group.totalCostCents ?? 0) + group.baseFee.feeCents) / (group.billedEnergyKwh ?? 0)
+  if (group.baseFee.status === 'unavailable' || group.billedEnergyKwh === null) return null
+  return observedRate + group.baseFee.feeCents / group.billedEnergyKwh
 }
 
 /**

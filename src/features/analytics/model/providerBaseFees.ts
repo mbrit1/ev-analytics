@@ -5,6 +5,7 @@ import {
   calculateProviderBaseFees,
   compareStrings,
   createUtcCalendarDate,
+  getFeeProviderId,
   roundNonNegativeRationalCents,
   type ProviderBaseFees,
 } from './baseFees'
@@ -72,7 +73,7 @@ function findRowByProvider(
   period: AnalyticsPeriod,
   planVersions: readonly ChargingPlan[],
 ): Map<string, string> {
-  const providerByPlan = new Map(planVersions.map((plan) => [plan.id, plan.provider_id]))
+  const plansById = new Map(planVersions.map((plan) => [plan.id, plan]))
   const oldestFirst = sessions
     .flatMap((session) => {
       const timestamp = new Date(session.session_timestamp).getTime()
@@ -87,8 +88,7 @@ function findRowByProvider(
     ))
 
   return new Map(oldestFirst.map(({ session }) => [
-    // The fee calculation identifies providers by the tariff version.
-    providerByPlan.get(session.tariff_plan_id) ?? session.provider_id,
+    getFeeProviderId(session, plansById.get(session.tariff_plan_id)),
     normalizeProviderName(session.provider_name_snapshot),
   ]))
 }

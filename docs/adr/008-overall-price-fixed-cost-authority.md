@@ -72,9 +72,10 @@ decision and rationale.
 ## Note: Provider Prices (2026-12-25)
 
 The prices including the base fee in Billing providers use the same fee rules and
-data sources. They differ in two ways: only the days of the selected period count,
-and a problem makes the price unavailable for the affected provider instead of for
-the whole calculation.
+data sources. They differ in three ways: only the days of the selected period
+count, fees are rounded once per provider instead of once in total, and a problem
+makes the price unavailable for the affected provider instead of for the whole
+calculation.
 
 ## Relationship to ADR 006
 
