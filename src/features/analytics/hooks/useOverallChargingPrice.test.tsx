@@ -205,30 +205,30 @@ describe('useOverallChargingPrice', () => {
     vi.mocked(useChargingPlanHistory).mockImplementation(() => historySource)
     const { result, rerender } = renderHook(
       ({ asOfLocalDate }) => useOverallChargingPrice(asOfLocalDate),
-      { initialProps: { asOfLocalDate: '2026-07-10' } },
+      { initialProps: { asOfLocalDate: '2026-06-30' } },
     )
     expect(result.current.status).toBe('error')
 
     // Act: Recover history, then change local data and advance the local date.
     historySource = { status: 'success', planVersions: [plan] }
-    rerender({ asOfLocalDate: '2026-07-10' })
+    rerender({ asOfLocalDate: '2026-06-30' })
     expect(result.current).toMatchObject({
       status: 'success',
-      result: { status: 'ready', fixedCostCents: 1000 },
+      result: { status: 'ready', fixedCostCents: 0 },
     })
     sessionSource = sessionsState({
       sessions: [buildSession(), buildSession({ id: 'session-2' })],
     })
-    rerender({ asOfLocalDate: '2026-07-20' })
+    rerender({ asOfLocalDate: '2026-07-01' })
 
-    // Assert: Session totals and the current-day fee horizon both update locally.
+    // Assert: Session totals and the current fee month both update locally.
     expect(result.current).toMatchObject({
       status: 'success',
       result: {
         status: 'ready',
         sessionCount: 2,
         sessionSpendCents: 1000,
-        fixedCostCents: 2000,
+        fixedCostCents: 3100,
       },
     })
   })
@@ -249,7 +249,7 @@ describe('useOverallChargingPrice', () => {
     )
     expect(result.current).toMatchObject({
       status: 'success',
-      result: { status: 'ready', fixedCostCents: 1000 },
+      result: { status: 'ready', fixedCostCents: 3100 },
     })
 
     // Act: Replace the locally stored tariff history with a doubled base fee.
@@ -262,7 +262,7 @@ describe('useOverallChargingPrice', () => {
     // Assert: The lifetime result updates without a network input.
     expect(result.current).toMatchObject({
       status: 'success',
-      result: { status: 'ready', fixedCostCents: 2000 },
+      result: { status: 'ready', fixedCostCents: 6200 },
     })
   })
 

@@ -262,7 +262,7 @@ describe('calculateOverallChargingPrice', () => {
       }),
     ]
 
-    // Act: Include July 1 through July 15, not the future month remainder.
+    // Act: Calculate while July is in progress.
     const result = calculateOverallChargingPrice({
       sessions,
       chargingPlanVersions: [plan],
@@ -275,9 +275,9 @@ describe('calculateOverallChargingPrice', () => {
       sessionCount: 3,
       billedEnergyKwh: 129.2,
       sessionSpendCents: 6622,
-      fixedCostCents: 580,
-      includedSpendCents: 7202,
-      overallPriceCtPerKwh: 7202 / 129.2,
+      fixedCostCents: 1199,
+      includedSpendCents: 7821,
+      overallPriceCtPerKwh: 7821 / 129.2,
     })
   })
 
@@ -398,56 +398,80 @@ describe('calculateOverallChargingPrice', () => {
     expect(result).toMatchObject({ status: 'ready', fixedCostCents: 3000 })
   })
 
-  it('uses the explicit local as-of date as the current-month horizon', () => {
-    // Arrange: Use a July fee that divides into 100 cents per day.
-    const plan = buildPlan({
-      valid_from: utcDate('2026-07-01'),
-      monthly_base_fee: 3100,
-    })
-    const sessions = [buildSession({
-      session_timestamp: new Date(2026, 6, 10, 12),
-      tariff_plan_id: plan.id,
-    })]
+  it.each(['2026-12-01', '2026-12-10', '2026-12-31'])(
+    'counts the current month in full as of %s',
+    (asOfLocalDate) => {
+      // Arrange: A 10,00 EUR tariff is used in December.
+      const plan = buildPlan({ monthly_base_fee: 1000 })
+      const sessions = [buildSession({
+        session_timestamp: new Date(2026, 11, 1, 12),
+        tariff_plan_id: plan.id,
+      })]
 
-    // Act: Calculate the same data at two explicit local dates.
-    const onDayTen = calculateOverallChargingPrice({
-      sessions,
-      chargingPlanVersions: [plan],
-      asOfLocalDate: '2026-07-10',
-    })
-    const onDayTwenty = calculateOverallChargingPrice({
-      sessions,
-      chargingPlanVersions: [plan],
-      asOfLocalDate: '2026-07-20',
-    })
+      // Act: Calculate while December is in progress and on its last day.
+      const result = calculateOverallChargingPrice({
+        sessions,
+        chargingPlanVersions: [plan],
+        asOfLocalDate,
+      })
 
-    // Assert: Today is included and no system-clock value determines the result.
-    expect(onDayTen).toMatchObject({ status: 'ready', fixedCostCents: 1000 })
-    expect(onDayTwenty).toMatchObject({ status: 'ready', fixedCostCents: 2000 })
-  })
+      // Assert: The fee is not prorated to the days elapsed.
+      expect(result).toMatchObject({ status: 'ready', fixedCostCents: 1000 })
+    },
+  )
 
-  it('lets an earlier exclusive tariff end win over the current-day horizon', () => {
-    // Arrange: The plan ends at July 11, so July 10 is its last billable day.
-    const plan = buildPlan({
-      valid_from: utcDate('2026-07-01'),
-      valid_to: utcDate('2026-07-11'),
-      monthly_base_fee: 3100,
-    })
-    const sessions = [buildSession({
-      session_timestamp: new Date(2026, 6, 10, 12),
-      tariff_plan_id: plan.id,
-    })]
+  it('counts no fee for a month after the current local month', () => {
+    // Arrange: A second session is dated in the following month.
+    const plan = buildPlan({ monthly_base_fee: 1000 })
+    const sessions = [
+      buildSession({
+        id: 'current',
+        session_timestamp: new Date(2026, 6, 10, 12),
+        tariff_plan_id: plan.id,
+      }),
+      buildSession({
+        id: 'future',
+        session_timestamp: new Date(2026, 7, 1, 12),
+        tariff_plan_id: plan.id,
+      }),
+    ]
 
-    // Act: Calculate later in the same month.
+    // Act: Calculate in July.
     const result = calculateOverallChargingPrice({
       sessions,
       chargingPlanVersions: [plan],
-      asOfLocalDate: '2026-07-20',
+      asOfLocalDate: '2026-07-31',
     })
 
-    // Assert: Only July 1 through July 10 contributes.
+    // Assert: Only July contributes its fee.
     expect(result).toMatchObject({ status: 'ready', fixedCostCents: 1000 })
   })
+
+  it.each(['2026-07-05', '2026-07-20'])(
+    'counts a tariff that ends within the current month only until its end, as of %s',
+    (asOfLocalDate) => {
+      // Arrange: The plan ends at July 11, so July 10 is its last billable day.
+      const plan = buildPlan({
+        valid_from: utcDate('2026-07-01'),
+        valid_to: utcDate('2026-07-11'),
+        monthly_base_fee: 3100,
+      })
+      const sessions = [buildSession({
+        session_timestamp: new Date(2026, 6, 2, 12),
+        tariff_plan_id: plan.id,
+      })]
+
+      // Act: Calculate before and after the tariff ends.
+      const result = calculateOverallChargingPrice({
+        sessions,
+        chargingPlanVersions: [plan],
+        asOfLocalDate,
+      })
+
+      // Assert: Only July 1 through July 10 contributes.
+      expect(result).toMatchObject({ status: 'ready', fixedCostCents: 1000 })
+    },
+  )
 
   it('keeps a retired tariff ready through its final active date without charging its cancelled future version', () => {
     // Arrange: Retiring on August 16 closes the active version and soft-deletes the scheduled successor.
@@ -558,11 +582,9 @@ describe('calculateOverallChargingPrice', () => {
   })
 
   it.each([
-    { asOfLocalDate: '2026-07-15', newFee: 6200, expectedCents: 1500 },
-    { asOfLocalDate: '2026-07-16', newFee: 6200, expectedCents: 1700 },
+    { asOfLocalDate: '2026-07-15', newFee: 6200, expectedCents: 4700 },
     { asOfLocalDate: '2026-08-15', newFee: 6200, expectedCents: 4700 },
-    { asOfLocalDate: '2026-07-15', newFee: 3100, expectedCents: 1500 },
-    { asOfLocalDate: '2026-07-16', newFee: 3100, expectedCents: 1600 },
+    { asOfLocalDate: '2026-07-15', newFee: 3100, expectedCents: 3100 },
     { asOfLocalDate: '2026-08-15', newFee: 3100, expectedCents: 3100 },
   ])(
     'charges each version of one tariff for its own days (new fee $newFee, as of $asOfLocalDate)',
@@ -584,14 +606,14 @@ describe('calculateOverallChargingPrice', () => {
         tariff_plan_id: predecessor.id,
       })
 
-      // Act: Calculate before, on, and after the effective date.
+      // Act: Calculate before and after the month has completed.
       const result = calculateOverallChargingPrice({
         sessions: [session],
         chargingPlanVersions: [successor, predecessor],
         asOfLocalDate,
       })
 
-      // Assert: Every active day is charged exactly once at its version's fee.
+      // Assert: A scheduled change counts its days before they are reached.
       expect(result).toMatchObject({ status: 'ready', fixedCostCents: expectedCents })
     },
   )
@@ -712,6 +734,44 @@ describe('calculateOverallChargingPrice', () => {
         },
       ],
     })
+  })
+
+  it('reports a paid overlap that starts later in the current month', () => {
+    // Arrange: A free tariff gets a fee from 20 July, while another paid tariff runs.
+    const paid = buildPlan({ id: 'paid', name: 'Alpha', monthly_base_fee: 3100 })
+    const free = buildPlan({
+      id: 'free',
+      name: 'Beta',
+      valid_to: utcDate('2026-07-20'),
+    })
+    const scheduledFee = buildPlan({
+      id: 'scheduled-fee',
+      name: 'Beta',
+      valid_from: utcDate('2026-07-20'),
+      monthly_base_fee: 3100,
+    })
+    const sessions = [
+      buildSession({
+        id: 'paid-session',
+        session_timestamp: new Date(2026, 6, 5, 12),
+        tariff_plan_id: paid.id,
+      }),
+      buildSession({
+        id: 'free-session',
+        session_timestamp: new Date(2026, 6, 6, 12),
+        tariff_plan_id: free.id,
+      }),
+    ]
+
+    // Act: Calculate before the overlap starts.
+    const result = calculateOverallChargingPrice({
+      sessions,
+      chargingPlanVersions: [paid, free, scheduledFee],
+      asOfLocalDate: '2026-07-10',
+    })
+
+    // Assert: The whole month is counted, so its conflict is already relevant.
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'overlapping_paid_tariffs' })
   })
 
   it('does not flag an overlap when either qualifying tariff has no fixed fee', () => {
@@ -894,7 +954,7 @@ describe('calculateOverallChargingPrice', () => {
     expect(result.status).toBe('ready')
     if (result.status !== 'ready') return
     expect(result.fixedCostCents).toBeGreaterThan(0)
-    expect(formatCtPerKwhAsEuroAmount(result.overallPriceCtPerKwh, 'de-DE')).toBe('0,52')
+    expect(formatCtPerKwhAsEuroAmount(result.overallPriceCtPerKwh, 'de-DE')).toBe('0,53')
     expect(formatCtPerKwh(result.overallPriceCtPerKwh, 'de-DE')).toMatch(/^52,[1-9] ct\/kWh$/)
   })
 })

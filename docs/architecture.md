@@ -630,8 +630,11 @@ month selector, remains available offline, and follows the split authority in
   soft-deleted version that was historically effective, but exclude a scheduled
   version cancelled before its `valid_from`; retired history therefore remains
   usable without accruing cancelled future fees. Applicable fees are prorated
-  by active calendar days, stop at the current local day, and round once after
-  all lifetime fee contributions are accumulated.
+  by the calendar days on which a version applies and round once after all
+  lifetime fee contributions are accumulated. The current local calendar month
+  counts in full while it is in progress, including days still ahead and price
+  changes already scheduled for them; a tariff that ends within that month
+  counts only until its end, and later months do not count.
 - The final rate divides included spend by total provider-billed energy.
   Missing referenced history or inconsistent qualifying paid history returns an
   unavailable KPI instead of a partial price. Overlapping zero-fee definitions
