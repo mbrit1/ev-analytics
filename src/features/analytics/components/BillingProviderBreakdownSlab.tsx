@@ -42,6 +42,9 @@ const providerRateExplanation = 'Observed session rate is recorded session spend
 
 const mobileProviderColumns = 'flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1'
 
+// Sidebar rows become a table only when the card itself is wide enough. The threshold is in rem, so
+// enlarged text keeps the stacked rows even in a wide window.
+
 function MobileProviderValues({ group, color, name = group.name }: {
   group: BillingProviderGroup
   color: ProviderColor
@@ -193,7 +196,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
   }, [isBlocked, isOthersSheetOpen, layoutMode, membersIdentity])
 
   return (
-    <Slab padding="none" className={`w-full space-y-5 ${layoutMode === 'bottom-dock' ? 'p-[20px]' : 'p-5 md:p-8'}`} aria-busy={isLoading && error === null}>
+    <Slab padding="none" className={`@container/providers w-full space-y-5 ${layoutMode === 'bottom-dock' ? 'p-[20px]' : 'p-5 md:p-8'}`} aria-busy={isLoading && error === null}>
       <div className="space-y-1">
         <div className={`flex min-w-0 flex-wrap items-center gap-1 ${layoutMode === 'bottom-dock' ? 'gap-x-2' : ''}`}>
           <div className={`flex items-center gap-1 ${layoutMode === 'bottom-dock' ? 'min-w-0' : 'shrink-0'}`}>
@@ -223,9 +226,9 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
               onChange={(event) => setSortBy(event.target.value as BillingProviderSort)}
               className={`min-h-[44px] max-w-full scroll-mt-24 rounded-lg border border-slab-border bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${layoutMode === 'bottom-dock' ? 'min-w-0 px-2' : 'px-3'}`}
             >
-              <option value="energy" aria-label={layoutMode === 'bottom-dock' ? 'Billed energy, highest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Most energy' : 'Billed energy, highest first'}</option>
-              <option value="spending" aria-label={layoutMode === 'bottom-dock' ? 'Session spend, highest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Most spend' : 'Session spend, highest first'}</option>
-              <option value="price" aria-label={layoutMode === 'bottom-dock' ? 'Observed session rate, lowest first' : undefined}>{layoutMode === 'bottom-dock' ? 'Lowest rate' : 'Observed session rate, lowest first'}</option>
+              <option value="energy" aria-label="Billed energy, highest first">Most energy</option>
+              <option value="spending" aria-label="Session spend, highest first">Most spend</option>
+              <option value="price" aria-label="Observed session rate, lowest first">Lowest rate</option>
             </select>
           </label>}
         </div>
@@ -280,7 +283,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
             {breakdown.totalSessionSpendCents === null && <p className="text-xs text-slab-secondary">At least one session has an invalid recorded cost.</p>}
           </div>
           <div>
-            {layoutMode === 'sidebar' && <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)] gap-x-3 pb-1 text-xs font-medium text-slab-secondary lg:grid">
+            {layoutMode === 'sidebar' && <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)] gap-x-3 pb-1 text-xs font-medium text-slab-secondary @min-[34rem]/providers:grid">
               <span>Provider</span>
               <span className="text-right">Billed energy</span>
               <span className="text-right">Observed session rate</span>
@@ -325,8 +328,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                       <MobileProviderValues group={group} color={group.color} />
                     </div>
                   ) : (
-                    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 lg:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)] lg:gap-x-3">
-                      <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 @min-[34rem]/providers:grid @min-[34rem]/providers:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)]">
+                      <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-3">
                         <span aria-hidden="true" className="mt-1.5 size-3 shrink-0 rounded-full bg-[var(--provider-color)]" style={providerColorStyle(group.color)} />
                         <div className="min-w-0 space-y-1">
                           {group.isOthers ? (
@@ -347,47 +350,47 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                           ) : (
                             <p className="break-words text-sm font-medium text-primary">{group.name}</p>
                           )}
-                          <p className="text-xs text-slab-secondary lg:hidden">
+                          <p className="text-xs text-slab-secondary @min-[34rem]/providers:hidden">
                             {group.billedEnergyKwh === null ? 'Energy unavailable' : `${formatKwh(group.billedEnergyKwh)} kWh`}
                             {group.validBilledEnergySessionCount < group.sessionCount && ` · ${group.validBilledEnergySessionCount}/${group.sessionCount} measured`}
                           </p>
                         </div>
                       </div>
-                      <p className="hidden text-right text-sm tabular-nums text-slab-secondary lg:block">
+                      <p className="hidden text-right text-sm tabular-nums text-slab-secondary @min-[34rem]/providers:block">
                         {group.billedEnergyKwh === null ? <><span className="sr-only">Billed energy </span>Unavailable</> : `${formatKwh(group.billedEnergyKwh)} kWh`}
                         {group.validBilledEnergySessionCount < group.sessionCount && (
                           <span className="block text-[10px]">{group.validBilledEnergySessionCount}/{group.sessionCount} measured</span>
                         )}
                       </p>
-                      <ObservedProviderRate group={group} className="hidden text-right text-sm font-medium tabular-nums text-primary lg:block" />
-                      <p className="shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
+                      <ObservedProviderRate group={group} className="hidden text-right text-sm font-medium tabular-nums text-primary @min-[34rem]/providers:block" />
+                      <p className="ml-auto shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
                         {group.totalCostCents === null ? <><span className="sr-only">Session spend </span>Unavailable</> : formatCurrency(group.totalCostCents)}
                         {group.totalCostCents === 0 && <span className="block text-xs font-normal text-slab-secondary">Free</span>}
-                        <ObservedProviderRate group={group} className="block text-xs font-medium text-slab-secondary lg:hidden" />
+                        <ObservedProviderRate group={group} className="block text-xs font-medium text-slab-secondary @min-[34rem]/providers:hidden" />
                       </p>
                     </div>
                   )}
                   {group.isOthers && isOthersExpanded && (
                     <ul id={detailsId} className="mt-1 divide-y divide-slab-border border-t border-slab-border" aria-label="Other provider totals">
                       {group.members?.map((member) => (
-                        <li key={member.normalizedName} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-2 text-xs lg:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)] lg:gap-3">
-                          <span className="min-w-0 break-words pl-6 text-primary">
+                        <li key={member.normalizedName} className="flex min-w-0 flex-wrap items-start gap-3 py-2 text-xs @min-[34rem]/providers:grid @min-[34rem]/providers:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)]">
+                          <span className="min-w-0 flex-[1_1_8rem] break-words pl-6 text-primary">
                             {member.name}
-                            <span className="block text-slab-secondary lg:hidden">
+                            <span className="block text-slab-secondary @min-[34rem]/providers:hidden">
                               {member.billedEnergyKwh === null ? 'Energy unavailable' : `${formatKwh(member.billedEnergyKwh)} kWh`}
                               {member.validBilledEnergySessionCount < member.sessionCount && ` · ${member.validBilledEnergySessionCount}/${member.sessionCount} measured`}
                             </span>
                           </span>
-                          <span className="hidden text-right tabular-nums text-slab-secondary lg:block">
+                          <span className="hidden text-right tabular-nums text-slab-secondary @min-[34rem]/providers:block">
                             {member.billedEnergyKwh === null ? <><span className="sr-only">Billed energy </span>Unavailable</> : `${formatKwh(member.billedEnergyKwh)} kWh`}
                             {member.validBilledEnergySessionCount < member.sessionCount && (
                               <span className="block text-[10px]">{member.validBilledEnergySessionCount}/{member.sessionCount} measured</span>
                             )}
                           </span>
-                          <ObservedProviderRate group={member} className="hidden text-right font-medium tabular-nums text-primary lg:block lg:text-sm" />
-                          <span className="text-right tabular-nums text-primary">
+                          <ObservedProviderRate group={member} className="hidden text-right font-medium tabular-nums text-primary @min-[34rem]/providers:block @min-[34rem]/providers:text-sm" />
+                          <span className="ml-auto text-right tabular-nums text-primary">
                             {member.totalCostCents === null ? <><span className="sr-only">Session spend </span>Unavailable</> : formatCurrency(member.totalCostCents)}
-                            <ObservedProviderRate group={member} className="block text-xs font-medium text-slab-secondary lg:hidden" />
+                            <ObservedProviderRate group={member} className="block text-xs font-medium text-slab-secondary @min-[34rem]/providers:hidden" />
                           </span>
                         </li>
                       ))}

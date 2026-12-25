@@ -139,7 +139,7 @@ describe('BillingProviderBreakdownSlab', () => {
 
     // Assert
     expect(screen.getByRole('combobox', { name: 'Sort providers' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Observed session rate, lowest first' })).toHaveTextContent('Observed session rate, lowest first')
+    expect(screen.getByRole('option', { name: 'Observed session rate, lowest first' })).toBeInTheDocument()
     expect(screen.getAllByText('Observed session rate').length).toBeGreaterThan(0)
     const methodologyTrigger = screen.getByRole('button', { name: 'About billing providers' })
     expect(screen.queryByText(/Observed session rate is/)).not.toBeInTheDocument()
@@ -239,6 +239,20 @@ describe('BillingProviderBreakdownSlab', () => {
     expect(screen.getByText(/Energy unavailable/)).toBeInTheDocument()
   })
 
+  it.each(['sidebar', 'bottom-dock'] as const)('keeps the visible sort labels short with full accessible names in %s layout', (layoutMode) => {
+    // Arrange: A select cannot wrap its label, so it must fit a narrow card at enlarged text.
+    const breakdown = breakdownFor(['Alpha', 'Beta'])
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode={layoutMode} />)
+
+    // Assert
+    const sort = screen.getByRole('combobox', { name: 'Sort providers' })
+    expect(within(sort).getByRole('option', { name: 'Billed energy, highest first' })).toHaveTextContent('Most energy')
+    expect(within(sort).getByRole('option', { name: 'Session spend, highest first' })).toHaveTextContent('Most spend')
+    expect(within(sort).getByRole('option', { name: 'Observed session rate, lowest first' })).toHaveTextContent('Lowest rate')
+  })
+
   it('labels the desktop provider columns and gives unavailable values context', () => {
     // Arrange
     const breakdown = breakdownFor(['Alpha', 'Beta'], undefined, 'Beta')
@@ -250,7 +264,7 @@ describe('BillingProviderBreakdownSlab', () => {
     const headings = screen.getByText('Provider').parentElement!
     expect([...headings.children].map((heading) => heading.textContent)).toEqual(['Provider', 'Billed energy', 'Observed session rate', 'Session spend'])
     expect(headings).toHaveAttribute('aria-hidden', 'true')
-    expect(headings).toHaveClass('hidden', 'lg:grid', 'text-slab-secondary')
+    expect(headings).toHaveClass('hidden', '@min-[34rem]/providers:grid', 'text-slab-secondary')
     expect(screen.getByText('Billed energy', { selector: '.sr-only' }).parentElement).toHaveTextContent('Billed energy Unavailable')
     expect(screen.getByText('Alpha')).toBeInTheDocument()
     expect(screen.getAllByText('1,00 €')).toHaveLength(2)
