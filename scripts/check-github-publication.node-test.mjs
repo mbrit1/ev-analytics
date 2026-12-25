@@ -214,4 +214,20 @@ describe('check-github-publication', () => {
     assert.equal(missingRef.status, 1)
     assert.equal(threeDot.status, 1)
   })
+
+  it('explains the usage when a file is passed without its flag', async () => {
+    // Arrange: A readable, safe file passed as a bare path.
+    const root = await makeTempRoot()
+    const file = path.join(root, 'bare-private-name.txt')
+    await writeFile(file, 'Safe summary')
+
+    // Act: Run the validator without --file.
+    const result = cli([file])
+
+    // Assert: It still blocks, names the cause and never echoes the input.
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /source 0, line 0: arguments/)
+    assert.match(result.stderr, /Usage: .*--file <path>/)
+    assert.doesNotMatch(result.stderr, /bare-private-name/)
+  })
 })

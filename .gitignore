@@ -48,6 +48,11 @@ supabase/dump/
 .gemini_security/
 .superpowers/
 
+# Local agent scratch files and worktrees
+.claude/issue-drafts/
+.claude/previews/
+.claude/worktrees/
+
 # wrangler files
 .wrangler
 .dev.vars*
