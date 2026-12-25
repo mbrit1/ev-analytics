@@ -5,10 +5,8 @@ import * as z from 'zod';
 import { Save, X, FileText } from 'lucide-react';
 import {
   buildLogicalTariffs,
-  getActivePlanSelectionAt,
   getLogicalTariffKey,
   parseUtcDateInput,
-  type SetActivePlanSelectionInput,
   useChargingPlans,
   useProviders,
 } from '../../charging-plans';
@@ -18,7 +16,7 @@ import {
   AdHocTariffConflictError,
   prepareSession,
   prepareSessionEdit,
-  type SessionPersistenceRequest,
+  type SaveSessionRequest,
 } from '../services/sessionService';
 import { DatePicker, Slab } from '../../../shared/ui';
 import { ThinInput } from '../../../shared/ui';
@@ -346,8 +344,8 @@ function hasPlanPriceForMode(
 }
 
 interface SessionFormProps {
-  /** Persists the prepared session plus any atomic plan-selection change. */
-  onSubmit: (request: SessionPersistenceRequest) => Promise<void>;
+  /** Persists the prepared session as a new session or as an edit. */
+  onSubmit: (request: SaveSessionRequest) => Promise<void>;
   /** Closes the form without saving changes. */
   onCancel: () => void;
   /** Existing values used when editing a previously saved session. */
@@ -845,6 +843,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       };
 
       const providerId = values.provider_id;
+      const mode = existingSession ? 'edit' : 'new';
 
       if (values.session_mode === 'plan') {
         if (!providerId) return;
@@ -856,7 +855,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           return;
         }
 
-        const planSelectionDate = parseDateInputAsUtc(values.session_timestamp);
+        const tariffDate = parseDateInputAsUtc(values.session_timestamp);
         const visibleDateMatchesExisting = Boolean(
           existingSession
           && formatUtcDateInputValue(existingSession.session_timestamp) === values.session_timestamp
@@ -884,6 +883,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               plan_selection_id: existingSession.plan_selection_id,
               price_snapshot: existingSession.price_snapshot,
             }),
+            mode,
           });
           return;
         }
@@ -891,7 +891,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         const submittedProvider = ownerProviders.find((candidate) => candidate.id === providerId);
         const submittedLogicalTariff = buildLogicalTariffs(
           ownerPlanVersions.filter((plan) => plan.provider_id === providerId),
-          planSelectionDate
+          tariffDate
         ).find((logicalTariff) => logicalTariff.key === values.logical_tariff_key);
         const submittedEffectivePlan = submittedLogicalTariff?.currentVersion ?? null;
         if (!eligibleProviders.some((provider) => provider.id === providerId) || !submittedEffectivePlan) {
@@ -913,14 +913,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           values.pricing_mode,
           values.charging_type
         );
-        const activeSelection = await getActivePlanSelectionAt(providerId, user.id, planSelectionDate);
+        // Validation is asynchronous, so the tariffs can have changed since the render that
+        // this handler belongs to. Account changes and loading were already checked above.
         const latestEligibility = currentPlanEligibilityRef.current;
         if (
-          submittedAuthGeneration !== authGenerationRef.current
-          ||
-          currentOwnerRef.current !== user.id
-          || latestEligibility.ownerId !== user.id
-          || latestEligibility.isLoading
+          latestEligibility.ownerId !== user.id
           || latestEligibility.providerId !== providerId
           || !latestEligibility.isProviderEligible
           || latestEligibility.logicalTariffKey !== values.logical_tariff_key
@@ -933,30 +930,15 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           });
           return;
         }
-        // Logical tariff selection is date-derived in the browser, but
-        // provider-plan selection history still persists the raw effective plan id.
-        const planSelectionChange = (!activeSelection || activeSelection.tariff_plan_id !== submittedEffectivePlan.id)
-          ? {
-            userId: user.id,
-            providerId,
-            tariffPlanId: submittedEffectivePlan.id,
-            validFrom: planSelectionDate,
-            priceSnapshot: snapshot,
-          } satisfies SetActivePlanSelectionInput
-          : undefined;
         const input = {
           ...planInput,
           tariff_plan_id: submittedEffectivePlan.id,
-          plan_selection_id: activeSelection?.tariff_plan_id === submittedEffectivePlan.id ? activeSelection.id : undefined,
           price_snapshot: snapshot,
         };
         const session = existingSession
           ? prepareSessionEdit(existingSession, input, submittedEffectivePlan, provider)
           : prepareSession(input, submittedEffectivePlan, provider);
-        await onSubmit({
-          session,
-          planSelectionChange,
-        });
+        await onSubmit({ session, mode });
         return;
       }
 
@@ -1009,7 +991,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         }, { shouldFocus: true });
         return;
       }
-      await onSubmit({ session });
+      await onSubmit({ session, mode });
     } catch (error) {
       if (error instanceof AdHocTariffConflictError) {
         setError('billing_provider_name', {

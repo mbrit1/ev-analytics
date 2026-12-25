@@ -306,10 +306,13 @@ describe('ChargingHistory', () => {
   it('keeps card interaction and numeric alignment contracts explicit', async () => {
     // Arrange: persist a session with visible date and optional SoC values.
     await act(async () => {
-      await saveSession(buildSession('session-contracts', '2026-05-30T10:00:00.000Z', {
-        start_soc_percentage: 21,
-        end_soc_percentage: 78,
-      }));
+      await saveSession({
+        session: buildSession('session-contracts', '2026-05-30T10:00:00.000Z', {
+          start_soc_percentage: 21,
+          end_soc_percentage: 78,
+        }),
+        mode: 'new',
+      });
     });
 
     // Act: render an editable history card.
@@ -351,7 +354,7 @@ describe('ChargingHistory', () => {
 
   it.each([false, true])('explains a missing local receipt with cached sessions %s', async (cached) => {
     // Arrange: The missing row cannot be recovered by guessing from its queued payload.
-    if (cached) await saveSession(buildSession('unrelated', '2026-05-30T10:00:00.000Z'));
+    if (cached) await saveSession({ session: buildSession('unrelated', '2026-05-30T10:00:00.000Z'), mode: 'new' });
 
     // Act: Render the existing failure surface with the distinct recovery reason.
     render(<ChargingHistory hydrationState={{ status: 'failed', failureKind: 'missing_local_session' }} />);
@@ -369,7 +372,7 @@ describe('ChargingHistory', () => {
     const onRetryHydration = vi.fn();
     const user = userEvent.setup();
     await act(async () => {
-      await saveSession(buildSession('session-cached-failure', '2026-05-30T10:00:00.000Z'));
+      await saveSession({ session: buildSession('session-cached-failure', '2026-05-30T10:00:00.000Z'), mode: 'new' });
     });
 
     render(
@@ -398,7 +401,7 @@ describe('ChargingHistory', () => {
   it('keeps cached sessions visible without a warning while another refresh is loading', async () => {
     // Arrange: save one local session while a new remote hydration attempt is in progress.
     await act(async () => {
-      await saveSession(buildSession('session-cached-loading', '2026-05-30T10:00:00.000Z'));
+      await saveSession({ session: buildSession('session-cached-loading', '2026-05-30T10:00:00.000Z'), mode: 'new' });
     });
 
     // Act: render the cached history in its loading state.
@@ -418,7 +421,7 @@ describe('ChargingHistory', () => {
 
     // Act: Save a session after the component is already mounted.
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     // Assert: The live query causes the history list to update.
@@ -448,7 +451,7 @@ describe('ChargingHistory', () => {
       },
     });
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     // Act: render the history card from local persistence.
@@ -485,7 +488,7 @@ describe('ChargingHistory', () => {
       total_cost: 789,
     });
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     // Act: render the overview from the persisted local session.
@@ -512,38 +515,44 @@ describe('ChargingHistory', () => {
   it('omits unavailable or equivalent operator metadata without changing the billing identity', async () => {
     // Arrange: persist one missing-CPO session and one case/whitespace-equivalent session.
     await act(async () => {
-      await saveSession(buildSession('session-no-cpo', '2026-07-17T10:00:00.000Z', {
-        session_mode: 'ad_hoc',
-        provider_id: null,
-        provider_name_snapshot: 'Cariqa',
-        charging_plan_name_snapshot: 'Ad-Hoc',
-        tariff_plan_id: null,
-        plan_selection_id: null,
-        pricing_context: 'ad_hoc',
-        ad_hoc_pricing: {
-          cpoName: null,
-          pricePerKwh: 59,
-          pricePerSession: null,
-          receiptUrl: null,
-          notes: null,
-        },
-      }));
-      await saveSession(buildSession('session-same-cpo', '2026-07-18T10:00:00.000Z', {
-        session_mode: 'ad_hoc',
-        provider_id: null,
-        provider_name_snapshot: 'FastNet',
-        charging_plan_name_snapshot: 'Ad-Hoc',
-        tariff_plan_id: null,
-        plan_selection_id: null,
-        pricing_context: 'ad_hoc',
-        ad_hoc_pricing: {
-          cpoName: '  fastnet  ',
-          pricePerKwh: 59,
-          pricePerSession: null,
-          receiptUrl: null,
-          notes: null,
-        },
-      }));
+      await saveSession({
+        session: buildSession('session-no-cpo', '2026-07-17T10:00:00.000Z', {
+          session_mode: 'ad_hoc',
+          provider_id: null,
+          provider_name_snapshot: 'Cariqa',
+          charging_plan_name_snapshot: 'Ad-Hoc',
+          tariff_plan_id: null,
+          plan_selection_id: null,
+          pricing_context: 'ad_hoc',
+          ad_hoc_pricing: {
+            cpoName: null,
+            pricePerKwh: 59,
+            pricePerSession: null,
+            receiptUrl: null,
+            notes: null,
+          },
+        }),
+        mode: 'new',
+      });
+      await saveSession({
+        session: buildSession('session-same-cpo', '2026-07-18T10:00:00.000Z', {
+          session_mode: 'ad_hoc',
+          provider_id: null,
+          provider_name_snapshot: 'FastNet',
+          charging_plan_name_snapshot: 'Ad-Hoc',
+          tariff_plan_id: null,
+          plan_selection_id: null,
+          pricing_context: 'ad_hoc',
+          ad_hoc_pricing: {
+            cpoName: '  fastnet  ',
+            pricePerKwh: 59,
+            pricePerSession: null,
+            receiptUrl: null,
+            notes: null,
+          },
+        }),
+        mode: 'new',
+      });
     });
 
     // Act: render both canonical display cases.
@@ -560,22 +569,25 @@ describe('ChargingHistory', () => {
     // Arrange: persist an ad-hoc session with a deliberately long primary identity.
     const longName = 'A very long billing provider name used for cross-border charging receipts';
     await act(async () => {
-      await saveSession(buildSession('session-long-provider', '2026-07-19T10:00:00.000Z', {
-        session_mode: 'ad_hoc',
-        provider_id: null,
-        provider_name_snapshot: longName,
-        charging_plan_name_snapshot: 'Ad-Hoc',
-        tariff_plan_id: null,
-        plan_selection_id: null,
-        pricing_context: 'ad_hoc',
-        ad_hoc_pricing: {
-          cpoName: null,
-          pricePerKwh: 59,
-          pricePerSession: null,
-          receiptUrl: null,
-          notes: null,
-        },
-      }));
+      await saveSession({
+        session: buildSession('session-long-provider', '2026-07-19T10:00:00.000Z', {
+          session_mode: 'ad_hoc',
+          provider_id: null,
+          provider_name_snapshot: longName,
+          charging_plan_name_snapshot: 'Ad-Hoc',
+          tariff_plan_id: null,
+          plan_selection_id: null,
+          pricing_context: 'ad_hoc',
+          ad_hoc_pricing: {
+            cpoName: null,
+            pricePerKwh: 59,
+            pricePerSession: null,
+            receiptUrl: null,
+            notes: null,
+          },
+        }),
+        mode: 'new',
+      });
     });
 
     // Act: render the long identity.
@@ -596,7 +608,7 @@ describe('ChargingHistory', () => {
       total_cost: 123456789,
       kwh_billed: 1234.56,
     });
-    await saveSession(session);
+    await saveSession({ session, mode: 'new' });
     const onSelectSession = vi.fn();
     const user = userEvent.setup();
 
@@ -634,9 +646,9 @@ describe('ChargingHistory', () => {
     });
 
     await act(async () => {
-      await saveSession(maySession);
-      await saveSession(juneSessionOne);
-      await saveSession(juneSessionTwo);
+      await saveSession({ session: maySession, mode: 'new' });
+      await saveSession({ session: juneSessionOne, mode: 'new' });
+      await saveSession({ session: juneSessionTwo, mode: 'new' });
     });
 
     // Act: Wait for grouped month headings to render.
@@ -660,20 +672,26 @@ describe('ChargingHistory', () => {
   it('uses level-two month headings and rich, distinguishable names for editable cards', async () => {
     // Arrange: save same-provider/same-date sessions with unavailable optional values.
     await act(async () => {
-      await saveSession(buildSession('session-same-day-1', '2026-05-30T10:00:00.000Z', {
-        total_cost: 500,
-        kwh_billed: 12.5,
-        charging_plan_name_snapshot: 'Standard',
-        start_soc_percentage: undefined,
-        end_soc_percentage: undefined,
-      }));
-      await saveSession(buildSession('session-same-day-2', '2026-05-30T16:00:00.000Z', {
-        total_cost: 700,
-        kwh_billed: 17.5,
-        charging_plan_name_snapshot: 'Standard',
-        start_soc_percentage: undefined,
-        end_soc_percentage: undefined,
-      }));
+      await saveSession({
+        session: buildSession('session-same-day-1', '2026-05-30T10:00:00.000Z', {
+          total_cost: 500,
+          kwh_billed: 12.5,
+          charging_plan_name_snapshot: 'Standard',
+          start_soc_percentage: undefined,
+          end_soc_percentage: undefined,
+        }),
+        mode: 'new',
+      });
+      await saveSession({
+        session: buildSession('session-same-day-2', '2026-05-30T16:00:00.000Z', {
+          total_cost: 700,
+          kwh_billed: 17.5,
+          charging_plan_name_snapshot: 'Standard',
+          start_soc_percentage: undefined,
+          end_soc_percentage: undefined,
+        }),
+        mode: 'new',
+      });
     });
 
     // Act: render the editable history.
@@ -717,7 +735,7 @@ describe('ChargingHistory', () => {
 
     const session = buildSession('session-static', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     // Act: wait for the saved card content to appear.
@@ -768,7 +786,7 @@ describe('ChargingHistory', () => {
 
     const session = buildSession('session-click', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     const trigger = await screen.findByRole('button', {
@@ -795,7 +813,7 @@ describe('ChargingHistory', () => {
 
     const session = buildSession('session-edit', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     const trigger = await screen.findByRole('button', {
@@ -837,7 +855,7 @@ describe('ChargingHistory', () => {
 
     // Act: save the target session after the component has already subscribed.
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     const trigger = await screen.findByRole('button', {
@@ -874,7 +892,7 @@ describe('ChargingHistory', () => {
 
     // Act: save a different session so the list re-renders without the target.
     await act(async () => {
-      await saveSession(otherSession);
+      await saveSession({ session: otherSession, mode: 'new' });
     });
 
     await screen.findByText('Tesla');
@@ -889,7 +907,7 @@ describe('ChargingHistory', () => {
     const onRestorationComplete = vi.fn();
     const session = buildSession('session-once', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     const { rerender } = render(
@@ -935,7 +953,7 @@ describe('ChargingHistory', () => {
     const onRestorationComplete = vi.fn();
     const session = buildSession('session-repeat', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     const { rerender } = render(
@@ -980,10 +998,13 @@ describe('ChargingHistory', () => {
     // Arrange: save two sessions to exercise explicit dedupe across interleaved requests.
     const onRestorationComplete = vi.fn();
     await act(async () => {
-      await saveSession(buildSession('session-a', '2026-05-30T10:00:00.000Z'));
-      await saveSession(buildSession('session-b', '2026-05-31T10:00:00.000Z', {
-        provider_name_snapshot: 'Ionity',
-      }));
+      await saveSession({ session: buildSession('session-a', '2026-05-30T10:00:00.000Z'), mode: 'new' });
+      await saveSession({
+        session: buildSession('session-b', '2026-05-31T10:00:00.000Z', {
+          provider_name_snapshot: 'Ionity',
+        }),
+        mode: 'new',
+      });
     });
 
     const { rerender } = render(
@@ -1045,7 +1066,7 @@ describe('ChargingHistory', () => {
     const onRestorationComplete = vi.fn();
     const session = buildSession('session-position', '2026-05-30T10:00:00.000Z');
     await act(async () => {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     });
 
     // Act: render history with a position-based restoration request.
@@ -1096,7 +1117,7 @@ describe('ChargingHistory', () => {
 
     // Act: save the requested session after the component has mounted.
     await act(async () => {
-      await saveSession(buildSession('session-delayed-focus', '2026-05-30T10:00:00.000Z'));
+      await saveSession({ session: buildSession('session-delayed-focus', '2026-05-30T10:00:00.000Z'), mode: 'new' });
     });
 
     const trigger = await screen.findByRole('button', {

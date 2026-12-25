@@ -25,7 +25,7 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
 vi.mock('../features/charging-sessions', () => ({
   ChargingHistory: () => React.createElement('h1', null, 'Sessions'),
   SessionForm: () => React.createElement('div', null, 'Session form'),
-  saveSession: vi.fn(), saveSessionWithPlanSelection: vi.fn(), updateSession: vi.fn(), updateSessionWithPlanSelection: vi.fn(),
+  saveSession: vi.fn(),
 }))
 vi.mock('../features/analytics', () => ({ AnalyticsPage: () => React.createElement('h1', null, 'Analytics') }))
 vi.mock('../shared/ui', () => ({

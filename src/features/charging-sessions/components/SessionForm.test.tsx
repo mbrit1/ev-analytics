@@ -4,9 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SessionForm } from './SessionForm';
 import {
-  getActivePlanSelectionAt,
   getLogicalTariffKey,
-  setActivePlanSelection,
   useChargingPlans,
   useProviders,
 } from '../../charging-plans';
@@ -14,8 +12,7 @@ import { db, type AdHocPricingSnapshot, type ChargingPlan, type ChargingSession,
 import {
   AdHocTariffConflictError,
   saveSession,
-  updateSessionWithPlanSelection,
-  type SessionPersistenceRequest,
+  type SaveSessionRequest,
 } from '../services/sessionService';
 import { useAuth } from '../../auth';
 
@@ -25,8 +22,6 @@ vi.mock('../../charging-plans', async () => {
   const actual = await vi.importActual<typeof import('../../charging-plans')>('../../charging-plans');
   return {
     ...actual,
-    getActivePlanSelectionAt: vi.fn(),
-    setActivePlanSelection: vi.fn(),
     useChargingPlans: vi.fn(),
     useProviders: vi.fn(),
   };
@@ -42,7 +37,7 @@ vi.mock('../../auth', () => ({
  * while provider, tariff, and auth hooks are mocked.
  */
 describe('SessionForm', () => {
-  const mockOnSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>();
+  const mockOnSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>();
   const mockOnCancel = vi.fn();
   const mockScrollIntoView = vi.fn();
   const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
@@ -267,18 +262,6 @@ describe('SessionForm', () => {
       ] as unknown as Provider[],
       isLoading: false
     });
-    vi.mocked(getActivePlanSelectionAt).mockResolvedValue(null);
-    vi.mocked(setActivePlanSelection).mockImplementation(async (input) => ({
-      id: 'ps-test',
-      user_id: input.userId,
-      provider_id: input.providerId,
-      tariff_plan_id: input.tariffPlanId,
-      valid_from: input.validFrom,
-      valid_to: null,
-      price_snapshot: input.priceSnapshot,
-      created_at: new Date('2026-05-28T00:00:00.000Z'),
-      updated_at: new Date('2026-05-28T00:00:00.000Z'),
-    }));
   });
 
   afterEach(() => {
@@ -1039,10 +1022,7 @@ describe('SessionForm', () => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
           session: expect.objectContaining({ pricing_context: 'roaming', session_mode: 'plan' }),
-          planSelectionChange: expect.objectContaining({
-            providerId: 'p1',
-            tariffPlanId: 't1',
-          }),
+          mode: 'new',
         })
       );
     });
@@ -1104,7 +1084,7 @@ describe('SessionForm', () => {
     expect(optionValues).not.toContain('historical::retired-plan');
   });
 
-  it('preserves snapshots and skips plan-selection writes for an unchanged plan edit', async () => {
+  it('preserves snapshots and the stored selection for an unchanged plan edit', async () => {
     // Arrange: current hooks contain changed prices for the same ids.
     const initialValues = buildSessionFixture({
       id: 'session-plan-stable',
@@ -1122,7 +1102,7 @@ describe('SessionForm', () => {
     // Act: save without changing provider, plan, date, or rate.
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
 
-    // Assert: no plan-selection mutation occurs and historical prices calculate the total.
+    // Assert: the stored selection is kept and historical prices calculate the total.
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledTimes(1);
     });
@@ -1136,8 +1116,7 @@ describe('SessionForm', () => {
         session_timestamp: initialValues.session_timestamp,
       }),
     }));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
-    expect(setActivePlanSelection).not.toHaveBeenCalled();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
   it('resolves a retired tariff for its historical date but rejects the same tariff after retirement', async () => {
@@ -1209,7 +1188,7 @@ describe('SessionForm', () => {
         total_cost: 1100,
       }),
     })));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
   it('preserves raw identities and pricing when the referenced tariff is deleted and its provider is ineligible', async () => {
@@ -1252,7 +1231,7 @@ describe('SessionForm', () => {
         notes: 'Receipt note added later',
       }),
     }));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
   it('saves an unchanged snapshot when the original provider and tariff are absent from active queries', async () => {
@@ -1292,7 +1271,7 @@ describe('SessionForm', () => {
         notes: 'Saved with original pricing',
       }),
     }));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
   it('preserves the original exact timestamp when the visible edit date is unchanged', async () => {
@@ -1323,11 +1302,10 @@ describe('SessionForm', () => {
         total_cost: 1200,
       }),
     }));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
-    expect(setActivePlanSelection).not.toHaveBeenCalled();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
-  it('changing only billed kWh keeps the existing logical selection and omits planSelectionChange', async () => {
+  it('changing only billed kWh keeps the stored tariff selection', async () => {
     // Arrange: edit a persisted plan session without changing provider, date, or rate.
     const initialValues = buildSessionFixture({
       id: 'session-billed-only',
@@ -1342,7 +1320,7 @@ describe('SessionForm', () => {
     // Act: save the usage-only edit.
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
 
-    // Assert: the request preserves raw selection identity and avoids selection-history churn.
+    // Assert: the request keeps the stored tariff, selection and price snapshot.
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledTimes(1);
     });
@@ -1353,13 +1331,12 @@ describe('SessionForm', () => {
         price_snapshot: { label: 'Historical Plan', kWhPrice: 40, sessionFee: 0 },
       }),
     }));
-    expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+    expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
   });
 
-  it('submits a plan-selection change request after a deliberate plan pricing change', async () => {
+  it('submits an edit with the stored timestamp after a deliberate plan pricing change', async () => {
     // Arrange: edit an existing session and switch its charging rate.
     const originalTimestamp = new Date('2026-06-01T14:37:12.000Z');
-    const expectedPlanSelectionDate = new Date('2026-06-01T00:00:00.000Z');
     const initialValues = buildSessionFixture({
       id: 'session-plan-change',
       session_timestamp: originalTimestamp,
@@ -1374,27 +1351,19 @@ describe('SessionForm', () => {
     fireEvent.click(screen.getByRole('radio', { name: /roaming ac/i }));
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
 
-    // Assert: deliberate repricing consults history with the date-only UTC day
-    // while deferring selection persistence to the parent request handler.
+    // Assert: repricing keeps the stored time of day.
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
-    expect(getActivePlanSelectionAt).toHaveBeenCalledWith('p1', 'user-1', expectedPlanSelectionDate);
-    expect(setActivePlanSelection).not.toHaveBeenCalled();
     expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
       session: expect.objectContaining({
         id: 'session-plan-change',
         pricing_context: 'roaming',
         session_timestamp: originalTimestamp,
       }),
-      planSelectionChange: expect.objectContaining({
-        userId: 'user-1',
-        providerId: 'p1',
-        tariffPlanId: 't1',
-        validFrom: expectedPlanSelectionDate,
-      }),
+      mode: 'edit',
     }));
   });
 
-  it('changing the visible date can resolve a new raw version and create planSelectionChange without relying on connectivity state', async () => {
+  it('changing the visible date can resolve a new raw version without relying on connectivity state', async () => {
     // Arrange: edit an existing logical tariff while the browser reports offline.
     Object.defineProperty(window.navigator, 'onLine', {
       configurable: true,
@@ -1430,13 +1399,9 @@ describe('SessionForm', () => {
         session: expect.objectContaining({
           tariff_plan_id: 'promo',
         }),
-        planSelectionChange: expect.objectContaining({
-          tariffPlanId: 'promo',
-          validFrom: utc('2026-08-10'),
-        }),
+        mode: 'edit',
       }));
     });
-    expect(getActivePlanSelectionAt).toHaveBeenCalledWith('p1', 'user-1', utc('2026-08-10'));
   });
 
   describe.each(['America/New_York', 'Europe/Berlin'])('UTC session calendar day in %s', (timeZone) => {
@@ -1498,7 +1463,7 @@ describe('SessionForm', () => {
         tariff_plan_id: 'promo',
         price_snapshot: initialValues.price_snapshot,
       }));
-      expect(mockOnSubmit.mock.calls[0]?.[0]?.planSelectionChange).toBeUndefined();
+      expect(mockOnSubmit.mock.calls[0]?.[0]?.mode).toBe('edit');
     });
 
     it('defaults a new session to the local calendar day', () => {
@@ -1818,9 +1783,9 @@ describe('SessionForm', () => {
     it('leaves the stored receipt and queue intact until both invalid edits are corrected', async () => {
       // Arrange
       const initial = savedSession();
-      const submit = vi.fn(updateSessionWithPlanSelection);
+      const submit = vi.fn(saveSession);
       const entries = () => db.sync_outbox.filter(row => row.table_name === 'sessions' && row.payload.id === initial.id);
-      await saveSession(initial);
+      await saveSession({ session: initial, mode: 'new' });
       try {
         const queued = await entries().toArray();
         expect(queued).toHaveLength(1);
@@ -2439,12 +2404,8 @@ describe('SessionForm', () => {
       .not.toContain('p1');
   });
 
-  it('does not submit a plan after auth changes while active selection lookup is pending', async () => {
-    // Arrange: Hold local selection lookup open after starting a valid user-1 submit.
-    let resolveSelection!: (value: Awaited<ReturnType<typeof getActivePlanSelectionAt>>) => void;
-    vi.mocked(getActivePlanSelectionAt).mockImplementation(() => new Promise((resolve) => {
-      resolveSelection = resolve;
-    }));
+  it('does not submit a plan after auth changes during async form validation', async () => {
+    // Arrange: Start a valid user-1 submit, which RHF validates asynchronously.
     const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
     fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText(/^plan\s*\*?$/i), {
@@ -2452,9 +2413,8 @@ describe('SessionForm', () => {
     });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
-    await waitFor(() => expect(getActivePlanSelectionAt).toHaveBeenCalled());
 
-    // Act: Change owner and active local data before resolving the outstanding lookup.
+    // Act: Change owner and active local data before validation settles.
     vi.mocked(useAuth).mockReturnValue({
       user: authUser('user-2'), loading: false, session: null, signIn: vi.fn(), signOut: vi.fn(),
     });
@@ -2464,22 +2424,14 @@ describe('SessionForm', () => {
     });
     setChargingPlansMock([buildPlanFixture({ id: 'user-2-plan', provider_id: 'p2', user_id: 'user-2' })]);
     rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
-    await act(async () => {
-      resolveSelection(null);
-      await Promise.resolve();
-    });
 
     // Assert: The stale user-1 request is stopped before persistence callback invocation.
-    await waitFor(() => expect(screen.getByRole('button', { name: /save session/i })).toBeEnabled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The active account changed while this session was being validated');
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('blocks a pending plan submit when eligibility queries reload with retained rows', async () => {
-    // Arrange: Hold selection lookup after starting a valid plan submission.
-    let resolveSelection!: (value: Awaited<ReturnType<typeof getActivePlanSelectionAt>>) => void;
-    vi.mocked(getActivePlanSelectionAt).mockImplementation(() => new Promise((resolve) => {
-      resolveSelection = resolve;
-    }));
+    // Arrange: Start a valid plan submission, which RHF validates asynchronously.
     const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
     fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText(/^plan\s*\*?$/i), {
@@ -2487,7 +2439,6 @@ describe('SessionForm', () => {
     });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
-    await waitFor(() => expect(getActivePlanSelectionAt).toHaveBeenCalled());
 
     // Act: Keep the same rows while the provider query reports a refresh in progress.
     vi.mocked(useProviders).mockReturnValue({
@@ -2495,21 +2446,14 @@ describe('SessionForm', () => {
       isLoading: true,
     });
     rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
-    await act(async () => {
-      resolveSelection(null);
-      await Promise.resolve();
-    });
 
     // Assert: The pending request stops when eligibility becomes unknown.
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wait for providers and tariffs to finish loading');
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('blocks a pending plan submit when providers disappear but prior plan rows remain', async () => {
-    // Arrange: Hold selection lookup after starting a valid plan submission.
-    let resolveSelection!: (value: Awaited<ReturnType<typeof getActivePlanSelectionAt>>) => void;
-    vi.mocked(getActivePlanSelectionAt).mockImplementation(() => new Promise((resolve) => {
-      resolveSelection = resolve;
-    }));
+    // Arrange: Start a valid plan submission, which RHF validates asynchronously.
     const initialValues = buildSessionFixture({ id: 'session-provider-refresh', tariff_plan_id: 't1' });
     const { rerender } = render(
       <SessionForm
@@ -2521,7 +2465,6 @@ describe('SessionForm', () => {
     fireEvent.click(screen.getByRole('radio', { name: /roaming ac/i }));
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
-    await waitFor(() => expect(getActivePlanSelectionAt).toHaveBeenCalled());
 
     // Act: Remove the provider and commit the settled query while retaining historical bindings.
     vi.mocked(useProviders).mockReturnValue({ providers: [], isLoading: false });
@@ -2532,21 +2475,17 @@ describe('SessionForm', () => {
         initialValues={initialValues}
       />
     );
-    await act(async () => {
-      resolveSelection(null);
-      await Promise.resolve();
-    });
 
-    // Assert: A provider absent from the settled owner query cannot be submitted.
+    // Assert: A provider absent from the settled owner query cannot be submitted. The form clears
+    // its message at once because the plan rows remain, so wait for validation to settle instead.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('blocks an old pending plan submit after logout and reauthentication to the same owner', async () => {
-    // Arrange: Hold a valid user-1 submission during its active-selection lookup.
-    let resolveSelection!: (value: Awaited<ReturnType<typeof getActivePlanSelectionAt>>) => void;
-    vi.mocked(getActivePlanSelectionAt).mockImplementation(() => new Promise((resolve) => {
-      resolveSelection = resolve;
-    }));
+    // Arrange: Start a valid user-1 submission, which RHF validates asynchronously.
     const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
     fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText(/^plan\s*\*?$/i), {
@@ -2554,7 +2493,6 @@ describe('SessionForm', () => {
     });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
-    await waitFor(() => expect(getActivePlanSelectionAt).toHaveBeenCalled());
 
     // Act: Complete logout, then reauthenticate as the same owner with the same local rows.
     vi.mocked(useAuth).mockReturnValue({
@@ -2571,13 +2509,8 @@ describe('SessionForm', () => {
       target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) },
     });
 
-    await act(async () => {
-      resolveSelection(null);
-      await Promise.resolve();
-    });
-
     // Assert: A request begun before logout cannot persist after identity returns to the same ID.
-    await waitFor(() => expect(screen.getByRole('button', { name: /save session/i })).toBeEnabled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The active account changed while this session was being validated');
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
@@ -2755,10 +2688,7 @@ describe('SessionForm', () => {
             pricing_context: 'roaming',
             applied_price_per_kwh: 70,
           }),
-          planSelectionChange: expect.objectContaining({
-            providerId: 'p1',
-            tariffPlanId: 't1',
-          }),
+          mode: 'new',
         })
       );
     });
@@ -2830,10 +2760,7 @@ describe('SessionForm', () => {
             pricing_context: 'standard',
             applied_price_per_kwh: 42,
           }),
-          planSelectionChange: expect.objectContaining({
-            providerId: 'p1',
-            tariffPlanId: 't2',
-          }),
+          mode: 'new',
         })
       );
     });

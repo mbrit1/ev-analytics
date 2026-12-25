@@ -9,10 +9,7 @@ import {
   ChargingHistory,
   SessionForm,
   saveSession,
-  saveSessionWithPlanSelection,
-  type SessionPersistenceRequest,
-  updateSession,
-  updateSessionWithPlanSelection,
+  type SaveSessionRequest,
 } from '../features/charging-sessions'
 import {
   retryActiveSyncRuntime,
@@ -319,22 +316,10 @@ function App() {
     })
   }
 
-  const handleSessionSubmit = async (request: SessionPersistenceRequest) => {
+  const handleSessionSubmit = async (request: SaveSessionRequest) => {
     // Session writes persist locally and queue remote sync, so the form can
     // close immediately after the local transaction succeeds.
-    if (sessionFormState.mode === 'edit') {
-      if (request.planSelectionChange) {
-        await updateSessionWithPlanSelection(request)
-      } else {
-        await updateSession(request.session)
-      }
-    } else {
-      if (request.planSelectionChange) {
-        await saveSessionWithPlanSelection(request)
-      } else {
-        await saveSession(request.session)
-      }
-    }
+    await saveSession(request)
     shouldRestoreCreateFocusRef.current = false
     setSessionFormState({ mode: 'closed' })
     setHistoryRestoreRequest({ type: 'session', sessionId: request.session.id })

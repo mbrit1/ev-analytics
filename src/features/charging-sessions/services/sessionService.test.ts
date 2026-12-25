@@ -6,10 +6,6 @@ import {
   prepareSession,
   prepareSessionEdit,
   saveSession,
-  saveSessionWithPlanSelection,
-  type SessionPersistenceRequest,
-  updateSession,
-  updateSessionWithPlanSelection,
 } from './sessionService'
 import type { AdHocTariffConflictError } from './sessionService'
 import type { AdHocSessionPreparationInput } from '../model/types'
@@ -73,8 +69,8 @@ describe('sessionService', () => {
     reconciliationRuntime.close();
 
     // Act and Assert: stale plan sessions do not recreate a reference or an outbox payload.
-    await expect(saveSession(staleCreate)).rejects.toThrow('Provider reference is unavailable');
-    await expect(updateSession({ ...existing, notes: 'Edited after removal' }))
+    await expect(saveSession({ session: staleCreate, mode: 'new' })).rejects.toThrow('Provider reference is unavailable');
+    await expect(saveSession({ session: { ...existing, notes: 'Edited after removal' }, mode: 'edit' }))
       .rejects.toThrow('Provider reference is unavailable');
     expect(await sharedDb.sessions.toArray()).toEqual([existing]);
     expect(await sharedDb.sync_outbox.count()).toBe(0);
@@ -184,6 +180,7 @@ describe('sessionService', () => {
       kwh_billed: 40,
       total_cost: 1800,
       session_mode: 'plan',
+      price_snapshot: { label: 'Tesla Supercharger', kWhPrice: 45, sessionFee: 0 },
       applied_price_per_kwh: 45,
       applied_ac_price_per_kwh: 45,
       applied_dc_price_per_kwh: 45,
@@ -559,13 +556,13 @@ describe('sessionService', () => {
     prepared.id = `ad-hoc-${createdType.toLowerCase()}-to-dc`;
 
     // Act: save, reopen from IndexedDB, then change type and notes through the persistence service.
-    await saveSession(prepared);
+    await saveSession({ session: prepared, mode: 'new' });
     const reopened = await sharedDb.sessions.get(prepared.id);
     if (!reopened || reopened.session_mode !== 'ad_hoc') {
       throw new Error('Expected the saved ad-hoc session to reopen');
     }
     expect(reopened.charging_type).toBe(createdType);
-    await updateSession({ ...reopened, charging_type: 'DC', notes: 'Receipt checked' });
+    await saveSession({ session: { ...reopened, charging_type: 'DC', notes: 'Receipt checked' }, mode: 'edit' });
 
     // Assert: create records its selected type, and update retains DC and original pricing facts.
     const saved = await sharedDb.sessions.get(prepared.id);
@@ -1121,7 +1118,7 @@ describe('sessionService', () => {
     });
 
     // Act/Assert: normalized provider identity must select the field-addressable tariff conflict.
-    await expect(saveSession(conflictingSession)).rejects.toSatisfy(expectAdHocTariffConflict);
+    await expect(saveSession({ session: conflictingSession, mode: 'new' })).rejects.toSatisfy(expectAdHocTariffConflict);
 
     // Assert: the rejected mutation leaves neither a local session nor a sync request.
     expect(await sharedDb.sessions.get(conflictingSession.id)).toBeUndefined();
@@ -1143,7 +1140,7 @@ describe('sessionService', () => {
     });
 
     // Act/Assert: serialized validity data must preserve the field-addressable tariff conflict.
-    await expect(saveSession(conflictingSession)).rejects.toSatisfy(expectAdHocTariffConflict);
+    await expect(saveSession({ session: conflictingSession, mode: 'new' })).rejects.toSatisfy(expectAdHocTariffConflict);
   });
 
   it('allows ad-hoc inserts without a same-user tariff applicable in the half-open validity interval', async () => {
@@ -1229,7 +1226,7 @@ describe('sessionService', () => {
 
     // Act: persist every non-conflicting identity and temporal case.
     for (const session of allowedSessions) {
-      await saveSession(session);
+      await saveSession({ session, mode: 'new' });
     }
 
     // Assert: no saved-provider match or applicable half-open interval blocks ad-hoc persistence.
@@ -1252,10 +1249,13 @@ describe('sessionService', () => {
     await sharedDb.sessions.add(legacySession);
 
     // Act: edit content without changing the normalized billing identity or exact timestamp.
-    await updateSession({
-      ...legacySession,
-      provider_name_snapshot: 'chargepoint',
-      notes: 'Corrected receipt note',
+    await saveSession({
+      session: {
+        ...legacySession,
+        provider_name_snapshot: 'chargepoint',
+        notes: 'Corrected receipt note',
+      },
+      mode: 'edit',
     });
 
     // Assert: legacy rows remain editable and queue one normal update.
@@ -1280,10 +1280,13 @@ describe('sessionService', () => {
     await sharedDb.sessions.add(existingSession);
 
     // Act/Assert: changing only the normalized billing identity enters the tariff conflict.
-    await expect(updateSession({
-      ...existingSession,
-      provider_name_snapshot: ' chargepoint ',
-      notes: 'Attempted provider correction',
+    await expect(saveSession({
+      session: {
+        ...existingSession,
+        provider_name_snapshot: ' chargepoint ',
+        notes: 'Attempted provider correction',
+      },
+      mode: 'edit',
     })).rejects.toSatisfy(expectAdHocTariffConflict);
 
     // Assert: the stored session and outbox remain unchanged after the rejected update.
@@ -1303,10 +1306,13 @@ describe('sessionService', () => {
     await sharedDb.sessions.add(existingSession);
 
     // Act/Assert: moving into the half-open interval must be rejected.
-    await expect(updateSession({
-      ...existingSession,
-      session_timestamp: utc('2026-06-15'),
-      notes: 'Attempted date correction',
+    await expect(saveSession({
+      session: {
+        ...existingSession,
+        session_timestamp: utc('2026-06-15'),
+        notes: 'Attempted date correction',
+      },
+      mode: 'edit',
     })).rejects.toSatisfy(expectAdHocTariffConflict);
 
     // Assert: the stored session and outbox remain unchanged after the rejected update.
@@ -1314,54 +1320,13 @@ describe('sessionService', () => {
     expect(await sharedDb.sync_outbox.count()).toBe(0);
   });
 
-  it('applies the ad-hoc tariff conflict invariant through saveSessionWithPlanSelection', async () => {
-    // Arrange: wrapper callers can omit a plan selection for ad-hoc persistence.
-    await seedActiveProviderTariff();
-    const session = buildAdHocSessionFixture({
-      id: 'ad-hoc-wrapper-insert-conflict',
-      provider_name_snapshot: 'CHARGEPOINT',
-      session_timestamp: utc('2026-06-15'),
-    });
-
-    // Act/Assert: the wrapper must not bypass the shared persistence rule.
-    await expect(saveSessionWithPlanSelection({ session })).rejects.toSatisfy(expectAdHocTariffConflict);
-
-    // Assert: no cross-table or outbox mutations survive the rejected wrapper call.
-    expect(await sharedDb.sessions.get(session.id)).toBeUndefined();
-    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
-    expect(await sharedDb.sync_outbox.count()).toBe(0);
-  });
-
-  it('applies the ad-hoc tariff conflict invariant through updateSessionWithPlanSelection', async () => {
-    // Arrange: seed an out-of-range matching-provider session for an edit through the wrapper.
-    await seedActiveProviderTariff();
-    const existingSession = buildAdHocSessionFixture({
-      id: 'ad-hoc-wrapper-update-conflict',
-      provider_name_snapshot: 'ChargePoint',
-      session_timestamp: utc('2026-06-09'),
-    });
-    await sharedDb.sessions.add(existingSession);
-
-    // Act/Assert: wrapper updates must reject a timestamp moved into the active interval.
-    await expect(updateSessionWithPlanSelection({
-      session: {
-        ...existingSession,
-        session_timestamp: utc('2026-06-15'),
-      },
-    })).rejects.toSatisfy(expectAdHocTariffConflict);
-
-    // Assert: no session, selection, or outbox mutation survives the rejection.
-    expect(await sharedDb.sessions.get(existingSession.id)).toEqual(existingSession);
-    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
-    expect(await sharedDb.sync_outbox.count()).toBe(0);
-  });
-
   it('should atomically save a session and create an outbox entry', async () => {
-    // Arrange: Create a complete session ready for local persistence.
+    // Arrange: Create a complete session whose tariff is already selected.
+    await sharedDb.provider_plan_selections.add(buildSelectionFixture({ tariff_plan_id: 'tariff-1', valid_from: utc('2024-01-01') }));
     const sessionData = buildSessionFixture({ id: 'session-123' })
 
     // Act: Save the session through the service transaction.
-    await saveSession(sessionData)
+    await saveSession({ session: sessionData, mode: 'new' })
 
     // Assert: The local session and matching outbox item are both committed.
     const session = await db.sessions.get('session-123')
@@ -1387,7 +1352,7 @@ describe('sessionService', () => {
     const outboxSpy = vi.spyOn(sharedDb.sync_outbox, 'add').mockRejectedValueOnce(new Error('Outbox failed'))
 
     // Act/Assert
-    await expect(saveSession(sessionData)).rejects.toThrow('Outbox failed');
+    await expect(saveSession({ session: sessionData, mode: 'new' })).rejects.toThrow('Outbox failed');
     outboxSpy.mockRestore();
 
     // Assert: Dexie should roll back the session write.
@@ -1396,7 +1361,7 @@ describe('sessionService', () => {
   })
 
   it('atomically saves a plan session together with its plan-selection history', async () => {
-    // Arrange: create a prepared plan session plus its matching selection change.
+    // Arrange: create a prepared plan session without any stored selection.
     const session = buildSessionFixture({
       id: 'session-with-selection',
       provider_id: 'provider-1',
@@ -1407,19 +1372,9 @@ describe('sessionService', () => {
     if (session.session_mode !== 'plan') {
       throw new Error('Expected a plan session fixture');
     }
-    const request: SessionPersistenceRequest = {
-      session,
-      planSelectionChange: {
-        userId: session.user_id,
-        providerId: session.provider_id,
-        tariffPlanId: 'plan-1',
-        validFrom: new Date('2026-06-01T00:00:00.000Z'),
-        priceSnapshot: { label: 'Provider Plan', kWhPrice: 40, sessionFee: 0 },
-      },
-    };
 
-    // Act: persist the session and selection in one orchestration call.
-    await saveSessionWithPlanSelection(request);
+    // Act: persist the session, which works out its selection.
+    await saveSession({ session, mode: 'new' });
 
     // Assert: session, selection row, and outbox items are all committed.
     const storedSession = await sharedDb.sessions.get('session-with-selection');
@@ -1464,7 +1419,7 @@ describe('sessionService', () => {
     );
 
     // Act: persist after the canonical compatible selection became available.
-    await saveSessionWithPlanSelection({ session });
+    await saveSession({ session, mode: 'new' });
     secondRuntime.close();
 
     // Assert: the stored reference follows the transactional winner without adding duplicate history.
@@ -1477,39 +1432,6 @@ describe('sessionService', () => {
       }),
     ]));
     expect(await sharedDb.provider_plan_selections.count()).toBe(2);
-  });
-
-  it('rechecks an explicit selection change after another database connection inserts a compatible winner', async () => {
-    // Arrange: preflight history is empty; a second runtime adds the compatible selection before persistence.
-    const session = buildSessionFixture({
-      id: 'session-explicit-selection-recheck',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'plan-1',
-      session_timestamp: utc('2026-06-15'),
-      plan_selection_id: 'stale-explicit-preflight',
-    });
-    expect(await getActivePlanSelectionAt('provider-1', session.user_id, session.session_timestamp)).toBeNull();
-    const secondRuntime = new EVAnalyticsDB();
-    await secondRuntime.provider_plan_selections.add(
-      buildSelectionFixture({ id: 'selection-late-compatible', tariff_plan_id: 'plan-1', valid_from: utc('2026-04-01') })
-    );
-
-    // Act: persist the prepared explicit change after the row appears.
-    await saveSessionWithPlanSelection({
-      session,
-      planSelectionChange: {
-        userId: session.user_id,
-        providerId: session.provider_id ?? '',
-        tariffPlanId: session.tariff_plan_id ?? '',
-        validFrom: session.session_timestamp,
-        priceSnapshot: { label: 'Prepared', kWhPrice: 45 },
-      },
-    });
-    secondRuntime.close();
-
-    // Assert: transaction reuse points at the concurrent winner and does not add a duplicate row.
-    expect(await sharedDb.sessions.get(session.id)).toMatchObject({ plan_selection_id: 'selection-late-compatible' });
-    expect(await sharedDb.provider_plan_selections.count()).toBe(1);
   });
 
   it('creates a provisional selection atomically when canonical history is absent or incompatible', async () => {
@@ -1528,7 +1450,7 @@ describe('sessionService', () => {
     });
 
     // Act: persist the already-priced session against the incompatible canonical winner.
-    await saveSessionWithPlanSelection({ session });
+    await saveSession({ session, mode: 'new' });
 
     // Assert: a new session-time selection carries captured pricing and keeps writes in one outbox transaction.
     const storedSession = await sharedDb.sessions.get(session.id);
@@ -1544,6 +1466,24 @@ describe('sessionService', () => {
       expect.objectContaining({ table_name: 'sessions', action: 'INSERT' }),
       expect.objectContaining({ table_name: 'provider_plan_selections', action: 'INSERT' }),
     ]));
+  });
+
+  it('starts a new selection at the stored time of day when an older session is repriced', async () => {
+    // Arrange: older sessions can carry a time of day, and no selection covers this one.
+    const original = buildSessionFixture({
+      id: 'session-time-of-day',
+      session_timestamp: new Date('2026-06-01T14:37:12.000Z'),
+      charging_type: 'AC',
+    });
+    await sharedDb.sessions.add(original);
+
+    // Act: reprice the session on its original date.
+    await saveSession({ session: { ...original, charging_type: 'DC' }, mode: 'edit' });
+
+    // Assert: the selection starts with the session, not at midnight UTC.
+    const [selection] = await sharedDb.provider_plan_selections.toArray();
+    expect(selection.valid_from).toEqual(new Date('2026-06-01T14:37:12.000Z'));
+    expect(await sharedDb.sessions.get(original.id)).toMatchObject({ plan_selection_id: selection.id });
   });
 
   it('preserves unavailable historical selection references and snapshots on unchanged-pricing edits', async () => {
@@ -1562,8 +1502,8 @@ describe('sessionService', () => {
     }
     await sharedDb.sessions.add(original);
 
-    // Act: submit an unchanged-pricing edit with a matching composed selection request.
-    await updateSessionWithPlanSelection({
+    // Act: submit an unchanged-pricing edit that carries stale form values.
+    await saveSession({
       session: {
         ...original,
         notes: 'Edited without repricing',
@@ -1579,13 +1519,7 @@ describe('sessionService', () => {
         applied_monthly_base_fee: 994,
         applied_session_fee: 999,
       },
-      planSelectionChange: {
-        userId: original.user_id,
-        providerId: original.provider_id ?? '',
-        tariffPlanId: original.tariff_plan_id ?? '',
-        validFrom: original.session_timestamp,
-        priceSnapshot: { label: 'Should not replace history', kWhPrice: 99 },
-      },
+      mode: 'edit',
     });
 
     // Assert: no selection resolution or mutation changes the historical identity or pricing snapshot.
@@ -1623,7 +1557,7 @@ describe('sessionService', () => {
     expect(await sharedDb.sync_outbox.count()).toBe(1);
   });
 
-  it('rolls back the session, selection, and outbox when the composed session outbox write fails', async () => {
+  it('rolls back the session, selection, and outbox when the session outbox write fails', async () => {
     // Arrange: fail the session queue write after the selection mutation has been queued in the transaction.
     const session = buildSessionFixture({
       id: 'session-selection-outbox-rollback',
@@ -1636,16 +1570,7 @@ describe('sessionService', () => {
       .mockRejectedValueOnce(new Error('Session outbox failed'));
 
     // Act/Assert: transaction failure rolls back every related local write.
-    await expect(saveSessionWithPlanSelection({
-      session,
-      planSelectionChange: {
-        userId: session.user_id,
-        providerId: session.provider_id ?? '',
-        tariffPlanId: session.tariff_plan_id ?? '',
-        validFrom: utc('2026-06-15'),
-        priceSnapshot: { label: 'Captured', kWhPrice: 45 },
-      },
-    })).rejects.toThrow('Session outbox failed');
+    await expect(saveSession({ session, mode: 'new' })).rejects.toThrow('Session outbox failed');
     outboxSpy.mockRestore();
 
     expect(await sharedDb.sessions.get(session.id)).toBeUndefined();
@@ -1653,33 +1578,29 @@ describe('sessionService', () => {
     expect(await sharedDb.sync_outbox.count()).toBe(0);
   });
 
-  it('rejects a composed update whose candidate owner differs from the persisted session owner', async () => {
-    // Arrange: the immutable stored owner differs from the caller's candidate owner.
-    const existing = buildSessionFixture({
-      id: 'session-owner-boundary',
-      user_id: 'user-456',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'plan-1',
-    });
+  it.each(['plan', 'ad_hoc'] as const)('rejects a %s edit whose owner differs from the stored owner', async (kind) => {
+    // Arrange: the stored session belongs to another user than the edit claims.
+    const existing = kind === 'plan'
+      ? buildSessionFixture({
+        id: 'session-owner-boundary',
+        user_id: 'user-456',
+        provider_id: 'provider-1',
+        tariff_plan_id: 'plan-1',
+      })
+      : buildAdHocSessionFixture({ id: 'session-owner-boundary', user_id: 'user-456' });
     await sharedDb.sessions.add(existing);
 
-    // Act/Assert: selection work cannot be redirected across the persisted ownership boundary.
-    await expect(updateSessionWithPlanSelection({
+    // Act/Assert: the edit is refused and nothing is written.
+    await expect(saveSession({
       session: { ...existing, user_id: 'user-999', notes: 'Cross-owner candidate' },
-      planSelectionChange: {
-        userId: 'user-999',
-        providerId: 'provider-1',
-        tariffPlanId: 'plan-1',
-        validFrom: utc('2026-06-01'),
-        priceSnapshot: { label: 'Foreign owner', kWhPrice: 50 },
-      },
-    })).rejects.toThrow('Plan selection change must match the session');
+      mode: 'edit',
+    })).rejects.toThrow('Session belongs to another user');
     expect(await sharedDb.sessions.get(existing.id)).toEqual(existing);
     expect(await sharedDb.provider_plan_selections.count()).toBe(0);
     expect(await sharedDb.sync_outbox.count()).toBe(0);
   });
 
-  it('allows a coherent composed repricing update to move providers for the stored owner', async () => {
+  it('allows a repricing edit to move providers for the stored owner', async () => {
     // Arrange: the stored session belongs to the current owner and a second owned provider is available.
     const existing = buildSessionFixture({
       id: 'session-provider-reprice',
@@ -1699,8 +1620,8 @@ describe('sessionService', () => {
       updated_at: utc('2026-01-01'),
     });
 
-    // Act: submit a candidate and selection change that agree on the new provider and plan.
-    await updateSessionWithPlanSelection({
+    // Act: submit an edit priced with the new provider and plan.
+    await saveSession({
       session: {
         ...existing,
         provider_id: 'provider-2',
@@ -1709,13 +1630,7 @@ describe('sessionService', () => {
         price_snapshot: { label: 'Second provider plan', kWhPrice: 52, sessionFee: 0 },
         applied_price_per_kwh: 52,
       },
-      planSelectionChange: {
-        userId: existing.user_id,
-        providerId: 'provider-2',
-        tariffPlanId: 'plan-2',
-        validFrom: existing.session_timestamp,
-        priceSnapshot: { label: 'Second provider plan', kWhPrice: 52, sessionFee: 0 },
-      },
+      mode: 'edit',
     });
 
     // Assert: repricing moves the linkage while retaining the persisted owner and creating its selection.
@@ -1733,144 +1648,8 @@ describe('sessionService', () => {
     });
   });
 
-  it('rejects plan-selection saves whose ownership, provider, or tariff differs from the session', async () => {
-    // Arrange: each selection is internally referentially valid but belongs to a different session context.
-    const session = buildSessionFixture({
-      id: 'session-selection-mismatch-save',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'plan-1',
-    });
-    await sharedDb.providers.bulkAdd([
-      {
-        id: 'provider-2',
-        user_id: 'user-456',
-        name: 'Other provider',
-        created_at: utc('2026-01-01'),
-        updated_at: utc('2026-01-01'),
-      },
-      {
-        id: 'foreign-provider',
-        user_id: 'user-999',
-        name: 'Foreign provider',
-        created_at: utc('2026-01-01'),
-        updated_at: utc('2026-01-01'),
-      },
-    ]);
-    await sharedDb.charging_plans.bulkAdd([
-      { ...mockChargingPlan, id: 'plan-1', user_id: 'user-456', provider_id: 'provider-1' },
-      { ...mockChargingPlan, id: 'plan-2', user_id: 'user-456', provider_id: 'provider-2' },
-      { ...mockChargingPlan, id: 'foreign-plan', user_id: 'user-999', provider_id: 'foreign-provider' },
-    ]);
-    const invalidChanges = [
-      { userId: 'user-999', providerId: 'foreign-provider', tariffPlanId: 'foreign-plan' },
-      { userId: 'user-456', providerId: 'provider-2', tariffPlanId: 'plan-2' },
-      { userId: 'user-456', providerId: 'provider-1', tariffPlanId: 'plan-2' },
-    ];
-
-    // Act/Assert: a composed selection cannot independently change ownership, provider, or tariff.
-    for (const change of invalidChanges) {
-      await expect(saveSessionWithPlanSelection({
-        session,
-        planSelectionChange: {
-          ...change,
-          validFrom: utc('2026-06-01'),
-          priceSnapshot: { label: 'Selection', kWhPrice: 40, sessionFee: 0 },
-        },
-      })).rejects.toThrow('Plan selection change must match the session');
-
-      // Assert: a rejected composed save is fully atomic.
-      expect(await sharedDb.sessions.get(session.id)).toBeUndefined();
-      expect(await sharedDb.provider_plan_selections.count()).toBe(0);
-      expect(await sharedDb.sync_outbox.count()).toBe(0);
-    }
-  });
-
-  it('rolls back a plan-linked update when the session row is missing after selection writes', async () => {
-    // Arrange: build an update request whose session id is not present locally.
-    const session = buildSessionFixture({
-      id: 'session-selection-rollback',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'plan-1',
-      plan_selection_id: 'selection-new',
-      price_snapshot: { label: 'Provider Plan', kWhPrice: 40, sessionFee: 0 },
-    });
-    if (session.session_mode !== 'plan') {
-      throw new Error('Expected a plan session fixture');
-    }
-
-    // Act/Assert: no partial selection or session data survives the rejected transaction.
-    await expect(updateSessionWithPlanSelection({
-      session,
-      planSelectionChange: {
-        userId: session.user_id,
-        providerId: session.provider_id,
-        tariffPlanId: 'plan-1',
-        validFrom: new Date('2026-06-01T00:00:00.000Z'),
-        priceSnapshot: { label: 'Provider Plan', kWhPrice: 40, sessionFee: 0 },
-      },
-    })).rejects.toThrow('Session not found: session-selection-rollback');
-
-    expect(await sharedDb.sessions.get('session-selection-rollback')).toBeUndefined();
-    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
-    expect(await sharedDb.sync_outbox.count()).toBe(0);
-  });
-
-  it('rejects plan-selection updates whose ownership, provider, or tariff differs from the session', async () => {
-    // Arrange: preserve an existing plan session while composing invalid selection changes.
-    const existing = buildSessionFixture({
-      id: 'session-selection-mismatch-update',
-      provider_id: 'provider-1',
-      tariff_plan_id: 'plan-1',
-      notes: 'Original note',
-    });
-    await sharedDb.sessions.add(existing);
-    await sharedDb.providers.bulkAdd([
-      {
-        id: 'provider-2',
-        user_id: 'user-456',
-        name: 'Other provider',
-        created_at: utc('2026-01-01'),
-        updated_at: utc('2026-01-01'),
-      },
-      {
-        id: 'foreign-provider',
-        user_id: 'user-999',
-        name: 'Foreign provider',
-        created_at: utc('2026-01-01'),
-        updated_at: utc('2026-01-01'),
-      },
-    ]);
-    await sharedDb.charging_plans.bulkAdd([
-      { ...mockChargingPlan, id: 'plan-1', user_id: 'user-456', provider_id: 'provider-1' },
-      { ...mockChargingPlan, id: 'plan-2', user_id: 'user-456', provider_id: 'provider-2' },
-      { ...mockChargingPlan, id: 'foreign-plan', user_id: 'user-999', provider_id: 'foreign-provider' },
-    ]);
-    const invalidChanges = [
-      { userId: 'user-999', providerId: 'foreign-provider', tariffPlanId: 'foreign-plan' },
-      { userId: 'user-456', providerId: 'provider-2', tariffPlanId: 'plan-2' },
-      { userId: 'user-456', providerId: 'provider-1', tariffPlanId: 'plan-2' },
-    ];
-
-    // Act/Assert: updates cannot attach a selection from another session context.
-    for (const change of invalidChanges) {
-      await expect(updateSessionWithPlanSelection({
-        session: { ...existing, notes: 'Attempted change' },
-        planSelectionChange: {
-          ...change,
-          validFrom: utc('2026-06-01'),
-          priceSnapshot: { label: 'Selection', kWhPrice: 40, sessionFee: 0 },
-        },
-      })).rejects.toThrow('Plan selection change must match the session');
-
-      // Assert: no session, selection, or outbox mutation survives the rejection.
-      expect(await sharedDb.sessions.get(existing.id)).toEqual(existing);
-      expect(await sharedDb.provider_plan_selections.count()).toBe(0);
-      expect(await sharedDb.sync_outbox.count()).toBe(0);
-    }
-  });
-
   it('updates only an existing row and preserves stored immutable fields', async () => {
-    // Arrange: persist a row, then provide conflicting caller-owned fields.
+    // Arrange: persist a row, then provide conflicting lifecycle fields.
     const original = buildSessionFixture({
       id: 'session-edit-1',
       user_id: 'stored-user',
@@ -1890,15 +1669,17 @@ describe('sessionService', () => {
     await sharedDb.sessions.put(original);
 
     // Act: update mutable content.
-    await updateSession({
-      ...original,
-      user_id: 'caller-user',
-      created_at: new Date('2026-06-02T08:00:00.000Z'),
-      deleted_at: undefined,
-      notes: 'Edited',
+    await saveSession({
+      session: {
+        ...original,
+        created_at: new Date('2026-06-02T08:00:00.000Z'),
+        deleted_at: undefined,
+        notes: 'Edited',
+      },
+      mode: 'edit',
     });
 
-    // Assert: service-owned identity and lifecycle fields come from storage.
+    // Assert: lifecycle fields come from storage.
     expect(await sharedDb.sessions.get(original.id)).toEqual(expect.objectContaining({
       id: original.id,
       user_id: 'stored-user',
@@ -1914,18 +1695,19 @@ describe('sessionService', () => {
     const missing = buildSessionFixture({ id: 'missing-session' });
 
     // Act and Assert: edit cannot silently become an insert.
-    await expect(updateSession(missing)).rejects.toThrow('Session not found: missing-session');
+    await expect(saveSession({ session: missing, mode: 'edit' })).rejects.toThrow('Session not found: missing-session');
     expect(await sharedDb.sessions.get('missing-session')).toBeUndefined();
+    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
     expect(await sharedDb.sync_outbox.count()).toBe(0);
   })
 
   it('queues an UPDATE payload for the stored session id', async () => {
     // Arrange: seed directly so the assertion contains only the update outbox row.
-    const original = buildSessionFixture({ id: 'session-edit-outbox', total_cost: 1800 });
+    const original = buildSessionFixture({ id: 'session-edit-outbox' });
     await sharedDb.sessions.put(original);
 
     // Act: update the same logical row.
-    await updateSession({ ...original, total_cost: 2500, notes: 'Edited' });
+    await saveSession({ session: { ...original, kwh_billed: 50, total_cost: 2250, notes: 'Edited' }, mode: 'edit' });
 
     // Assert: one retryable UPDATE is queued with the committed payload.
     expect(await sharedDb.sync_outbox.toArray()).toEqual([
@@ -1935,7 +1717,7 @@ describe('sessionService', () => {
         retry_count: 0,
         payload: expect.objectContaining({
           id: 'session-edit-outbox',
-          total_cost: 2500,
+          total_cost: 2250,
           notes: 'Edited',
         }),
       }),
@@ -1950,7 +1732,7 @@ describe('sessionService', () => {
       .mockRejectedValueOnce(new Error('Outbox failed'));
 
     // Act and Assert: the transaction rejects and restores the original row.
-    await expect(updateSession({ ...original, notes: 'Edited' })).rejects.toThrow('Outbox failed');
+    await expect(saveSession({ session: { ...original, notes: 'Edited' }, mode: 'edit' })).rejects.toThrow('Outbox failed');
     expect(await sharedDb.sessions.get(original.id)).toEqual(original);
     outboxSpy.mockRestore();
   })

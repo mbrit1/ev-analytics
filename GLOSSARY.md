@@ -49,6 +49,10 @@ _Avoid_: Cancel, archive, deactivate
 To remove a tariff with all its versions, including past ones. Recorded charging sessions keep their prices.
 _Avoid_: Remove tariff
 
+**Tariff selection**:
+The tariff version used with a provider from a given date until the next selection. It is derived from charging sessions and is not a record of a subscription.
+_Avoid_: Plan selection, active plan, subscription
+
 ### Analytics
 
 **Observed session rate**:

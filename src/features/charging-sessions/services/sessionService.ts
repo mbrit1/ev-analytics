@@ -15,16 +15,12 @@ import { sortSessionsNewestFirst } from '../model/types';
 import {
   applyPlanSelectionForSession,
   assertOwnedProviderReference,
-  type SetActivePlanSelectionInput,
 } from '../../charging-plans';
 
-/**
- * Fully prepared session payload plus an optional plan-selection mutation that
- * must commit in the same local transaction.
- */
-export interface SessionPersistenceRequest {
+/** Fully priced session and whether saving it creates a session or edits a stored one. */
+export interface SaveSessionRequest {
   session: ChargingSession;
-  planSelectionChange?: SetActivePlanSelectionInput;
+  mode: 'new' | 'edit';
 }
 
 /**
@@ -399,48 +395,6 @@ export function prepareSessionEdit(
   };
 }
 
-async function persistSessionInsert(session: ChargingSession): Promise<void> {
-  if (session.session_mode === 'plan') {
-    await assertOwnedProviderReference(session.user_id, session.provider_id);
-  }
-  await assertAdHocSessionHasNoActiveSavedTariff(session);
-  await db.sessions.put(session);
-  await db.sync_outbox.add(createSyncOutboxEntry('sessions', 'INSERT', session, new Date()));
-}
-
-async function persistSessionUpdate(session: ChargingSession): Promise<void> {
-  const existing = await db.sessions.get(session.id);
-  if (!existing) {
-    throw new Error(`Session not found: ${session.id}`);
-  }
-
-  if (existing.session_mode !== session.session_mode) {
-    throw new Error('Pricing source cannot be changed while editing a session');
-  }
-
-  const updatedAt = new Date();
-  const updatedSession: ChargingSession = {
-    ...session,
-    id: existing.id,
-    user_id: existing.user_id,
-    created_at: existing.created_at,
-    deleted_at: existing.deleted_at,
-    updated_at: updatedAt,
-  };
-
-  if (updatedSession.session_mode === 'plan') {
-    await assertOwnedProviderReference(updatedSession.user_id, updatedSession.provider_id);
-  }
-
-  if (!hasUnchangedAdHocTariffIdentity(existing, updatedSession)) {
-    await assertAdHocSessionHasNoActiveSavedTariff(updatedSession);
-  }
-
-  await db.sessions.put(updatedSession);
-
-  await db.sync_outbox.add(createSyncOutboxEntry('sessions', 'UPDATE', updatedSession, updatedAt));
-}
-
 function preserveHistoricalPlanFacts(
   existing: Extract<ChargingSession, { session_mode: 'plan' }>,
   candidate: Extract<ChargingSession, { session_mode: 'plan' }>
@@ -468,29 +422,40 @@ function preserveHistoricalPlanFacts(
   };
 }
 
-function assertSelectionRequestMatchesSession(
-  selection: Pick<SetActivePlanSelectionInput, 'userId' | 'providerId' | 'tariffPlanId'>,
-  session: ChargingSession,
-  existing?: ChargingSession
-): void {
-  if (
-    session.session_mode !== 'plan'
-    || selection.userId !== session.user_id
-    || selection.providerId !== session.provider_id
-    || selection.tariffPlanId !== session.tariff_plan_id
-    || (existing != null && (
-      existing.session_mode !== 'plan'
-      || selection.userId !== existing.user_id
-    ))
-  ) {
-    throw new Error('Plan selection change must match the session');
+/**
+ * Returns the edited session with the identity and lifecycle fields of the
+ * stored row, which an edit must not change.
+ */
+function applyEditToStoredSession(existing: ChargingSession, session: ChargingSession): ChargingSession {
+  if (existing.session_mode !== session.session_mode) {
+    throw new Error('Pricing source cannot be changed while editing a session');
   }
+  if (session.user_id !== existing.user_id) {
+    throw new Error('Session belongs to another user');
+  }
+
+  return {
+    ...session,
+    created_at: existing.created_at,
+    deleted_at: existing.deleted_at,
+    updated_at: new Date(),
+  };
 }
 
-async function persistSessionRequest(
-  request: SessionPersistenceRequest,
-  mode: 'insert' | 'update'
-): Promise<void> {
+/**
+ * Saves a new or edited charging session and queues its upload.
+ *
+ * One local transaction covers the tariff selection, the session and the
+ * outbox entries, so a failed save writes nothing. An edit that keeps its
+ * pricing identity keeps its stored prices and selection. Otherwise the
+ * selection is worked out here, because another tab can change it after the
+ * form was filled in.
+ *
+ * @throws {AdHocTariffConflictError} When a saved tariff covers an ad-hoc session.
+ * @throws When an edited session is missing locally, belongs to another user or
+ * changes its pricing source, or when the provider is unavailable.
+ */
+export async function saveSession({ session: submitted, mode }: SaveSessionRequest): Promise<void> {
   await db.transaction(
     'rw',
     db.providers,
@@ -499,96 +464,40 @@ async function persistSessionRequest(
     db.provider_plan_selections,
     db.sync_outbox,
     async () => {
-      let session = request.session;
-      const existing = mode === 'update' ? await db.sessions.get(session.id) : undefined;
-      if (mode === 'update' && !existing) {
-        throw new Error(`Session not found: ${session.id}`);
+      const existing = mode === 'edit' ? await db.sessions.get(submitted.id) : undefined;
+      if (mode === 'edit' && !existing) {
+        throw new Error(`Session not found: ${submitted.id}`);
       }
 
-      if (request.planSelectionChange) {
-        assertSelectionRequestMatchesSession(request.planSelectionChange, session, existing);
-      }
+      let session = existing ? applyEditToStoredSession(existing, submitted) : submitted;
 
-      if (existing && session.session_mode === 'plan' && existing.session_mode === 'plan') {
-        if (session.user_id !== existing.user_id) {
-          throw new Error('Plan selection change must match the session');
-        }
-        if (!hasPlanPricingIdentityChanged(existing, session)) {
+      if (session.session_mode === 'plan') {
+        await assertOwnedProviderReference(session.user_id, session.provider_id);
+        if (existing?.session_mode === 'plan' && !hasPlanPricingIdentityChanged(existing, session)) {
           session = preserveHistoricalPlanFacts(existing, session);
+        } else {
+          const selection = await applyPlanSelectionForSession({
+            userId: session.user_id,
+            providerId: session.provider_id,
+            tariffPlanId: session.tariff_plan_id,
+            validFrom: session.session_timestamp,
+            priceSnapshot: session.price_snapshot,
+          });
+          session = { ...session, plan_selection_id: selection.id };
         }
+      } else if (!existing || !hasUnchangedAdHocTariffIdentity(existing, session)) {
+        await assertAdHocSessionHasNoActiveSavedTariff(session);
       }
 
-      const historicalPlanEdit = existing?.session_mode === 'plan'
-        && session.session_mode === 'plan'
-        && !hasPlanPricingIdentityChanged(existing, session);
-      if (session.session_mode === 'plan' && !historicalPlanEdit) {
-        const selectionInput = request.planSelectionChange ?? {
-          userId: existing?.user_id ?? session.user_id,
-          providerId: session.provider_id,
-          tariffPlanId: session.tariff_plan_id,
-          validFrom: session.session_timestamp,
-          priceSnapshot: session.price_snapshot,
-        };
-        assertSelectionRequestMatchesSession(selectionInput, session, existing);
-        const selection = await applyPlanSelectionForSession(selectionInput);
-        session = { ...session, plan_selection_id: selection.id };
-      } else if (request.planSelectionChange && session.session_mode !== 'plan') {
-        throw new Error('Plan selection changes require a plan session');
-      }
-
-      if (mode === 'insert') {
-        await persistSessionInsert(session);
-      } else {
-        await persistSessionUpdate(session);
-      }
+      await db.sessions.put(session);
+      await db.sync_outbox.add(createSyncOutboxEntry(
+        'sessions',
+        existing ? 'UPDATE' : 'INSERT',
+        session,
+        existing ? session.updated_at : new Date(),
+      ));
     }
   );
-}
-
-/**
- * Saves a charging session to the local database and creates a sync outbox entry.
- *
- * The transaction keeps the local write and pending sync request atomic: either
- * both are committed, or neither is. That prevents a saved session from being
- * stranded without a corresponding sync entry.
- *
- * @param session - Fully prepared charging session to save and sync.
- */
-export async function saveSession(session: ChargingSession): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sessions, db.sync_outbox, async () => {
-    await persistSessionInsert(session);
-  });
-}
-
-/**
- * Saves a session and its related plan-selection change inside one local
- * transaction so offline history and outbox state cannot diverge.
- */
-export async function saveSessionWithPlanSelection(request: SessionPersistenceRequest): Promise<void> {
-  await persistSessionRequest(request, 'insert');
-}
-
-/**
- * Updates an existing charging session and atomically queues remote sync.
- *
- * Service-owned identity and lifecycle fields are preserved from the stored
- * row so an edit cannot mutate creation metadata, ownership, or deletion
- * state.
- *
- * @param session - Fully prepared charging session to update locally and sync.
- */
-export async function updateSession(session: ChargingSession): Promise<void> {
-  await db.transaction('rw', db.providers, db.charging_plans, db.sessions, db.sync_outbox, async () => {
-    await persistSessionUpdate(session);
-  });
-}
-
-/**
- * Updates a stored session and any related plan-selection change atomically so
- * edit retries cannot leave cross-table local state out of sync.
- */
-export async function updateSessionWithPlanSelection(request: SessionPersistenceRequest): Promise<void> {
-  await persistSessionRequest(request, 'update');
 }
 
 /**

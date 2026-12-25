@@ -125,9 +125,6 @@ vi.mock('../features/charging-sessions', () => ({
   ChargingHistory: () => <div>Charging History</div>,
   SessionForm: () => <div>Session Form</div>,
   saveSession: vi.fn(),
-  saveSessionWithPlanSelection: vi.fn(),
-  updateSession: vi.fn(),
-  updateSessionWithPlanSelection: vi.fn(),
 }));
 vi.mock('../features/analytics', () => ({ AnalyticsPage: () => <div>Analytics</div> }));
 vi.mock('../shared/ui', () => ({
