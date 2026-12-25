@@ -284,7 +284,9 @@ work. Other terminal entries, including terminal sessions, stop the pass even
 when the entry itself is waiting. A new retryable failure also stops the pass
 and records the retry count, last attempt, next eligible attempt and last error.
 Backoff starts at one minute and caps at fifteen minutes. A future runtime
-trigger starts the next eligible pass. There is no dedicated retry timer.
+trigger or explicit request starts the next eligible pass. There is no dedicated
+retry timer. The [recovery banner](#upload-recovery-banner) has a timer that only
+refreshes its guidance.
 
 While a tariff version change waits for its retry, later version changes of the
 same provider wait too, across all of its tariffs. Otherwise the older change
@@ -306,6 +308,34 @@ ad-hoc save is rejected locally before it writes either a session or an outbox
 row; its billing-provider field receives the separate, field-specific guidance.
 Other blocking failures stop the current pass to avoid replaying dependent
 writes out of order.
+
+### Upload recovery banner
+
+The [banner](../src/app/UploadRecoveryBanner.tsx) explains unsent work on every
+authenticated page. Its facts come from the owner's outbox through
+`describeUploadRecovery` in the [sync engine](../src/features/offline-sync/services/syncEngine.ts),
+which follows the same dependency and terminal boundaries as replay. Sign-out
+guidance uses the same boundaries. Neither shows stored errors or queued values.
+
+- A first retryable failure stays quiet during its delay. When the delay ends,
+  the banner offers Retry sync if the device is online. While offline, only a
+  short note appears until an upload has failed at least twice.
+- After a second failure the banner shows the earliest permitted retry time.
+  Reaching that time updates the guidance but never starts a pass.
+- A retryable failure ends its pass, so later independent work may not have been
+  tried. Once an upload has failed at least twice, Retry sync is also offered
+  for that work while the failed upload keeps its delay.
+- Terminal failures and tariff overlaps appear at once, without a retry for the
+  affected entry. Typed provider conflicts keep their review. If the check for
+  ready work finds a missing receipt, the banner reports it as blocked.
+- An unreadable queue or unexpected ownership is reported as unknown. Check
+  again only rereads local state. A failed download is reported separately.
+
+Retry sync goes through `retryPendingUploads` in the
+[runtime](../src/features/offline-sync/services/syncRuntime.ts). It rechecks
+connectivity, Web Locks, the session, queue ownership and eligibility, then
+requests one ordinary pass. Requests during a running pass join a single rerun.
+A request alone never clears an entry.
 
 ### Sign-out isolation
 
