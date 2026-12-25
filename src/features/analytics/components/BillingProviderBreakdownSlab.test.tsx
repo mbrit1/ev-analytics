@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { createAnalyticsPeriod } from '../model/analyticsPeriods'
-import { calculateBillingProviderBreakdown } from '../model/billingProviderBreakdown'
+import { calculateBillingProviderBreakdown, type BillingProviderBreakdown, type ProviderRowBaseFee } from '../model/billingProviderBreakdown'
 import { groupBillingProviders } from '../model/billingProviderGrouping'
 import { BillingProviderBreakdownSlab } from './BillingProviderBreakdownSlab'
 import userEvent from '@testing-library/user-event'
@@ -30,6 +30,23 @@ describe('BillingProviderBreakdownSlab', () => {
       })
     }
     return calculateBillingProviderBreakdown(sessions, period)
+  }
+
+  function withBaseFees(breakdown: BillingProviderBreakdown, baseFees: Record<string, ProviderRowBaseFee>): BillingProviderBreakdown {
+    return {
+      ...breakdown,
+      groups: breakdown.groups.map((group) => (
+        baseFees[group.name] ? { ...group, baseFee: baseFees[group.name] } : group
+      )),
+    }
+  }
+
+  const overlap: ProviderRowBaseFee = {
+    status: 'unavailable',
+    problems: [{
+      reason: 'overlapping_paid_tariffs',
+      conflicts: [{ providerId: 'alpha', tariffNames: ['Power', 'Premium'], month: '2026-12' }],
+    }],
   }
 
   it('shows the period energy total and provider rows without duplicate spend or energy KPIs', () => {
@@ -88,11 +105,11 @@ describe('BillingProviderBreakdownSlab', () => {
     expect(sort.tagName).toBe('SELECT')
     expect(sort).toHaveValue('energy')
     expect(within(sort).getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'Most energy', 'Most spend', 'Lowest rate',
+      'Most energy', 'Most spend', 'Lowest price',
     ])
     expect(within(sort).getByRole('option', { name: 'Billed energy, highest first' })).toBeInTheDocument()
     expect(within(sort).getByRole('option', { name: 'Session spend, highest first' })).toBeInTheDocument()
-    expect(within(sort).getByRole('option', { name: 'Observed session rate, lowest first' })).toBeInTheDocument()
+    expect(within(sort).getByRole('option', { name: 'Price incl. base fee, lowest first' })).toBeInTheDocument()
     const assertOrder = (order: string[]) => {
       const rows = within(list).getAllByRole('listitem')
       rows.forEach((row, index) => expect(row).toHaveTextContent(order[index]))
@@ -139,14 +156,14 @@ describe('BillingProviderBreakdownSlab', () => {
 
     // Assert
     expect(screen.getByRole('combobox', { name: 'Sort providers' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Observed session rate, lowest first' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Price incl. base fee, lowest first' })).toBeInTheDocument()
     expect(screen.getAllByText('Observed session rate').length).toBeGreaterThan(0)
     const methodologyTrigger = screen.getByRole('button', { name: 'About billing providers' })
     expect(screen.queryByText(/Observed session rate is/)).not.toBeInTheDocument()
     await user.click(methodologyTrigger)
     const methodology = screen.getByRole('region', { name: 'About billing providers' })
-    expect(methodology).toHaveTextContent('Observed session rate is recorded session spend divided by billed energy')
-    expect(methodology).toHaveTextContent('Every session in the group needs a valid recorded cost and positive billed energy.')
+    expect(methodology).toHaveTextContent('Observed session rate is session spend divided by billed energy.')
+    expect(methodology).toHaveTextContent('Both prices describe past sessions and need a valid cost and billed energy for every session.')
     await user.keyboard('{Escape}')
     expect(screen.getByRole('list', { name: 'Provider totals' })).toHaveTextContent('3,25 €/kWh')
     expect(screen.getByRole('list', { name: 'Provider totals' })).toHaveTextContent('0,00 €/kWh')
@@ -250,7 +267,7 @@ describe('BillingProviderBreakdownSlab', () => {
     const sort = screen.getByRole('combobox', { name: 'Sort providers' })
     expect(within(sort).getByRole('option', { name: 'Billed energy, highest first' })).toHaveTextContent('Most energy')
     expect(within(sort).getByRole('option', { name: 'Session spend, highest first' })).toHaveTextContent('Most spend')
-    expect(within(sort).getByRole('option', { name: 'Observed session rate, lowest first' })).toHaveTextContent('Lowest rate')
+    expect(within(sort).getByRole('option', { name: 'Price incl. base fee, lowest first' })).toHaveTextContent('Lowest price')
   })
 
   it('labels the desktop provider columns and gives unavailable values context', () => {
@@ -285,9 +302,9 @@ describe('BillingProviderBreakdownSlab', () => {
 
     // Assert: The adaptive surface explains the historical formula and restores heading focus.
     const surface = screen.getByRole(surfaceRole, { name: 'About billing providers' })
-    expect(surface).toHaveTextContent('Observed session rate is recorded session spend divided by billed energy')
-    expect(surface).toHaveTextContent('It describes past sessions and excludes fixed subscription fees.')
-    expect(surface).toHaveTextContent('Every session in the group needs a valid recorded cost and positive billed energy.')
+    expect(surface).toHaveTextContent('Observed session rate is session spend divided by billed energy.')
+    expect(surface).toHaveTextContent('A calendar month counts in full, even while it is in progress.')
+    expect(surface).toHaveTextContent('Both prices describe past sessions and need a valid cost and billed energy for every session.')
     const close = within(surface).getByRole('button', { name: 'Close billing provider information' })
     if (layoutMode === 'sidebar') {
       expect(surface.querySelectorAll('p')).toHaveLength(1)
@@ -655,5 +672,140 @@ describe('BillingProviderBreakdownSlab', () => {
     expect(screen.queryByText(/\bkWh\b/)).not.toBeInTheDocument()
     expect(screen.getByText('Available for 0 of 2 sessions.')).toBeInTheDocument()
     expect(screen.getByText('No provider distribution is shown because no sessions have positive known billed energy.')).toBeInTheDocument()
+  })
+
+  it.each(['sidebar', 'bottom-dock'] as const)('shows a second price only for providers with a base fee in %s layout', (layoutMode) => {
+    // Arrange: Alpha has 2 kWh for 1,00 EUR and a fee of 2,00 EUR.
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta']), { Alpha: { status: 'ready', feeCents: 200 } })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode={layoutMode} />)
+
+    // Assert: The observed rate leads and the fee amount stays out of the row.
+    const [alpha, beta] = within(screen.getByRole('list', { name: 'Provider totals' })).getAllByRole('listitem')
+    expect(alpha).toHaveTextContent(/0,50 €\/kWh.*Price incl\. base fee 1,50 €\/kWh incl\. base fee/)
+    expect(alpha).not.toHaveTextContent('2,00 €')
+    expect(beta).not.toHaveTextContent('base fee')
+  })
+
+  it('shows the second price when both prices round to the same cent', () => {
+    // Arrange
+    const breakdown = withBaseFees(breakdownFor(['Alpha']), { Alpha: { status: 'ready', feeCents: 0 } })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} />)
+
+    // Assert
+    expect(screen.getAllByText('1,00 €/kWh', { exact: false }).length).toBeGreaterThan(1)
+    expect(screen.getByText('incl. base fee')).toBeVisible()
+  })
+
+  it.each(['sidebar', 'bottom-dock'] as const)('names the affected provider when its price is unavailable in %s layout', (layoutMode) => {
+    // Arrange
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta', 'Gamma']), {
+      Alpha: overlap,
+      Beta: { status: 'unavailable', problems: [{ reason: 'missing_tariff_history' }] },
+    })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode={layoutMode} />)
+
+    // Assert: Observed values stay visible and Gamma is unaffected.
+    const [alpha, , gamma] = within(screen.getByRole('list', { name: 'Provider totals' })).getAllByRole('listitem')
+    expect(alpha).toHaveTextContent(/0,33 €\/kWh.*Price incl\. base fee unavailable/)
+    expect(gamma).not.toHaveTextContent('unavailable')
+    expect(screen.getByText('Alpha: Tariff dates overlap for Power and Premium in December 2026.')).toBeVisible()
+    expect(screen.getByText('Beta: Tariff history for one or more sessions is incomplete.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /tariff/i })).not.toBeInTheDocument()
+  })
+
+  it('counts further overlaps of a provider instead of listing each month', () => {
+    // Arrange
+    const conflict = { providerId: 'alpha', tariffNames: ['Power', 'Premium'] as const, month: '2026-11' }
+    const breakdown = withBaseFees(breakdownFor(['Alpha']), {
+      Alpha: {
+        status: 'unavailable',
+        problems: [{ reason: 'overlapping_paid_tariffs', conflicts: [conflict, { ...conflict, month: '2026-12' }] }],
+      },
+    })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} />)
+
+    // Assert
+    expect(screen.getByText('Alpha: Tariff dates overlap for Power and Premium in November 2026 and 1 more.')).toBeVisible()
+  })
+
+  it('states unreadable tariff history once', () => {
+    // Arrange
+    const unreadable: ProviderRowBaseFee = { status: 'unavailable', problems: [{ reason: 'unreadable_tariff_history' }] }
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta']), { Alpha: unreadable, Beta: unreadable })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} />)
+
+    // Assert
+    expect(screen.getAllByText('Tariff history could not be read.')).toHaveLength(1)
+  })
+
+  it('shows only the unavailable rate when the observed session rate is unavailable', () => {
+    // Arrange: Alpha has a fee problem and a session without billed energy.
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta'], 'Alpha'), { Alpha: overlap })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode="bottom-dock" />)
+
+    // Assert
+    expect(screen.getByText('Rate unavailable')).toBeVisible()
+    expect(screen.queryByText(/incl\. base fee unavailable/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tariff dates overlap/)).not.toBeInTheDocument()
+  })
+
+  it.each(['sidebar', 'bottom-dock'] as const)('makes the price of Others unavailable and names the affected member in %s layout', async (layoutMode) => {
+    // Arrange: Zeta is hidden in both layouts.
+    const user = userEvent.setup()
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta']), {
+      Zeta: overlap, Eta: { status: 'ready', feeCents: 100 },
+    })
+
+    // Act
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode={layoutMode} />)
+    const others = screen.getByRole('button', { name: /other/i })
+
+    // Assert: The reason is visible before Others is opened.
+    expect(screen.getByText('Zeta: Tariff dates overlap for Power and Premium in December 2026.')).toBeVisible()
+    if (layoutMode === 'bottom-dock') {
+      expect(others).toHaveAccessibleDescription(/Observed session rate 0,50 €\/kWh.*Price incl\. base fee unavailable/)
+    } else {
+      expect(others.closest('li')).toHaveTextContent('Price incl. base fee unavailable')
+    }
+
+    // Act
+    await user.click(others)
+
+    // Assert: The other member keeps its price.
+    const members = within(screen.getByRole('list', { name: 'Other provider totals' })).getAllByRole('listitem')
+    expect(members.find((row) => row.textContent?.includes('Zeta'))).toHaveTextContent('Price incl. base fee unavailable')
+    expect(members.find((row) => row.textContent?.includes('Eta'))).toHaveTextContent('2,00 €/kWh')
+  })
+
+  it.each([
+    ['sidebar', 'region'],
+    ['bottom-dock', 'dialog'],
+  ] as const)('lists the fee of each provider in the information text in %s layout', async (layoutMode, surfaceRole) => {
+    // Arrange: Zeta is a member of Others.
+    const user = userEvent.setup()
+    const breakdown = withBaseFees(breakdownFor(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta']), {
+      Alpha: { status: 'ready', feeCents: 226 }, Zeta: { status: 'ready', feeCents: 1000 },
+    })
+    render(<BillingProviderBreakdownSlab breakdown={breakdown} isLoading={false} layoutMode={layoutMode} />)
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'About billing providers' }))
+
+    // Assert
+    const surface = within(screen.getByRole(surfaceRole, { name: 'About billing providers' }))
+    const fees = within(surface.getByRole('list', { name: 'Base fees counted in this period' }))
+    expect(fees.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Alpha: 2,26 €', 'Zeta: 10,00 €'])
   })
 })

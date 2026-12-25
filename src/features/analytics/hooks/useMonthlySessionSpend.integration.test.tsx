@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { db, type ChargingSession } from '../../../infra/db'
+import { db, type ChargingPlan, type ChargingSession } from '../../../infra/db'
 import { createAnalyticsPeriod, createPreviousAnalyticsPeriod } from '../model/analyticsPeriods'
 import { useMonthlySessionSpend } from './useMonthlySessionSpend'
 
@@ -38,14 +38,51 @@ function createSession(
   }
 }
 
+function createPlanSession(id: string, planId: string, sessionTimestamp: Date): ChargingSession {
+  return {
+    id,
+    user_id: 'analytics-owner',
+    session_mode: 'plan',
+    provider_id: 'ionity',
+    tariff_plan_id: planId,
+    pricing_context: 'standard',
+    session_timestamp: sessionTimestamp,
+    provider_name_snapshot: 'Ionity',
+    charging_type: 'DC',
+    kwh_billed: 40,
+    total_cost: 1560,
+    applied_session_fee: 0,
+    created_at: sessionTimestamp,
+    updated_at: sessionTimestamp,
+  }
+}
+
+function createPlan(id: string, overrides: Partial<ChargingPlan> = {}): ChargingPlan {
+  return {
+    id,
+    user_id: 'analytics-owner',
+    provider_id: 'ionity',
+    name: 'Power',
+    valid_from: new Date(Date.UTC(2026, 0, 1)),
+    valid_to: null,
+    monthly_base_fee: 1000,
+    session_fee: 0,
+    created_at: new Date(Date.UTC(2026, 0, 1)),
+    updated_at: new Date(Date.UTC(2026, 0, 1)),
+    ...overrides,
+  }
+}
+
 /** Verifies selected and previous period aggregation and reactivity from local Dexie data. */
 describe('selected-period summary local reactivity', () => {
   beforeEach(async () => {
     await db.sessions.clear()
+    await db.charging_plans.clear()
     await db.sync_outbox.clear()
   })
   afterEach(async () => {
     await db.sessions.clear()
+    await db.charging_plans.clear()
     await db.sync_outbox.clear()
   })
 
@@ -270,6 +307,34 @@ describe('selected-period summary local reactivity', () => {
     // Act: Soft-delete the moved row; the selected summary returns to its original value.
     await act(async () => { await db.sessions.update(context.id, { deleted_at: selectedTime }) })
     await waitFor(() => expect(result.current.result).toEqual(selectedSummary))
+  })
+
+  it('adds base fees from local tariff history, including unsynchronized sessions and deleted tariffs', async () => {
+    // Arrange: The tariff was deleted after it applied; no session exists in June yet.
+    const now = new Date(2026, 6, 1)
+    const period = createAnalyticsPeriod({ kind: 'month', month: { year: 2026, month: 5 } }, now)
+    const previousPeriod = createPreviousAnalyticsPeriod(period)
+    await db.charging_plans.add(createPlan('power', { deleted_at: now }))
+    const { result } = renderHook(() => useMonthlySessionSpend(period, previousPeriod))
+    await waitFor(() => expect(result.current.isProviderBreakdownLoading).toBe(false))
+    expect(result.current.providerBreakdown.groups).toEqual([])
+
+    // Act: Save a session locally that waits for upload.
+    const session = createPlanSession('pending-plan-session', 'power', new Date(2026, 5, 10, 12))
+    await act(async () => {
+      await db.transaction('rw', db.sessions, db.sync_outbox, async () => {
+        await db.sessions.add(session)
+        await db.sync_outbox.add({ table_name: 'sessions', action: 'INSERT', payload: session, timestamp: now })
+      })
+    })
+
+    // Assert: The fee counts, while the summary spend stays without it.
+    await waitFor(() => expect(result.current.isProviderBreakdownLoading).toBe(false))
+    await waitFor(() => expect(result.current.providerBreakdown.groups).toEqual([
+      expect.objectContaining({ name: 'Ionity', totalCostCents: 1560, baseFee: { status: 'ready', feeCents: 1000 } }),
+    ]))
+    expect(result.current.result.totalSessionSpendCents).toBe(1560)
+    expect(await db.sync_outbox.count()).toBe(1)
   })
 
 })

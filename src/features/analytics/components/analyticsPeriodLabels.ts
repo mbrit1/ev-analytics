@@ -1,3 +1,4 @@
+import { formatMonthLabel } from '../../../shared/lib'
 import type { AnalyticsPeriod } from '../model/analyticsPeriods'
 
 const formatDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -10,4 +11,10 @@ export function formatAnalyticsPeriodRange(period: Pick<AnalyticsPeriod, 'startU
     ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(period.startUtc)
     : formatDate.format(period.startUtc)
   return `${start} – ${formatDate.format(lastIncluded)}`
+}
+
+/** Formats the `YYYY-MM` month of a tariff conflict. */
+export function formatConflictMonth(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return formatMonthLabel(year, monthNumber - 1)
 }

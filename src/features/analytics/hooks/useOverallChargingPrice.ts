@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useChargingPlanHistory } from '../../charging-plans'
-import { useSessions, type ChargingSession } from '../../charging-sessions'
+import { useSessions } from '../../charging-sessions'
+import { getReferencedPlanIds } from '../model/baseFees'
 import {
   calculateOverallChargingPrice,
   type LocalDateKey,
@@ -12,20 +13,6 @@ export type OverallChargingPriceQueryState =
   | { status: 'loading' }
   | { status: 'error'; error: unknown }
   | { status: 'success'; result: OverallChargingPriceResult }
-
-function getReferencedPlanIds(sessions: readonly ChargingSession[]): string[] {
-  return [...new Set(sessions.flatMap((session) => {
-    if (
-      session.deleted_at
-      || session.session_mode === 'ad_hoc'
-      || !session.tariff_plan_id
-    ) {
-      return []
-    }
-
-    return [session.tariff_plan_id]
-  }))].sort()
-}
 
 /**
  * Combines live local sessions and scoped tariff history into Overall Price.

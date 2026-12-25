@@ -30,10 +30,12 @@ export interface AnalyticsInfoDisclosureProps {
   unmountFocusFallback?: RefObject<HTMLElement | null>
   /** Optional calculation detail below the disclosure heading. */
   additionalContent?: ReactNode
+  /** Optional figures below the explanation. */
+  figures?: ReactNode
 }
 
 /** Explains an Analytics calculation without leaving the current screen. */
-export function AnalyticsInfoDisclosure({ layoutMode, heading, explanation, closeLabel, dismissLabel, triggerKey, triggerText, unmountFocusFallback, additionalContent }: AnalyticsInfoDisclosureProps) {
+export function AnalyticsInfoDisclosure({ layoutMode, heading, explanation, closeLabel, dismissLabel, triggerKey, triggerText, unmountFocusFallback, additionalContent, figures }: AnalyticsInfoDisclosureProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [sidebarPosition, setSidebarPosition] = useState<SidebarPosition>({ left: 16, top: 16 })
   const disclosureId = useId()
@@ -259,6 +261,7 @@ export function AnalyticsInfoDisclosure({ layoutMode, heading, explanation, clos
       </div>
       {additionalContent}
       <p className="mt-2 text-slab-secondary">{explanation}</p>
+      {figures}
     </section>
   ) : (
     <div className="fixed inset-0 z-50 flex items-end justify-center">
@@ -288,6 +291,7 @@ export function AnalyticsInfoDisclosure({ layoutMode, heading, explanation, clos
         </div>
         {additionalContent}
         <p className="mt-3 text-slab-secondary">{explanation}</p>
+        {figures}
       </section>
     </div>
   )

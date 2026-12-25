@@ -569,8 +569,8 @@ blank snapshots appear as Unknown provider. The newest snapshot supplies display
 spelling, with the lexically greater session ID breaking equal-timestamp ties.
 Groups default to known billed kWh descending, then normalized name.
 
-The slab shows recorded session spend and provider-billed energy, excluding
-subscription fees. Valid positive energy is summed even with partial coverage;
+The slab shows recorded session spend and provider-billed energy, both without
+base fees. Valid positive energy is summed even with partial coverage;
 measured and total session counts disclose gaps, and partial totals are labelled
 “Known billed energy.” No valid energy is unavailable, not zero; the slab explains
 why no provider distribution is shown. Invalid cost makes the affected group and
@@ -579,7 +579,7 @@ free sessions remain valid zero spend. Observed session rates divide recorded
 session spending by valid billed kWh only when every included session has a
 valid cost and positive billed energy. Incomplete costs or energy make the rate
 unavailable; complete free sessions produce a valid zero rate. These observed
-rates exclude subscription fees and do not predict future tariff prices. The heading information control explains this methodology in the established desktop popover or mobile sheet; active coverage and data-quality warnings remain directly visible.
+rates exclude base fees and do not predict future tariff prices. The heading information control explains this methodology in the established desktop popover or mobile sheet; active coverage and data-quality warnings remain directly visible.
 Others pools member costs and energy before division and applies the same
 complete-coverage rule, rather than averaging member rates. Loading, query
 errors and empty periods have distinct states.
@@ -587,7 +587,8 @@ errors and empty periods have distinct states.
 At bottom-dock widths, show up to four named providers and add Others at five
 or more. At sidebar widths, show up to five named providers and add Others at
 six or more. A labelled native selector sorts by billed energy descending
-(default), session spend descending, or observed session rate ascending.
+(default), session spend descending, or price including the base fee ascending.
+For a provider without a base fee that price is the observed session rate.
 Unavailable values follow valid values, with normalized names breaking ties.
 Named and hidden membership stays based on billed energy; sorting applies
 within each set, with Others last. The UI explains this restriction so a
@@ -604,6 +605,35 @@ columns when the card is at least 34rem wide inside its padding; narrower cards,
 including those with enlarged text, stack the values below the name. Mobile stacks rate beneath spending and energy beneath the provider name,
 including in the Others sheet. Sorting alone does not close Others; a layout
 or membership change does. The slab is an Analytics-local pattern.
+
+A provider with a base fee in the selected period also shows a second price,
+labelled “incl. base fee”, below the observed session rate. It is session spend
+plus base fees divided by billed energy.
+[`addProviderBaseFees`](../src/features/analytics/model/providerBaseFees.ts)
+adds the fees to the rows, using the fee rules it shares with Overall Price
+([ADR 008](./adr/008-overall-price-fixed-cost-authority.md)):
+
+- A calendar month counts in full, also while it is in progress. Rolling ranges
+  count only their own days, and a tariff version counts only for the days on
+  which it applied.
+- A tariff's fee counts in each calendar month with at least one session on it.
+  Every session of a month that the period touches is considered, including
+  those outside the period.
+- Fees belong to the saved provider and are rounded once per provider. If a
+  provider has several recorded names, its newest tariff session in the period
+  decides which row gets the fees. A row with only ad-hoc sessions gets none.
+- Others adds up energy, session costs and fees before dividing.
+- Overlapping paid tariffs on counted days, or a missing tariff version in a
+  month the period touches, make the second price unavailable for that provider
+  and for Others if it is a member. Unreadable tariff history affects every
+  provider with a tariff session. The slab states the reason above the list, and
+  observed values stay visible. If the observed session rate is unavailable, the
+  row shows no second price.
+
+The heading information control lists the fee counted for each provider. The slab
+stays in its loading state until sessions and tariff history are both ready; the
+Charging Summary does not wait for tariff history. Session spend and the Summary
+never include base fees.
 
 ### Lifetime Overall Price
 

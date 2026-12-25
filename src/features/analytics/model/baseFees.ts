@@ -38,13 +38,19 @@ export interface TariffConflict {
   month: LocalMonthKey
 }
 
+/** Calendar days whose share of a monthly fee counts. */
+export interface CountedDays {
+  /** First calendar day that counts, as UTC midnight. Omitted for a lifetime total. */
+  countedFrom?: Date
+  /** First calendar day that no longer counts, as UTC midnight. */
+  countedUntil: Date
+}
+
 /** Pure input for the base fee calculation. */
-export interface ProviderBaseFeesInput {
+export interface ProviderBaseFeesInput extends CountedDays {
   /** Sessions that qualify tariff months. The caller excludes deleted ones. */
   activeSessions: readonly ChargingSession[]
   chargingPlanVersions: readonly ChargingPlan[]
-  /** First calendar day that no longer counts, as UTC midnight. */
-  countedUntil: Date
 }
 
 /** Unrounded base fees of one saved provider, or why they are unknown. */
@@ -107,6 +113,21 @@ function isPlanSession(
   return session.session_mode === 'plan'
 }
 
+/** Lists the tariff versions whose history the fees of these sessions need. */
+export function getReferencedPlanIds(sessions: readonly ChargingSession[]): string[] {
+  return [...new Set(sessions.flatMap((session) => {
+    if (
+      session.deleted_at
+      || session.session_mode === 'ad_hoc'
+      || !session.tariff_plan_id
+    ) {
+      return []
+    }
+
+    return [session.tariff_plan_id]
+  }))].sort()
+}
+
 function addQualifiedMonth(
   qualifiedMonths: Map<string, Set<LocalMonthKey>>,
   logicalTariffKey: string,
@@ -124,13 +145,17 @@ function addQualifiedMonth(
 function getActiveInterval(
   plan: ChargingPlan,
   month: LocalMonthKey,
-  countedUntil: Date,
+  { countedFrom, countedUntil }: CountedDays,
 ): ActiveInterval | null {
   const period = parseLocalMonthKey(month)
   const horizon = new Date(Math.min(period.end.getTime(), countedUntil.getTime()))
   const planStart = toUtcCalendarDate(plan.valid_from)
   const planEnd = plan.valid_to ? toUtcCalendarDate(plan.valid_to) : horizon
-  const intersectionStart = Math.max(period.start.getTime(), planStart.getTime())
+  const intersectionStart = Math.max(
+    period.start.getTime(),
+    planStart.getTime(),
+    countedFrom?.getTime() ?? -Infinity,
+  )
   const intersectionEnd = Math.min(horizon.getTime(), planEnd.getTime())
 
   if (intersectionEnd <= intersectionStart) {
@@ -186,9 +211,9 @@ function addVersionContribution(
   total: RationalCents,
   plan: ChargingPlan,
   month: LocalMonthKey,
-  countedUntil: Date,
+  countedDays: CountedDays,
 ): RationalCents {
-  const interval = getActiveInterval(plan, month, countedUntil)
+  const interval = getActiveInterval(plan, month, countedDays)
   if (!interval || plan.monthly_base_fee === 0) {
     return total
   }
@@ -257,14 +282,14 @@ function haveOverlappingPaidIntervals(
   left: LogicalTariffTimeline,
   right: LogicalTariffTimeline,
   month: LocalMonthKey,
-  countedUntil: Date,
+  countedDays: CountedDays,
 ): boolean {
   for (const leftVersion of left.versions) {
     if (leftVersion.monthly_base_fee <= 0) {
       continue
     }
 
-    const leftInterval = getActiveInterval(leftVersion, month, countedUntil)
+    const leftInterval = getActiveInterval(leftVersion, month, countedDays)
     if (!leftInterval) {
       continue
     }
@@ -274,7 +299,7 @@ function haveOverlappingPaidIntervals(
         continue
       }
 
-      const rightInterval = getActiveInterval(rightVersion, month, countedUntil)
+      const rightInterval = getActiveInterval(rightVersion, month, countedDays)
       if (
         rightInterval
         && Math.max(leftInterval.start, rightInterval.start)
@@ -292,7 +317,7 @@ function findTariffConflicts(
   providerId: string,
   qualifiedMonths: ReadonlyMap<string, ReadonlySet<LocalMonthKey>>,
   timelines: ReadonlyMap<string, LogicalTariffTimeline>,
-  countedUntil: Date,
+  countedDays: CountedDays,
 ): TariffConflict[] {
   const allMonths = new Set<LocalMonthKey>()
   for (const months of qualifiedMonths.values()) {
@@ -317,7 +342,7 @@ function findTariffConflicts(
       ) {
         const left = qualifyingTimelines[leftIndex]
         const right = qualifyingTimelines[rightIndex]
-        if (haveOverlappingPaidIntervals(left, right, month, countedUntil)) {
+        if (haveOverlappingPaidIntervals(left, right, month, countedDays)) {
           conflicts.push({
             providerId,
             tariffNames: [left.displayName, right.displayName],
@@ -334,7 +359,7 @@ function findTariffConflicts(
 function sumBaseFees(
   qualifiedMonths: ReadonlyMap<string, ReadonlySet<LocalMonthKey>>,
   timelines: ReadonlyMap<string, LogicalTariffTimeline>,
-  countedUntil: Date,
+  countedDays: CountedDays,
 ): RationalCents {
   let total = ZERO_CENTS
 
@@ -342,7 +367,7 @@ function sumBaseFees(
     const versions = timelines.get(logicalTariffKey)?.versions ?? []
     for (const month of months) {
       for (const version of versions) {
-        total = addVersionContribution(total, version, month, countedUntil)
+        total = addVersionContribution(total, version, month, countedDays)
       }
     }
   }
@@ -354,8 +379,8 @@ function sumBaseFees(
  * Calculates the base fees of every saved provider used by a plan session.
  *
  * A tariff's fee counts in each local calendar month with at least one
- * session on it, prorated by the days its versions were active before
- * `countedUntil`. Providers without a plan session have no entry. A problem
+ * session on it, prorated by the counted days on which its versions were
+ * active. Providers without a plan session have no entry. A problem
  * affects only its own provider; missing history takes precedence over
  * overlaps because the overlap check would be incomplete.
  */
@@ -407,7 +432,7 @@ export function calculateProviderBaseFees(
       providerId,
       qualifiedMonths,
       timelines,
-      input.countedUntil,
+      input,
     )
     baseFees.set(providerId, firstConflict
       ? {
@@ -416,7 +441,7 @@ export function calculateProviderBaseFees(
         }
       : {
           status: 'ready',
-          feeCents: sumBaseFees(qualifiedMonths, timelines, input.countedUntil),
+          feeCents: sumBaseFees(qualifiedMonths, timelines, input),
         })
   }
 

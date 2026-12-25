@@ -149,7 +149,7 @@ separate columns on desktop. Use the shared slab text role for secondary labels.
 Billing providers has a local exception for enlarged text (issue #356). Switch
 the sidebar columns on the card's own width (34rem inside its padding), not the
 viewport. Below it, stack spend and rate under the name and energy. Use the short
-sort labels (Most energy, Most spend, Lowest rate) at all widths, with the full
+sort labels (Most energy, Most spend, Lowest price) at all widths, with the full
 wording as accessible names, because a native select cannot wrap its label.
 
 At bottom-dock widths, the full Others row opens the **Other billing providers**
@@ -199,14 +199,14 @@ Observed session rate column. Keep desktop numeric columns aligned across
 named, Others and expanded member rows. Indent member names only, keep recorded
 spending prominent, and make rates readable with tabular numerals. Use the
 heading information action and its desktop popover or mobile sheet to explain
-the recorded-spend/billed-energy formula, subscription exclusion, retrospective
+the recorded-spend/billed-energy formula, base fee rules, retrospective
 scope, and incomplete-coverage unavailability. Keep active data-quality warnings
 and measured/total coverage directly visible. Distinguish a valid free rate
 from an unavailable rate and expose the coverage reason accessibly.
 
 Use a labelled native Sort providers selector in the header with responsive
 wrapping, a 44px target, and visible focus. Default to energy descending and
-offer spend descending and observed rate ascending, with unavailable values
+offer spend descending and price including the base fee ascending, with unavailable values
 last and normalized-name ties. Preserve energy-based named and hidden membership,
 sort within each set, and pin Others last. When Others exists, explain the
 grouping beside the selector on desktop. Match the collapsed bar order to the
@@ -227,6 +227,19 @@ distribution and first rows closer to the heading in the bottom-dock layout.
 When Others exists, show a short cue about energy-selected providers and the
 remaining group. The mobile information sheet explains that sorting reorders the
 same groups. Keep active validity warnings and measurement coverage in the slab.
+
+Issue #407 adds a second price as an Analytics-local exception. For a provider
+with a base fee, show the price including that fee on a smaller secondary line
+directly below the observed session rate, which stays the leading price. Put the
+label “incl. base fee” after the value, and let value and label wrap as whole
+chunks instead of widening the column. On mobile, keep a small gap before session
+spend, because spend does not include the fee. On desktop both prices share the
+Observed session rate column, and rows with two prices align on the first text
+baseline. Named rows, Others and its members follow the same pattern. Rows
+without a base fee do not change. When the second price is unavailable, say so in
+the row and name the provider and the reason beside the other data warnings, so
+that a reason for a member of Others is visible without opening it. List the fee
+amounts in the information text, not in the rows.
 
 ### Lifetime Overall Price on mobile
 
