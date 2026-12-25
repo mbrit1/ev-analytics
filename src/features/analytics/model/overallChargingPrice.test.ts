@@ -736,6 +736,44 @@ describe('calculateOverallChargingPrice', () => {
     })
   })
 
+  it('reports a paid overlap that starts later in the current month', () => {
+    // Arrange: A free tariff gets a fee from 20 July, while another paid tariff runs.
+    const paid = buildPlan({ id: 'paid', name: 'Alpha', monthly_base_fee: 3100 })
+    const free = buildPlan({
+      id: 'free',
+      name: 'Beta',
+      valid_to: utcDate('2026-07-20'),
+    })
+    const scheduledFee = buildPlan({
+      id: 'scheduled-fee',
+      name: 'Beta',
+      valid_from: utcDate('2026-07-20'),
+      monthly_base_fee: 3100,
+    })
+    const sessions = [
+      buildSession({
+        id: 'paid-session',
+        session_timestamp: new Date(2026, 6, 5, 12),
+        tariff_plan_id: paid.id,
+      }),
+      buildSession({
+        id: 'free-session',
+        session_timestamp: new Date(2026, 6, 6, 12),
+        tariff_plan_id: free.id,
+      }),
+    ]
+
+    // Act: Calculate before the overlap starts.
+    const result = calculateOverallChargingPrice({
+      sessions,
+      chargingPlanVersions: [paid, free, scheduledFee],
+      asOfLocalDate: '2026-07-10',
+    })
+
+    // Assert: The whole month is counted, so its conflict is already relevant.
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'overlapping_paid_tariffs' })
+  })
+
   it('does not flag an overlap when either qualifying tariff has no fixed fee', () => {
     // Arrange: A free tariff overlaps a paid tariff from the same provider.
     const free = buildPlan({
