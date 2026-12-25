@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { db, type SyncOutbox } from '../../../infra/db';
 import {
   getSyncRuntimeHydrationSnapshot,
   subscribeSyncRuntimeHydration
 } from '../services/syncRuntime';
 import type { SyncRuntimeHydrationSnapshot } from '../model/types';
+import { describeUploadRecovery, type UploadRecovery } from '../services/syncEngine';
 import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 
 /** The concise sync condition rendered by application-level status UI. */
@@ -42,10 +43,14 @@ export interface SyncStatus {
   oldestPendingAt?: Date;
   /** Whether the outbox has a currently actionable item with a recorded sync error. */
   hasBlockingSyncError: boolean;
-  /** Whether the blocking error will retry automatically or is terminal. */
+  /** Whether the blocking error is retryable or is terminal. */
   blockingErrorKind?: SyncBlockingErrorKind;
-  /** Human-readable last error for the oldest actionable blocking outbox item. */
-  blockingErrorMessage?: string;
+  /** Safe recovery facts, or an explicit unknown when the queue cannot be verified. */
+  recovery?: UploadRecovery | 'unknown';
+  /** Reread local state without requesting a sync pass. */
+  recheck?: () => void;
+  /** A previous uncertain observation is being checked again. */
+  isRechecking?: boolean;
   /** Stable local identity of the oldest actionable blocking outbox item. */
   blockingOutboxId?: number;
   /** Durable typed reason when the blocking item is eligible for provider recovery. */
@@ -54,7 +59,7 @@ export interface SyncStatus {
   blockingProviderId?: string;
   /** Retry count for the oldest actionable blocking outbox item. */
   retryCount?: number;
-  /** Next scheduled retry for the oldest actionable blocking outbox item. */
+  /** Earliest permitted retry for the oldest actionable blocking outbox item. */
   nextRetryAt?: Date;
   /** Per-table state of the latest authenticated remote hydration pass. */
   hydration: SyncRuntimeHydrationSnapshot;
@@ -79,9 +84,33 @@ const emptyPendingByTable: PendingSyncByTable = {
  * Reads the local sync outbox and returns normalized pending sync status.
  */
 export function useSyncStatus(userId: string | undefined): SyncStatus {
-  const queue = useLiveQuery(() => db.sync_outbox.toArray(), []);
-  // Filter the current value at render time, even while the old runtime drains.
-  const outboxItems = queue?.filter(item => item.table_name !== 'sessions' || item.payload.user_id === userId);
+  const [revision, setRevision] = useState(0);
+  const recheck = () => setRevision(value => value + 1);
+  const result = useLiveQuery(async () => {
+    try {
+      const rows = await db.sync_outbox.toArray();
+      if (rows.some(row => row.payload?.user_id !== userId)) {
+        return { userId, revision, recovery: 'unknown' as const };
+      }
+      return { userId, revision, rows, recovery: await describeUploadRecovery(rows) };
+    } catch {
+      return { userId, revision, recovery: 'unknown' as const };
+    }
+  }, [userId, revision]);
+  // Dexie can retain the previous result across a change of account.
+  const current = result?.userId === userId ? result : undefined;
+  const outboxItems = current?.rows;
+  const recovery = current?.recovery;
+  const deadline = recovery && recovery !== 'unknown'
+    ? Math.min(recovery.firstDelayUntil ?? Infinity, recovery.delayedUntil ?? Infinity)
+    : Infinity;
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    // Refresh the presentation only. A deadline must never request replay.
+    const timer = window.setTimeout(recheck, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [deadline, current?.revision]);
+
   const getSnapshot = () => getSyncRuntimeHydrationSnapshot(userId);
   const hydration = useSyncExternalStore(subscribeSyncRuntimeHydration, getSnapshot, getSnapshot);
   const hasHydrationFailure = Object.values(hydration).some((table) => table.status === 'failed');
@@ -96,7 +125,9 @@ export function useSyncStatus(userId: string | undefined): SyncStatus {
       pendingByTable: emptyPendingByTable,
       hasBlockingSyncError: false,
       blockingErrorKind: undefined,
-      blockingErrorMessage: undefined,
+      recovery,
+      recheck,
+      isRechecking: recovery === 'unknown' && current?.revision !== revision,
       blockingOutboxId: undefined,
       blockingFailureKind: undefined,
       blockingProviderId: undefined,
@@ -105,8 +136,8 @@ export function useSyncStatus(userId: string | undefined): SyncStatus {
       hydration,
       hasHydrationFailure,
       isHydrating,
-      displayState: hasHydrationFailure ? 'sync-issue' : 'syncing',
-      isLoading: true
+      displayState: recovery === 'unknown' || hasHydrationFailure ? 'sync-issue' : 'syncing',
+      isLoading: !current
     };
   }
 
@@ -166,7 +197,8 @@ export function useSyncStatus(userId: string | undefined): SyncStatus {
     oldestPendingAt,
     hasBlockingSyncError,
     blockingErrorKind: blockingItem?.blockingErrorKind,
-    blockingErrorMessage: blockingItem?.last_error,
+    recovery,
+    recheck,
     blockingOutboxId: blockingItem?.id,
     blockingFailureKind: typedProviderConflict ? 'provider-name-conflict' : undefined,
     blockingProviderId: typedProviderConflict?.payload.id,

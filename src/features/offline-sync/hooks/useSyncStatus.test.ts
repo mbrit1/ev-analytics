@@ -18,6 +18,8 @@ let hydrationSnapshot: SyncRuntimeHydrationSnapshot = {
 };
 const hydrationListeners = new Set<() => void>();
 
+vi.mock('../../../infra/supabase', () => ({ supabase: {} }));
+
 vi.mock('../services/syncRuntime', () => ({
   getSyncRuntimeHydrationSnapshot: () => hydrationSnapshot,
   subscribeSyncRuntimeHydration: (listener: () => void) => {
@@ -121,7 +123,7 @@ describe('useSyncStatus', () => {
       oldestPendingAt: undefined,
       hasBlockingSyncError: false,
       blockingErrorKind: undefined,
-      blockingErrorMessage: undefined,
+      recheck: expect.any(Function),
       blockingOutboxId: undefined,
       blockingFailureKind: undefined,
       blockingProviderId: undefined,
@@ -255,7 +257,7 @@ describe('useSyncStatus', () => {
 
     // Assert
     expect(result.current.hasBlockingSyncError).toBe(true);
-    expect(result.current.blockingErrorMessage).toBe('Oldest actionable sync error');
+    expect(result.current).not.toHaveProperty('blockingErrorMessage');
     expect(result.current.blockingErrorKind).toBe('retryable');
     const syncStatus = result.current as ProviderConflictSyncStatus;
     expect(syncStatus.blockingOutboxId).toBe(oldestActionableOutboxId);
@@ -286,9 +288,7 @@ describe('useSyncStatus', () => {
     // Assert: Generic terminal state remains blocking without provider-conflict recovery metadata.
     expect(result.current.hasBlockingSyncError).toBe(true);
     expect(result.current.blockingErrorKind).toBe('terminal');
-    expect(result.current.blockingErrorMessage).toBe(
-      'Provider name already exists remotely (active, case-insensitive)'
-    );
+    expect(result.current).not.toHaveProperty('blockingErrorMessage');
     const syncStatus = result.current as ProviderConflictSyncStatus;
     expect(syncStatus.blockingOutboxId).toBe(genericTerminalOutboxId);
     expect(syncStatus.blockingFailureKind).toBeUndefined();
@@ -351,6 +351,7 @@ describe('useSyncStatus', () => {
       payload: buildChargingSession({ id: 'session-oldest-terminal' }),
       timestamp: new Date('2026-05-21T08:00:00.000Z'),
       retry_count: 1,
+      last_attempt_at: new Date('2026-05-21T08:01:00.000Z'),
       last_error: 'Oldest generic terminal failure'
     });
     await db.sync_outbox.add({
@@ -376,7 +377,8 @@ describe('useSyncStatus', () => {
     expect(syncStatus.blockingFailureKind).toBeUndefined();
     expect(syncStatus.blockingProviderId).toBeUndefined();
     expect(result.current.blockingErrorKind).toBe('terminal');
-    expect(result.current.blockingErrorMessage).toBe('Oldest generic terminal failure');
+    expect(result.current.recovery).toMatchObject({ blocked: true, provider: { stagedProviderId: 'provider-newer-staged-conflict' } });
+    expect(result.current).not.toHaveProperty('blockingErrorMessage');
   });
 
   it('does not surface blocking error for first-failure rows', async () => {
@@ -410,7 +412,7 @@ describe('useSyncStatus', () => {
 
     // Assert
     expect(result.current.hasBlockingSyncError).toBe(false);
-    expect(result.current.blockingErrorMessage).toBeUndefined();
+    expect(result.current).not.toHaveProperty('blockingErrorMessage');
     expect(result.current.retryCount).toBeUndefined();
     expect(result.current.nextRetryAt).toBeUndefined();
   });
@@ -435,7 +437,7 @@ describe('useSyncStatus', () => {
 
     // Assert
     expect(result.current.hasBlockingSyncError).toBe(false);
-    expect(result.current.blockingErrorMessage).toBeUndefined();
+    expect(result.current).not.toHaveProperty('blockingErrorMessage');
     expect(result.current.retryCount).toBeUndefined();
     expect(result.current.nextRetryAt).toBeUndefined();
   });

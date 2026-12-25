@@ -1,5 +1,6 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { UploadRecoveryBanner } from './UploadRecoveryBanner'
 import { SignOutDialog } from './SignOutDialog'
 import { useSignOutFlow } from './useSignOutFlow'
 import { useAuth, LoginForm } from '../features/auth'
@@ -430,12 +431,6 @@ function App() {
       : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
 
-  const blockingSyncRetryText = syncStatus.nextRetryAt != null
-    ? syncStatus.nextRetryAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
-    : null;
-  const canResolveProviderConflict = syncStatus.blockingFailureKind === 'provider-name-conflict'
-    && syncStatus.blockingOutboxId != null
-    && syncStatus.blockingProviderId != null
   const mobileMainPaddingClass = 'pb-[var(--mobile-content-clearance-dock-only)]'
 
   if (loading) {
@@ -480,7 +475,7 @@ function App() {
                 <span className="min-w-0 font-bold leading-tight tracking-tight text-primary [overflow-wrap:anywhere]">EV Analytics</span>
               </div>
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-[12px]">
-                <SyncStatusIndicator userId={userId} />
+                <SyncStatusIndicator displayState={syncStatus.displayState} />
                 <button
                   data-sign-out
                   onClick={event => void logout.begin(event.currentTarget)}
@@ -496,7 +491,7 @@ function App() {
           {/* Desktop Header (Only Logout button, right aligned) */}
           <header className="hidden md:flex bg-surface/80 backdrop-blur-md sticky top-0 z-10 border-b border-secondary/10">
              <div className="flex-1 px-8 min-h-16 py-2 flex flex-wrap items-center justify-end gap-4">
-                <SyncStatusIndicator userId={userId} />
+                <SyncStatusIndicator displayState={syncStatus.displayState} />
                 <button
                   data-sign-out
                   onClick={event => void logout.begin(event.currentTarget)}
@@ -511,6 +506,7 @@ function App() {
 
           {/* Main Content */}
           <main
+            tabIndex={-1}
             className={`flex-1 w-full p-4 md:p-8 ${mobileMainPaddingClass} md:pb-8`}
           >
             <div
@@ -523,38 +519,12 @@ function App() {
                   Sign-out failed. Please try again.
                 </div>
               )}
-              {!syncStatus.isLoading && syncStatus.hasBlockingSyncError && (
-                <div role="alert" className="mb-4 p-3 text-sm text-red-500 bg-red-500/10 rounded-lg">
-                  <p className="font-semibold">
-                    {syncStatus.blockingErrorKind === 'terminal' ? 'Sync paused' : 'Sync issue'}
-                  </p>
-                  <p>{syncStatus.blockingErrorMessage || 'A sync error occurred.'}</p>
-                  {syncStatus.blockingErrorKind === 'terminal' ? (
-                    <>
-                      <p>Data is saved locally. Resolve this conflict before sync can continue.</p>
-                      {canResolveProviderConflict && (
-                        <button
-                          type="button"
-                          onClick={() => providerConflictRecovery.open({
-                            terminalOutboxId: syncStatus.blockingOutboxId!,
-                            stagedProviderId: syncStatus.blockingProviderId!,
-                          })}
-                          className="mt-3 min-h-[44px] rounded-xl bg-accent px-4 py-2 font-bold text-white"
-                        >
-                          Resolve provider conflict
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <p>Data is saved locally and will retry automatically.</p>
-                      {blockingSyncRetryText && (
-                        <p>Next retry after {blockingSyncRetryText}.</p>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
+              <UploadRecoveryBanner
+                key={user.id}
+                userId={user.id}
+                status={syncStatus}
+                openReview={providerConflictRecovery.open}
+              />
               {activeTab === 'analytics' ? (
                 <AnalyticsPage
                   onAddSession={handleAddSessionFromAnalytics}
