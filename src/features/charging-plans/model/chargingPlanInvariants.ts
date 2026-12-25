@@ -87,6 +87,17 @@ const sameOptionalDate = (
   right: Date | null | undefined,
 ): boolean => dateToComparableMs(left) === dateToComparableMs(right);
 
+const sortKeys = (_key: string, value: unknown): unknown => (
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1)))
+    : value
+);
+
+// A structured affiliation is a fresh object on every load, so compare its content in any key order.
+const isSameAffiliation = (left: ChargingPlan['affiliation'], right: ChargingPlan['affiliation']): boolean => (
+  JSON.stringify(left, sortKeys) === JSON.stringify(right, sortKeys)
+);
+
 const isExactTariffDuplicate = (left: ChargingPlan, right: ChargingPlan): boolean => (
   normalizeTariffName(left.name) === normalizeTariffName(right.name)
   && left.valid_from.getTime() === right.valid_from.getTime()
@@ -97,8 +108,7 @@ const isExactTariffDuplicate = (left: ChargingPlan, right: ChargingPlan): boolea
   && left.roaming_dc_price_per_kwh === right.roaming_dc_price_per_kwh
   && left.monthly_base_fee === right.monthly_base_fee
   && left.session_fee === right.session_fee
-  // A structured affiliation is a fresh object on every load, so compare its content.
-  && JSON.stringify(left.affiliation) === JSON.stringify(right.affiliation)
+  && isSameAffiliation(left.affiliation, right.affiliation)
   && left.notes === right.notes
 );
 
