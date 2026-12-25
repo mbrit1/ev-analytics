@@ -45,7 +45,7 @@ describe('OverallPriceInfoDisclosure', () => {
     expect(disclosure).not.toHaveAttribute('aria-modal')
     expect(disclosure.parentElement).not.toBe(container)
     expect(screen.getByText(
-      'Overall price is included spend divided by provider-billed energy across all recorded sessions. Included spend adds applicable fixed tariff fees to recorded session charges. Fixed fees count only in months when the tariff was used and are prorated for its active days. The current month is calculated through today. Battery-added energy is not included.',
+      'Overall price is included spend divided by provider-billed energy across all recorded sessions. Included spend adds applicable fixed tariff fees to recorded session charges. Fixed fees count only in months when the tariff was used. A calendar month counts in full, even while it is in progress. A tariff that applied for only part of a month counts by days. Battery-added energy is not included.',
     )).toBeInTheDocument()
     expect(screen.queryByText(/Higher-precision price:/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Close overall price information' }))

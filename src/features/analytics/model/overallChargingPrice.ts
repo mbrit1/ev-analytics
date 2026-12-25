@@ -1,4 +1,4 @@
-import { addUtcDays, type ChargingPlan } from '../../charging-plans'
+import type { ChargingPlan } from '../../charging-plans'
 import type { ChargingSession } from '../../charging-sessions'
 import {
   ZERO_CENTS,
@@ -75,6 +75,9 @@ function parseCanonicalLocalDate(value: string): Date {
 /**
  * Calculates the weighted lifetime charging price from trusted local snapshots.
  *
+ * Base fees count through the end of the current calendar month, because a
+ * started month is paid in full.
+ *
  * Throws `RangeError` when `asOfLocalDate` is not a real canonical local date.
  * Business-data completeness failures are returned as unavailable variants.
  */
@@ -105,7 +108,11 @@ export function calculateOverallChargingPrice(
   const providerBaseFees = [...calculateProviderBaseFees({
     activeSessions,
     chargingPlanVersions: input.chargingPlanVersions,
-    countedUntil: addUtcDays(asOfLocalDate, 1),
+    countedUntil: createUtcCalendarDate(
+      asOfLocalDate.getUTCFullYear(),
+      asOfLocalDate.getUTCMonth() + 1,
+      1,
+    ),
   }).values()]
 
   if (providerBaseFees.some((fees) => fees.status === 'missing_tariff_history')) {

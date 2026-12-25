@@ -2,7 +2,7 @@ import { formatCtPerKwh } from '../../../shared/lib'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import { AnalyticsInfoDisclosure } from './AnalyticsInfoDisclosure'
 
-const OVERALL_PRICE_EXPLANATION = 'Overall price is included spend divided by provider-billed energy across all recorded sessions. Included spend adds applicable fixed tariff fees to recorded session charges. Fixed fees count only in months when the tariff was used and are prorated for its active days. The current month is calculated through today. Battery-added energy is not included.'
+const OVERALL_PRICE_EXPLANATION = 'Overall price is included spend divided by provider-billed energy across all recorded sessions. Included spend adds applicable fixed tariff fees to recorded session charges. Fixed fees count only in months when the tariff was used. A calendar month counts in full, even while it is in progress. A tariff that applied for only part of a month counts by days. Battery-added energy is not included.'
 
 /** Props for the adaptive Overall Price calculation disclosure. */
 export interface OverallPriceInfoDisclosureProps {
