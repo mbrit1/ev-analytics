@@ -44,7 +44,9 @@ export function UploadRecoveryBanner({ userId, status, openReview }: UploadRecov
   const provider = facts?.provider
   const terminal = !!provider || facts?.legacy || facts?.blocked || facts?.overlap
   const delayed = facts?.delayedUntil
-  const show = unknown || terminal || delayed != null || facts?.retry || facts?.missing
+  // Being offline explains a first failure, so it needs no warning until reconnect.
+  const showRetry = facts?.retry && (online || status.hasBlockingSyncError)
+  const show = unknown || terminal || delayed != null || showRetry || facts?.missing
   const canRetry = facts?.retry && online && !!navigator.locks
   const pending = request === 'pending'
   const warningColor = unknown || terminal

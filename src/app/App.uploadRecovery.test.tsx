@@ -133,6 +133,52 @@ describe('upload recovery', () => {
     expect(upsert).toHaveBeenCalledOnce();
   });
 
+  it('stays quiet offline after the first retry delay ends but still warns after repeated failures', async () => {
+    // Arrange: The delay is over, but no pass has tried again.
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
+    online().mockReturnValue(false);
+    lock.mockResolvedValue(undefined);
+
+    // Act
+    render(<App />);
+
+    // Assert
+    expect(await screen.findByText(/may still be unsent/i)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Upload recovery' })).toBeNull();
+
+    // Act: A second failure is no longer an initial transient one.
+    await db.sync_outbox.toCollection().modify({ retry_count: 2 });
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Uploads pending' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+  });
+
+  it('offers retry for a receipt that was never tried because an earlier upload failed again', async () => {
+    // Arrange: The first receipt is due again and fails, which ends the pass before the second.
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
+    await saveSession({ ...receipt, id: 'stranded' });
+    upsert.mockResolvedValueOnce({ error: { message: failure.last_error } });
+    render(<App />);
+    expect(await screen.findByText(/waiting alone/i)).toBeVisible();
+    expect(upsert).toHaveBeenCalledOnce();
+
+    // Act
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry sync' }));
+
+    // Assert: Only the second receipt uploads. The first keeps its delay.
+    await waitFor(async () => expect(await db.sync_outbox.count()).toBe(1));
+    expect(upsert).toHaveBeenCalledTimes(2);
+    expect(upsert.mock.calls[1][0]).toMatchObject({ id: 'stranded' });
+    expect((await db.sync_outbox.toArray())[0]).toMatchObject({ payload: { id: receipt.id }, retry_count: 2 });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Upload delayed' })).toBeVisible();
+  });
+
   it('preserves typed review behind another failure and cancellation leaves both entries intact', async () => {
     // Arrange
     const user = userEvent.setup();

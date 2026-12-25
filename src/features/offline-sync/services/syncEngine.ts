@@ -312,6 +312,9 @@ export async function describeUploadRecovery(rows: SyncOutbox[]): Promise<Upload
   const recovery: UploadRecovery = { provider: providerReview(ordered) };
   const hasTerminal = ordered.some(isTerminalOutboxItem);
   const now = Date.now();
+  // A repeated failure ends its pass, so later writes may never have been tried.
+  const hasRepeatedDelay = ordered.some(row => (row.retry_count ?? 0) >= 2
+    && row.next_attempt_at != null && row.next_attempt_at.getTime() > now);
   for (const row of reachableRows(ordered)) {
     if (isTerminalOutboxItem(row)) {
       if (isBlockedChargingPlanOverlap(row)) recovery.overlap = true;
@@ -327,8 +330,8 @@ export async function describeUploadRecovery(rows: SyncOutbox[]): Promise<Upload
       continue;
     }
     // A brand-new write is normally handled by its commit trigger. A queued
-    // correction or independent write alongside a terminal failure can still help.
-    if (!row.last_error && !row.next_attempt_at && !hasTerminal) continue;
+    // correction or independent write alongside a reported failure can still help.
+    if (!row.last_error && !row.next_attempt_at && !hasTerminal && !hasRepeatedDelay) continue;
     if (recovery.retry) continue;
     if (row.table_name === 'sessions') {
       const receipt = await db.sessions.get(row.payload.id);
