@@ -599,8 +599,9 @@ Only positive known energy sizes segments. Hide the bar for one group or when
 there is no positive known total. A fixed palette maps each normalized billing
 name to the same color across periods and layouts. Providers can share a color.
 Others uses neutral gray. Names and values identify the groups independently of
-color. Desktop aligns energy, observed rate and spending in separate columns;
-mobile stacks rate beneath spending and energy beneath the provider name,
+color. With the sidebar, energy, observed rate and spending align in separate
+columns when the card is at least 34rem wide inside its padding; narrower cards,
+including those with enlarged text, stack the values below the name. Mobile stacks rate beneath spending and energy beneath the provider name,
 including in the Others sheet. Sorting alone does not close Others; a layout
 or membership change does. The slab is an Analytics-local pattern.
 

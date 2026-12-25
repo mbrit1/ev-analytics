@@ -146,6 +146,11 @@ segments with a 1px surface-colored divider, and retain text labels and values
 so color is not the sole cue. Hide the bar for a single group or no positive known
 energy. Stack energy beneath the name on mobile; align energy and spend in
 separate columns on desktop. Use the shared slab text role for secondary labels.
+Billing providers has a local exception for enlarged text (issue #356). Switch
+the sidebar columns on the card's own width (34rem inside its padding), not the
+viewport. Below it, stack spend and rate under the name and energy. Use the short
+sort labels (Most energy, Most spend, Lowest rate) at all widths, with the full
+wording as accessible names, because a native select cannot wrap its label.
 
 At bottom-dock widths, the full Others row opens the **Other billing providers**
 bottom sheet with each member’s observed rate, billed kWh and spend. Keep long lists scrollable

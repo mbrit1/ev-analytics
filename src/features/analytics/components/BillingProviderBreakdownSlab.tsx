@@ -43,7 +43,8 @@ const providerRateExplanation = 'Observed session rate is recorded session spend
 const mobileProviderColumns = 'flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1'
 
 // Sidebar rows become a table only when the card itself is wide enough. The threshold is in rem, so
-// enlarged text keeps the stacked rows even in a wide window.
+// enlarged text keeps the stacked rows even in a wide window. Header, rows and member rows share it.
+const sidebarColumns = '@min-[34rem]/providers:grid @min-[34rem]/providers:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)]'
 
 function MobileProviderValues({ group, color, name = group.name }: {
   group: BillingProviderGroup
@@ -283,7 +284,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
             {breakdown.totalSessionSpendCents === null && <p className="text-xs text-slab-secondary">At least one session has an invalid recorded cost.</p>}
           </div>
           <div>
-            {layoutMode === 'sidebar' && <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)] gap-x-3 pb-1 text-xs font-medium text-slab-secondary @min-[34rem]/providers:grid">
+            {layoutMode === 'sidebar' && <div aria-hidden="true" className={`hidden gap-x-3 pb-1 text-xs font-medium text-slab-secondary ${sidebarColumns}`}>
               <span>Provider</span>
               <span className="text-right">Billed energy</span>
               <span className="text-right">Observed session rate</span>
@@ -328,7 +329,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                       <MobileProviderValues group={group} color={group.color} />
                     </div>
                   ) : (
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 @min-[34rem]/providers:grid @min-[34rem]/providers:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)]">
+                    <div className={`flex min-w-0 flex-wrap items-center gap-x-3 ${sidebarColumns}`}>
                       <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-3">
                         <span aria-hidden="true" className="mt-1.5 size-3 shrink-0 rounded-full bg-[var(--provider-color)]" style={providerColorStyle(group.color)} />
                         <div className="min-w-0 space-y-1">
@@ -373,7 +374,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                   {group.isOthers && isOthersExpanded && (
                     <ul id={detailsId} className="mt-1 divide-y divide-slab-border border-t border-slab-border" aria-label="Other provider totals">
                       {group.members?.map((member) => (
-                        <li key={member.normalizedName} className="flex min-w-0 flex-wrap items-start gap-3 py-2 text-xs @min-[34rem]/providers:grid @min-[34rem]/providers:grid-cols-[minmax(0,1fr)_minmax(4rem,6rem)_minmax(5rem,7rem)_minmax(4rem,6rem)]">
+                        <li key={member.normalizedName} className={`flex min-w-0 flex-wrap items-start gap-3 py-2 text-xs ${sidebarColumns}`}>
                           <span className="min-w-0 flex-[1_1_8rem] break-words pl-6 text-primary">
                             {member.name}
                             <span className="block text-slab-secondary @min-[34rem]/providers:hidden">
