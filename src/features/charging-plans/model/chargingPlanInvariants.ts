@@ -97,7 +97,8 @@ const isExactTariffDuplicate = (left: ChargingPlan, right: ChargingPlan): boolea
   && left.roaming_dc_price_per_kwh === right.roaming_dc_price_per_kwh
   && left.monthly_base_fee === right.monthly_base_fee
   && left.session_fee === right.session_fee
-  && left.affiliation === right.affiliation
+  // A structured affiliation is a fresh object on every load, so compare its content.
+  && JSON.stringify(left.affiliation) === JSON.stringify(right.affiliation)
   && left.notes === right.notes
 );
 

@@ -30,6 +30,7 @@ import {
   toRemotePlanModeSessions,
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
+import { fromRemoteAffiliation } from '../model/affiliationWire';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
@@ -953,6 +954,7 @@ function toRemoteChargingPlans(data: unknown, userId: string, providerId: string
       user_id: userId,
       provider_id: providerId,
       name: raw.name,
+      affiliation: fromRemoteAffiliation(raw.affiliation),
       valid_from: validFrom,
       valid_to: validTo as Date | null | undefined,
       monthly_base_fee: raw.monthly_base_fee,

@@ -49,8 +49,8 @@ export interface ChargingPlan {
   monthly_base_fee: number;
   /** Per-session fee in cents. */
   session_fee: number;
-  /** Optional affiliation marker (for memberships/benefits). */
-  affiliation?: string;
+  /** Optional membership or benefit: typed text, or an object written outside the editor. */
+  affiliation?: string | Record<string, unknown>;
   /** Optional free-form notes. */
   notes?: string;
   /** Creation timestamp preserved across local edits. */
