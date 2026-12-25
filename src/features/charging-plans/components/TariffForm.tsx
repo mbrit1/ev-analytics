@@ -16,7 +16,7 @@ import {
   parseUtcDateInput,
 } from '../model/logicalTariffs';
 import { TariffDetailFieldsets } from './TariffDetailFieldsets';
-import { tariffDetailFields, toTariffDetailFormFields, toTariffVersionDetails } from './tariffDetails';
+import { isStructuredAffiliation, tariffDetailFields, toTariffDetailFormFields, toTariffVersionDetails } from './tariffDetails';
 import { TariffFormShell } from './TariffFormShell';
 
 /** A new tariff, with the provider to create together with it. */
@@ -188,7 +188,7 @@ export function TariffForm({
       const trimmedProviderName = normalizeProviderName(values.new_provider_name ?? '');
       stagedProvider = { id: effectiveProviderMode.id, name: trimmedProviderName };
     }
-    const { prices, affiliation, notes } = toTariffVersionDetails(values);
+    const { prices, affiliation, notes } = toTariffVersionDetails(values, initialValues?.affiliation);
     const plan: ChargingPlan = {
       id: crypto.randomUUID(),
       user_id: initialValues?.user_id ?? '',
@@ -304,7 +304,12 @@ export function TariffForm({
         </div>
       </section>
 
-      <TariffDetailFieldsets register={register} errors={errors} headingLevel={3} />
+      <TariffDetailFieldsets
+        register={register}
+        errors={errors}
+        headingLevel={3}
+        isAffiliationReadOnly={isStructuredAffiliation(initialValues?.affiliation)}
+      />
     </TariffFormShell>
   );
 }

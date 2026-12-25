@@ -32,6 +32,8 @@ export interface TariffDetailFieldsetsProps<TFields extends TariffDetailFormFiel
   headingLevel: 3 | 4;
   /** Explains where prefilled prices come from. */
   pricesNote?: string;
+  /** Set when the stored affiliation is not text and is only carried along. */
+  isAffiliationReadOnly?: boolean;
 }
 
 /** Prices, fees, affiliation and notes of one tariff version, shared by all tariff forms that edit them. */
@@ -40,6 +42,7 @@ export function TariffDetailFieldsets<TFields extends TariffDetailFormFields>({
   errors,
   headingLevel,
   pricesNote,
+  isAffiliationReadOnly = false,
 }: TariffDetailFieldsetsProps<TFields>): React.ReactElement {
   const Heading = `h${headingLevel}` as const;
 
@@ -66,7 +69,18 @@ export function TariffDetailFieldsets<TFields extends TariffDetailFormFields>({
 
       <section className="space-y-6" aria-labelledby="tariff-section-advanced">
         <Heading id="tariff-section-advanced" className={HEADING_CLASS}>Advanced</Heading>
-        <ThinInput label="Affiliation" type="text" {...register('affiliation' as Path<TFields>)} />
+        <ThinInput
+          label="Affiliation"
+          type="text"
+          disabled={isAffiliationReadOnly}
+          aria-describedby={isAffiliationReadOnly ? 'affiliation-read-only' : undefined}
+          {...register('affiliation' as Path<TFields>)}
+        />
+        {isAffiliationReadOnly && (
+          <p id="affiliation-read-only" className="text-sm text-slab-secondary">
+            This tariff has a stored affiliation that cannot be edited here. Saving keeps it.
+          </p>
+        )}
         <ThinInput label="Notes" type="text" {...register('notes' as Path<TFields>)} />
       </section>
     </>

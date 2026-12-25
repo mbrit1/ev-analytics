@@ -203,6 +203,12 @@ required after recovery has been used.
 
 Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. Providers and charging plans still use primary-key upserts, so a matching remote row can replace a pending local row in those tables. There is no general multi-writer merge.
 
+A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
+as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
+travels in a JSON wrapper, described in
+[ADR 014](./adr/014-affiliation-wire-format.md). A queued change that the server
+refused for plain affiliation text is uploaded again.
+
 `provider_plan_selections` can be written locally and replayed remotely, but the current initial hydration does not pull that table. Charging sessions retain selection identifiers and immutable price/name snapshots needed for historical rendering. This limitation and retry behavior are documented in [ADR 005](./adr/005-outbox-sync-strategy.md).
 
 ### Pending charging sessions

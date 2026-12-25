@@ -475,12 +475,12 @@ describe('syncEngine', () => {
       valid_to: plan.valid_to,
       ac_price_per_kwh: plan.ac_price_per_kwh,
       dc_price_per_kwh: plan.dc_price_per_kwh,
-      roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh,
-      roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh,
+      roaming_ac_price_per_kwh: null,
+      roaming_dc_price_per_kwh: null,
       monthly_base_fee: plan.monthly_base_fee,
       session_fee: plan.session_fee,
-      affiliation: plan.affiliation,
-      notes: plan.notes,
+      affiliation: null,
+      notes: null,
       created_at: plan.created_at,
       updated_at: plan.updated_at,
       deleted_at: plan.deleted_at,
@@ -4163,6 +4163,115 @@ describe('syncEngine', () => {
 
       // Assert: Neither write can survive disposal.
       expect(await db.sessions.count()).toBe(0)
+    })
+  })
+
+  describe('optional tariff fields', () => {
+    const clubWrapper = { $ev_analytics: 'affiliation-text', version: 1, text: 'Club' }
+
+    const captureUploads = (error: { code: string; message: string } | null = null) => {
+      const upsert = vi.fn(() => Promise.resolve({ error }))
+      vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+      return upsert
+    }
+
+    const queuePlan = (plan: ChargingPlan, overrides: Partial<SyncOutbox> = {}) => db.sync_outbox.add({
+      table_name: 'charging_plans', action: 'UPDATE', payload: plan, timestamp: new Date(), ...overrides,
+    })
+
+    const rejected = (constraint: string): Partial<SyncOutbox> => ({
+      retry_count: 1,
+      last_attempt_at: new Date(),
+      next_attempt_at: undefined,
+      last_error: `Validation failed for charging_plans: new row for relation "charging_plans" violates check constraint "${constraint}"`,
+    })
+
+    it.each([
+      'ac_price_per_kwh', 'dc_price_per_kwh', 'roaming_ac_price_per_kwh', 'roaming_dc_price_per_kwh',
+      'affiliation', 'notes',
+    ] as const)('sends null for a cleared %s', async (field) => {
+      // Arrange: Queue an edit that emptied one optional field.
+      const upsert = captureUploads()
+      await queuePlan(buildChargingPlan({ affiliation: 'Club', notes: 'Note', [field]: undefined }))
+
+      // Act: Upload it.
+      await processOutbox()
+
+      // Assert: The server is told to empty the column.
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ [field]: null }))
+    })
+
+    it('keeps a free price as zero and never adds a deletion marker', async () => {
+      // Arrange: Queue a tariff with a free price.
+      const upsert = captureUploads()
+      await queuePlan(buildChargingPlan({ ac_price_per_kwh: 0 }))
+
+      // Act: Upload it.
+      await processOutbox()
+
+      // Assert: Zero stays zero, and a missing deletion date cannot revive a deleted row.
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ ac_price_per_kwh: 0, deleted_at: undefined }))
+    })
+
+    it.each([
+      ['wraps typed text', 'Club', clubWrapper],
+      ['passes a stored object through', { membership: 'mobility+' }, { membership: 'mobility+' }],
+    ])('%s in the affiliation column', async (_, affiliation, sent) => {
+      // Arrange: Queue a tariff with an affiliation.
+      const upsert = captureUploads()
+      await queuePlan(buildChargingPlan({ affiliation }))
+
+      // Act: Upload it.
+      await processOutbox()
+
+      // Assert: The column only accepts objects.
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ affiliation: sent }))
+    })
+
+    it.each([
+      ['unwraps typed text', clubWrapper, 'Club'],
+      ['keeps another object', { membership: 'mobility+' }, { membership: 'mobility+' }],
+      ['keeps a lookalike with extra keys', { ...clubWrapper, extra: true }, { ...clubWrapper, extra: true }],
+    ])('%s when loading', async (_, stored, loaded) => {
+      // Arrange: The server returns a tariff with an affiliation object.
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: vi.fn(() => Promise.resolve({
+          data: table === 'charging_plans' ? [{ ...buildChargingPlan(), affiliation: stored }] : [],
+          error: null,
+        })),
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act: Load remote data.
+      await initialSync()
+
+      // Assert: Only the exact text wrapper is turned back into text.
+      expect((await db.charging_plans.get('plan-default'))?.affiliation).toEqual(loaded)
+    })
+
+    it('retries a tariff rejected for its affiliation text and releases what waited behind it', async () => {
+      // Arrange: An earlier version rejected the text, which blocked the queue.
+      const upsert = captureUploads()
+      await queuePlan(buildChargingPlan({ affiliation: 'Club' }), rejected('charging_plans_affiliation_object_check'))
+      await queuePlan(buildChargingPlan({ id: 'plan-later', provider_id: 'other' }))
+
+      // Act: Replay after the fix.
+      await processOutbox()
+
+      // Assert: Both changes reach the server.
+      expect(upsert).toHaveBeenCalledTimes(2)
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    it('leaves a tariff rejected for another constraint blocked', async () => {
+      // Arrange: A price check rejected the change.
+      const upsert = captureUploads()
+      await queuePlan(buildChargingPlan({ affiliation: 'Club' }), rejected('charging_plans_price_non_negative_check'))
+
+      // Act: Replay.
+      await processOutbox()
+
+      // Assert: Nothing is sent again.
+      expect(upsert).not.toHaveBeenCalled()
     })
   })
 })

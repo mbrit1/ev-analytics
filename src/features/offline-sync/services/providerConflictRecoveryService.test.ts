@@ -822,6 +822,28 @@ describe('prepareProviderConflictRecovery', () => {
       .resolves.toMatchObject({ status: 'ready' });
   });
 
+  it('matches a remote plan whose affiliation text arrives wrapped and whose cleared fields are null', async () => {
+    // Arrange: the server stores the same plan in its wire format.
+    const stagedProvider = buildStagedProvider();
+    const stagedPlan = buildChargingPlan({ id: 'partial-plan', provider_id: stagedProvider.id, affiliation: 'Club' });
+    const remotePlan = {
+      ...stagedPlan,
+      provider_id: 'canonical-provider',
+      affiliation: { $ev_analytics: 'affiliation-text', version: 1, text: 'Club' },
+      notes: null,
+    };
+    await db.providers.add(stagedProvider);
+    await db.charging_plans.add(stagedPlan);
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    supabaseMock.from.mockImplementation((table: string) => createRemoteQuery(
+      table === 'providers' ? [buildStagedProvider({ id: 'canonical-provider' })] : [remotePlan],
+    ));
+
+    // Act and Assert: the wrapper does not read as a conflicting tariff.
+    await expect(prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId }))
+      .resolves.toMatchObject({ status: 'ready' });
+  });
+
   it('blocks rather than retries when authentication changes during canonical-plan preflight', async () => {
     // Arrange: the identity changes only after the canonical-plan request has started.
     const stagedProvider = buildStagedProvider();

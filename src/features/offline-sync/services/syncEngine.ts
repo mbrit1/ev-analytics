@@ -15,6 +15,7 @@ import {
   isTypedTerminalProviderNameConflict,
   PROVIDER_NAME_CONFLICT_ERROR_MESSAGE,
 } from '../model/syncFailure';
+import { fromRemoteAffiliation, toRemoteAffiliation } from '../model/affiliationWire';
 
 const BASE_RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 15 * 60_000;
@@ -233,7 +234,16 @@ function getRetryOrderKey(item: SyncOutbox): string | undefined {
   }
 }
 
+// Versions before ADR 014 uploaded affiliation as plain text, which the server refused
+// for good. Those changes upload now, so they may be sent again.
+function isRecoverableAffiliationRejection(item: SyncOutbox): boolean {
+  return item.table_name === 'charging_plans'
+    && typeof (item.payload as ChargingPlan).affiliation === 'string'
+    && item.last_error?.includes('charging_plans_affiliation_object_check') === true;
+}
+
 function isTerminalOutboxItem(item: SyncOutbox): boolean {
+  if (isRecoverableAffiliationRejection(item)) return false;
   return isBlockedProviderNameConflict(item)
     || isBlockedChargingPlanOverlap(item)
     || (
@@ -331,6 +341,12 @@ type RemoteProviderPlanSelectionPayload = Pick<
   | 'deleted_at'
 >;
 type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context'>;
+type ClearableChargingPlanField =
+  | 'ac_price_per_kwh'
+  | 'dc_price_per_kwh'
+  | 'roaming_ac_price_per_kwh'
+  | 'roaming_dc_price_per_kwh'
+  | 'notes';
 type RemoteChargingPlanPayload = Pick<
   ChargingPlan,
   | 'id'
@@ -339,18 +355,13 @@ type RemoteChargingPlanPayload = Pick<
   | 'name'
   | 'valid_from'
   | 'valid_to'
-  | 'ac_price_per_kwh'
-  | 'dc_price_per_kwh'
-  | 'roaming_ac_price_per_kwh'
-  | 'roaming_dc_price_per_kwh'
   | 'monthly_base_fee'
   | 'session_fee'
-  | 'affiliation'
-  | 'notes'
   | 'created_at'
   | 'updated_at'
   | 'deleted_at'
->;
+> & { [Field in ClearableChargingPlanField]: NonNullable<ChargingPlan[Field]> | null }
+  & { affiliation: object | null };
 interface RemoteChargingPlan extends Omit<
   ChargingPlan,
   'valid_from' | 'valid_to' | 'created_at' | 'updated_at' | 'deleted_at'
@@ -563,6 +574,8 @@ function toRemoteProviderPlanSelectionPayload(
   };
 }
 
+// An upsert leaves omitted columns as they are, so every cleared field is sent as null.
+// deleted_at stays omitted: a null would revive a tariff deleted elsewhere.
 function toRemoteChargingPlanPayload(plan: ChargingPlan): RemoteChargingPlanPayload {
   return {
     id: plan.id,
@@ -571,14 +584,14 @@ function toRemoteChargingPlanPayload(plan: ChargingPlan): RemoteChargingPlanPayl
     name: plan.name,
     valid_from: plan.valid_from,
     valid_to: plan.valid_to,
-    ac_price_per_kwh: plan.ac_price_per_kwh,
-    dc_price_per_kwh: plan.dc_price_per_kwh,
-    roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh,
-    roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh,
+    ac_price_per_kwh: plan.ac_price_per_kwh ?? null,
+    dc_price_per_kwh: plan.dc_price_per_kwh ?? null,
+    roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh ?? null,
+    roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh ?? null,
     monthly_base_fee: plan.monthly_base_fee,
     session_fee: plan.session_fee,
-    affiliation: plan.affiliation,
-    notes: plan.notes,
+    affiliation: toRemoteAffiliation(plan.affiliation),
+    notes: plan.notes ?? null,
     created_at: plan.created_at,
     updated_at: plan.updated_at,
     deleted_at: plan.deleted_at,
@@ -590,6 +603,7 @@ function normalizeRemoteChargingPlan(plan: RemoteChargingPlan): ChargingPlan {
   delete localPlan.valid_period;
   return {
     ...localPlan,
+    affiliation: fromRemoteAffiliation(plan.affiliation),
     valid_from: parseRemoteDate(plan.valid_from, 'valid_from', 'charging plan'),
     valid_to: plan.valid_to == null
       ? null

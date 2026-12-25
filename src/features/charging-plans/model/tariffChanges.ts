@@ -37,7 +37,7 @@ export interface TariffPriceInput {
 /** What the user enters for one version. A missing value is cleared, so callers must name all of them. */
 export interface TariffVersionDetails {
   prices: TariffPriceInput;
-  affiliation: string | undefined;
+  affiliation: ChargingPlan['affiliation'];
   notes: string | undefined;
 }
 

@@ -25,16 +25,24 @@ export function toTariffDetailFormFields(version: Partial<ChargingPlan> = {}): R
     roaming_dc_price: formatTariffMoneyInput(version.roaming_dc_price_per_kwh),
     monthly_base_fee: formatTariffMoneyInput(version.monthly_base_fee ?? 0),
     session_fee: formatTariffMoneyInput(version.session_fee ?? 0),
-    affiliation: version.affiliation ?? '',
+    affiliation: typeof version.affiliation === 'string' ? version.affiliation : '',
     notes: version.notes ?? '',
   };
 }
 
-/** Reads the entered details. Emptied fields are cleared. */
-export function toTariffVersionDetails(values: TariffDetailFormFields): TariffVersionDetails {
+/** Whether a stored affiliation is an object, which the text field cannot show or change. */
+export function isStructuredAffiliation(affiliation: ChargingPlan['affiliation']): boolean {
+  return affiliation != null && typeof affiliation !== 'string';
+}
+
+/** Reads the entered details. Emptied fields are cleared, a structured affiliation is kept. */
+export function toTariffVersionDetails(
+  values: TariffDetailFormFields,
+  storedAffiliation?: ChargingPlan['affiliation'],
+): TariffVersionDetails {
   return {
     prices: toTariffPriceInput(values),
-    affiliation: values.affiliation || undefined,
+    affiliation: isStructuredAffiliation(storedAffiliation) ? storedAffiliation : values.affiliation || undefined,
     notes: values.notes || undefined,
   };
 }

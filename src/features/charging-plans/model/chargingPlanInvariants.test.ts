@@ -169,6 +169,19 @@ describe('chargingPlanInvariants', () => {
     });
   });
 
+  it('recognizes duplicates whose structured affiliations are separate equal objects', () => {
+    // Arrange: each row holds its own copy of the same stored object, as loading produces.
+    const rows = ['canonical', 'staged'].map((id) => buildPlan({
+      id, provider_id: `${id}-provider`, affiliation: { membership: 'mobility+' },
+    }));
+
+    // Act: Inspect the combined post-rebind timeline.
+    const result = evaluateProviderRebindTariffConflicts({ stagedPlans: [rows[1]], canonicalPlans: [rows[0]] });
+
+    // Assert: The object's identity does not make them differ.
+    expect(result).toMatchObject({ kind: 'logical-tariff-overlap', reason: 'exact-duplicate' });
+  });
+
   it('reports exact staged and canonical duplicates without merging either row', () => {
     // Arrange: Build two distinct row IDs with the same tariff interval and prices.
     const canonical = buildPlan({

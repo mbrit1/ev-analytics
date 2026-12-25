@@ -504,4 +504,21 @@ describe('TariffVersionEditor', () => {
       expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ kind: 'delete' }, [expect.objectContaining({ id: 'promotion' })]);
     });
   });
+
+  it('keeps a structured affiliation read-only and saves it unchanged', async () => {
+    // Arrange: The stored affiliation is an object rather than typed text.
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const affiliation = { membership: 'mobility+' };
+    render(<Harness versions={[{ ...CURRENT, valid_to: null, affiliation }]} onSubmit={onSubmit} />);
+
+    // Act: Change a price and save.
+    expect(screen.getByLabelText('Affiliation')).toBeDisabled();
+    expect(screen.getByText(/cannot be edited here/i)).toBeInTheDocument();
+    change('AC Price', '0,41');
+    fireEvent.click(screen.getByRole('button', { name: 'Save current prices' }));
+
+    // Assert: The edit is not blocked and the object survives it.
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].affiliation).toEqual(affiliation);
+  });
 });

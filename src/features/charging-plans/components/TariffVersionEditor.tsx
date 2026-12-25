@@ -34,7 +34,7 @@ import { DiscardChangesDialog } from './DiscardChangesDialog';
 import { LabeledValues } from './LabeledValues';
 import { RemoveUpcomingPricesDialog } from './RemoveUpcomingPricesDialog';
 import { TariffDetailFieldsets } from './TariffDetailFieldsets';
-import { tariffDetailFields, toTariffDetailFormFields, toTariffVersionDetails } from './tariffDetails';
+import { isStructuredAffiliation, tariffDetailFields, toTariffDetailFormFields, toTariffVersionDetails } from './tariffDetails';
 import { TariffFormShell } from './TariffFormShell';
 import { TariffPricesNavigation } from './TariffPricesNavigation';
 
@@ -210,7 +210,7 @@ function PriceForm({
   };
 
   const toChange = (values: PriceFormValues): TariffPricesChange => {
-    const details = toTariffVersionDetails(values);
+    const details = toTariffVersionDetails(values, version.affiliation);
     const validTo = values.valid_to ? addUtcDays(parseUtcDateInput(values.valid_to), 1) : null;
 
     switch (kind) {
@@ -364,6 +364,7 @@ function PriceForm({
         </section>
 
         <TariffDetailFieldsets
+          isAffiliationReadOnly={isStructuredAffiliation(version.affiliation)}
           register={register}
           errors={errors}
           headingLevel={4}
