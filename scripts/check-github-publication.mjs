@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const execFileAsync = promisify(execFile)
 const GENERIC_IDENTITIES = new Set(['root', 'runner'])
+const USAGE = 'Usage: npm run --silent github:check -- [--file <path>]... [--stdin] [--commits BASE..HEAD]'
 
 function decodePublicationText(value) {
   let decoded = value
@@ -197,9 +198,11 @@ async function main() {
       console.error(`source ${ordinal}, line ${line}: ${category}`)
     }
     process.exitCode = 1
-  } catch {
+  } catch (error) {
+    const badArguments = error?.message === 'arguments'
     console.error('GitHub publication privacy check failed:')
-    console.error('source 0, line 0: source')
+    console.error(`source 0, line 0: ${badArguments ? 'arguments' : 'source'}`)
+    if (badArguments) console.error(USAGE)
     process.exitCode = 1
   }
 }

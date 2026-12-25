@@ -32,6 +32,11 @@ export default defineConfig({
   ],
   test: {
     globals: true,
+    // Fresh checkouts and worktrees have no .env.local, and tests never reach a real project.
+    env: {
+      VITE_SUPABASE_URL: 'https://placeholder.supabase.co',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'placeholder-key',
+    },
     projects: [
       {
         extends: true,
