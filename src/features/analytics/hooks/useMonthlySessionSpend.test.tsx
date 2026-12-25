@@ -1,5 +1,6 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useChargingPlanHistory } from '../../charging-plans'
 import { useSessions } from '../../charging-sessions'
 import type { ChargingSession } from '../../charging-sessions'
 import { createAnalyticsPeriod, createPreviousAnalyticsPeriod } from '../model/analyticsPeriods'
@@ -12,6 +13,10 @@ function previousFor(selection: Parameters<typeof createAnalyticsPeriod>[0], now
 
 vi.mock('../../charging-sessions', () => ({
   useSessions: vi.fn(),
+}))
+vi.mock('../../charging-plans', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../charging-plans')>(),
+  useChargingPlanHistory: vi.fn(),
 }))
 
 function buildSession(timestamp: Date, totalCost: number, billedEnergyKwh = 10): ChargingSession {
@@ -41,6 +46,7 @@ function buildSession(timestamp: Date, totalCost: number, billedEnergyKwh = 10):
 describe('useMonthlySessionSpend', () => {
   beforeEach(() => {
     vi.mocked(useSessions).mockReset()
+    vi.mocked(useChargingPlanHistory).mockReset().mockReturnValue({ status: 'success', planVersions: [] })
   })
 
   it('propagates loading and aggregates live sessions', () => {
@@ -146,6 +152,46 @@ describe('useMonthlySessionSpend', () => {
     // Assert
     expect(result.current).toHaveProperty('error', error)
     expect(result.current.result.isEmpty).toBe(true)
+  })
+
+  it('keeps only the provider breakdown loading until tariff history is ready', () => {
+    // Arrange: Sessions are ready before the tariff history.
+    vi.mocked(useSessions).mockReturnValue({
+      sessions: [buildSession(new Date(2026, 5, 10, 12), 1200)],
+      pendingSyncIds: new Set(), isLoading: false, error: null, pendingSyncError: null, retry: vi.fn(),
+    })
+    vi.mocked(useChargingPlanHistory).mockReturnValue({ status: 'loading' })
+    const period = createAnalyticsPeriod({ kind: 'month', month: { year: 2026, month: 5 } }, new Date(2026, 6, 1))
+
+    // Act
+    const { result } = renderHook(() => useMonthlySessionSpend(period, createPreviousAnalyticsPeriod(period)))
+
+    // Assert: The summary does not wait for tariff history.
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.isProviderBreakdownLoading).toBe(true)
+  })
+
+  it('keeps observed values when tariff history cannot be read', () => {
+    // Arrange
+    vi.mocked(useSessions).mockReturnValue({
+      sessions: [buildSession(new Date(2026, 5, 10, 12), 1200)],
+      pendingSyncIds: new Set(), isLoading: false, error: null, pendingSyncError: null, retry: vi.fn(),
+    })
+    vi.mocked(useChargingPlanHistory).mockReturnValue({ status: 'error', error: new Error('read failed') })
+    const period = createAnalyticsPeriod({ kind: 'month', month: { year: 2026, month: 5 } }, new Date(2026, 6, 1))
+
+    // Act
+    const { result } = renderHook(() => useMonthlySessionSpend(period, createPreviousAnalyticsPeriod(period)))
+
+    // Assert
+    expect(result.current.error).toBeNull()
+    expect(result.current.isProviderBreakdownLoading).toBe(false)
+    expect(result.current.providerBreakdown.groups).toEqual([
+      expect.objectContaining({
+        totalCostCents: 1200,
+        baseFee: { status: 'unavailable', problems: [{ reason: 'unreadable_tariff_history' }] },
+      }),
+    ])
   })
 
 })

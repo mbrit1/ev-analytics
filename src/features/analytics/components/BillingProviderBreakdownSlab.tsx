@@ -5,8 +5,9 @@ import { Slab } from '../../../shared/ui'
 import { formatCurrency, formatKwh } from '../../../shared/lib'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import { groupBillingProviders, type BillingProviderSort, type ProviderColor } from '../model/billingProviderGrouping'
-import { getObservedProviderRateCtPerKwh, type BillingProviderBreakdown, type BillingProviderGroup } from '../model/billingProviderBreakdown'
+import { getObservedProviderRateCtPerKwh, getProviderPriceInclBaseFeeCtPerKwh, type BaseFeeProblem, type BillingProviderBreakdown, type BillingProviderGroup } from '../model/billingProviderBreakdown'
 import { AnalyticsInfoDisclosure } from './AnalyticsInfoDisclosure'
+import { formatConflictMonth } from './analyticsPeriodLabels'
 
 /** Props for the selected-period provider breakdown. */
 export interface BillingProviderBreakdownSlabProps {
@@ -38,7 +39,68 @@ function ObservedProviderRate({ group, className = '', unavailableLabel = 'Unava
   )
 }
 
-const providerRateExplanation = 'Observed session rate is recorded session spend divided by billed energy. It describes past sessions and excludes fixed subscription fees. Every session in the group needs a valid recorded cost and positive billed energy.'
+/** A second price needs a base fee and an observed session rate to compare with. */
+function hasSecondPrice(group: BillingProviderGroup): boolean {
+  return group.baseFee !== undefined && getObservedProviderRateCtPerKwh(group) !== null
+}
+
+function PriceInclBaseFee({ group, className = '' }: { group: BillingProviderGroup; className?: string }) {
+  if (!hasSecondPrice(group)) return null
+
+  const price = getProviderPriceInclBaseFeeCtPerKwh(group)
+  const textClasses = 'text-xs font-normal tabular-nums text-slab-secondary'
+  // The label follows the value; above it, it would read as a caption of the observed rate.
+  return price === null ? (
+    <span className={`block ${textClasses} ${className}`}>Price incl. base fee unavailable</span>
+  ) : (
+    <span className={`flex flex-wrap justify-end gap-x-1 ${textClasses} ${className}`}>
+      <span className="whitespace-nowrap"><span className="sr-only">Price incl. base fee </span>{formatCurrency(price)}/kWh</span>
+      {' '}
+      <span aria-hidden="true" className="whitespace-nowrap">incl. base fee</span>
+    </span>
+  )
+}
+
+function formatBaseFeeProblem(providerName: string, problem: BaseFeeProblem): string {
+  if (problem.reason === 'unreadable_tariff_history') return 'Tariff history could not be read.'
+  if (problem.reason === 'missing_tariff_history') {
+    return `${providerName}: Tariff history for one or more sessions is incomplete.`
+  }
+
+  const [conflict, ...furtherConflicts] = problem.conflicts
+  const further = furtherConflicts.length > 0 ? ` and ${furtherConflicts.length} more` : ''
+  return `${providerName}: Tariff dates overlap for ${conflict.tariffNames[0]} and ${conflict.tariffNames[1]} in ${formatConflictMonth(conflict.month)}${further}.`
+}
+
+/** Explains each unavailable second price once, including those inside Others. */
+function getBaseFeeWarnings(providers: readonly BillingProviderGroup[]): string[] {
+  return [...new Set(providers.flatMap((provider) => (
+    hasSecondPrice(provider) && provider.baseFee?.status === 'unavailable'
+      ? provider.baseFee.problems.map((problem) => formatBaseFeeProblem(provider.name, problem))
+      : []
+  )))]
+}
+
+function BaseFeeList({ providers }: { providers: readonly BillingProviderGroup[] }) {
+  const headingId = useId()
+  const fees = providers.flatMap(({ normalizedName, name, baseFee }) => (
+    baseFee?.status === 'ready' ? [{ normalizedName, name, feeCents: baseFee.feeCents }] : []
+  ))
+  if (fees.length === 0) return null
+
+  return (
+    <div className="mt-3 space-y-1">
+      <p id={headingId} className="font-semibold text-primary">Base fees counted in this period</p>
+      <ul aria-labelledby={headingId} className="text-slab-secondary">
+        {fees.map(({ normalizedName, name, feeCents }) => (
+          <li key={normalizedName} className="tabular-nums wrap-anywhere">{name}: {formatCurrency(feeCents)}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const priceExplanation = "Observed session rate is session spend divided by billed energy. Price incl. base fee adds the provider's base fees. A calendar month counts in full, even while it is in progress. Rolling ranges and tariffs that applied for only part of a month count by days. A base fee counts only in months with at least one session on that tariff. Both prices describe past sessions and need a valid cost and billed energy for every session."
 
 const mobileProviderColumns = 'flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1'
 
@@ -67,6 +129,7 @@ function MobileProviderValues({ group, color, name = group.name }: {
       </span>
       <span className="ml-auto flex min-w-0 flex-[0_1_6.5rem] flex-col items-end text-right wrap-anywhere">
         <ObservedProviderRate group={group} unavailableLabel="Rate unavailable" className="max-w-full text-sm font-semibold tabular-nums text-primary" />
+        <PriceInclBaseFee group={group} className="mb-1 max-w-full" />
         <span className="max-w-full text-xs tabular-nums text-slab-secondary">
           {group.totalCostCents === null ? 'Spend unavailable' : <><span className="sr-only">Session spend </span>{formatCurrency(group.totalCostCents)}</>}
         </span>
@@ -95,6 +158,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
   const othersGroup = groupedProviders.groups.find((group) => group.isOthers)
   const membersIdentity = othersGroup?.members?.map((member) => member.normalizedName).sort().join('|') ?? ''
   const isBlocked = isLoading || error !== null
+  const providers = groupedProviders.groups.flatMap((group) => group.members ?? [group])
+  const baseFeeWarnings = getBaseFeeWarnings(providers)
   const previousSheetContext = useRef({ layoutMode, membersIdentity, isBlocked })
   const positiveEnergyGroups = groupedProviders.barGroups.filter((group) => (group.billedEnergyKwh ?? 0) > 0)
   const positiveEnergyTotal = positiveEnergyGroups.reduce((total, group) => total + (group.billedEnergyKwh ?? 0), 0)
@@ -104,6 +169,11 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
   const rateText = (group: BillingProviderGroup) => {
     const rate = getObservedProviderRateCtPerKwh(group)
     return rate === null ? 'Unavailable; incomplete cost or energy data' : `${formatCurrency(rate)}/kWh`
+  }
+  const priceInclBaseFeeText = (group: BillingProviderGroup) => {
+    if (!hasSecondPrice(group)) return ''
+    const price = getProviderPriceInclBaseFeeCtPerKwh(group)
+    return `; Price incl. base fee ${price === null ? 'unavailable' : `${formatCurrency(price)}/kWh`}`
   }
 
   useLayoutEffect(() => {
@@ -205,7 +275,8 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
           <AnalyticsInfoDisclosure
             layoutMode={layoutMode}
             heading="About billing providers"
-            explanation={providerRateExplanation}
+            explanation={priceExplanation}
+            figures={!isBlocked && <BaseFeeList providers={providers} />}
             additionalContent={layoutMode === 'bottom-dock' && othersGroup && (
               <div className="mt-2 space-y-1">
                 <h3 className="font-semibold text-primary">Sorting and grouping</h3>
@@ -229,7 +300,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
             >
               <option value="energy" aria-label="Billed energy, highest first">Most energy</option>
               <option value="spending" aria-label="Session spend, highest first">Most spend</option>
-              <option value="price" aria-label="Observed session rate, lowest first">Lowest rate</option>
+              <option value="price" aria-label="Price incl. base fee, lowest first">Lowest price</option>
             </select>
           </label>}
         </div>
@@ -282,6 +353,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
               <p className="text-xs text-slab-secondary">No provider distribution is shown because no sessions have positive known billed energy.</p>
             )}
             {breakdown.totalSessionSpendCents === null && <p className="text-xs text-slab-secondary">At least one session has an invalid recorded cost.</p>}
+            {baseFeeWarnings.map((warning) => <p key={warning} className="text-xs text-slab-secondary wrap-anywhere">{warning}</p>)}
           </div>
           <div>
             {layoutMode === 'sidebar' && <div aria-hidden="true" className={`hidden gap-x-3 pb-1 text-xs font-medium text-slab-secondary ${sidebarColumns}`}>
@@ -321,7 +393,7 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                         ; {group.totalCostCents === null
                           ? 'Session spend unavailable'
                           : `Session spend ${formatCurrency(group.totalCostCents)}`}
-                        ; Observed session rate {rateText(group)}
+                        ; Observed session rate {rateText(group)}{priceInclBaseFeeText(group)}
                       </span>
                     </button>
                   ) : layoutMode === 'bottom-dock' ? (
@@ -329,10 +401,10 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                       <MobileProviderValues group={group} color={group.color} />
                     </div>
                   ) : (
-                    <div className={`flex min-w-0 flex-wrap items-center gap-x-3 ${sidebarColumns}`}>
+                    <div className={`flex min-w-0 flex-wrap ${hasSecondPrice(group) ? 'items-baseline' : 'items-center'} gap-x-3 ${sidebarColumns}`}>
                       <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-3">
                         <span aria-hidden="true" className="mt-1.5 size-3 shrink-0 rounded-full bg-[var(--provider-color)]" style={providerColorStyle(group.color)} />
-                        <div className="min-w-0 space-y-1">
+                        <div className="min-w-0 self-baseline space-y-1">
                           {group.isOthers ? (
                             <button
                               ref={othersButtonRef}
@@ -363,11 +435,15 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                           <span className="block text-[10px]">{group.validBilledEnergySessionCount}/{group.sessionCount} measured</span>
                         )}
                       </p>
-                      <ObservedProviderRate group={group} className="hidden text-right text-sm font-medium tabular-nums text-primary @min-[34rem]/providers:block" />
-                      <p className="ml-auto shrink-0 text-right text-sm font-semibold tabular-nums text-primary">
+                      <div className="hidden text-right text-sm @min-[34rem]/providers:block">
+                        <ObservedProviderRate group={group} className="font-medium tabular-nums text-primary" />
+                        <PriceInclBaseFee group={group} />
+                      </div>
+                      <p className={`ml-auto ${hasSecondPrice(group) ? 'min-w-0 flex-[0_1_8rem]' : 'shrink-0'} text-right text-sm font-semibold tabular-nums text-primary`}>
                         {group.totalCostCents === null ? <><span className="sr-only">Session spend </span>Unavailable</> : formatCurrency(group.totalCostCents)}
                         {group.totalCostCents === 0 && <span className="block text-xs font-normal text-slab-secondary">Free</span>}
                         <ObservedProviderRate group={group} className="block text-xs font-medium text-slab-secondary @min-[34rem]/providers:hidden" />
+                        <PriceInclBaseFee group={group} className="@min-[34rem]/providers:hidden" />
                       </p>
                     </div>
                   )}
@@ -388,10 +464,14 @@ export function BillingProviderBreakdownSlab({ breakdown, isLoading, error = nul
                               <span className="block text-[10px]">{member.validBilledEnergySessionCount}/{member.sessionCount} measured</span>
                             )}
                           </span>
-                          <ObservedProviderRate group={member} className="hidden text-right font-medium tabular-nums text-primary @min-[34rem]/providers:block @min-[34rem]/providers:text-sm" />
-                          <span className="ml-auto text-right tabular-nums text-primary">
+                          <span className="hidden text-right text-sm @min-[34rem]/providers:block">
+                            <ObservedProviderRate group={member} className="font-medium tabular-nums text-primary" />
+                            <PriceInclBaseFee group={member} />
+                          </span>
+                          <span className={`ml-auto ${hasSecondPrice(member) ? 'min-w-0 flex-[0_1_8rem]' : ''} text-right tabular-nums text-primary`}>
                             {member.totalCostCents === null ? <><span className="sr-only">Session spend </span>Unavailable</> : formatCurrency(member.totalCostCents)}
                             <ObservedProviderRate group={member} className="block text-xs font-medium text-slab-secondary @min-[34rem]/providers:hidden" />
+                            <PriceInclBaseFee group={member} className="@min-[34rem]/providers:hidden" />
                           </span>
                         </li>
                       ))}

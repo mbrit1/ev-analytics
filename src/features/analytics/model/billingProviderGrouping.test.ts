@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAnalyticsPeriod } from './analyticsPeriods'
 import { calculateBillingProviderBreakdown } from './billingProviderBreakdown'
-import { getObservedProviderRateCtPerKwh, type BillingProviderGroup } from './billingProviderBreakdown'
+import { getObservedProviderRateCtPerKwh, getProviderPriceInclBaseFeeCtPerKwh, type BillingProviderGroup } from './billingProviderBreakdown'
 import { groupBillingProviders } from './billingProviderGrouping'
 
 /** Test suite for responsive provider grouping and stable segment colors. */
@@ -243,6 +243,41 @@ describe('groupBillingProviders', () => {
       expect(result.groups.at(-1)?.isOthers).toBe(true)
       expect(result.groups.reduce((sum, group) => sum + (group.totalCostCents ?? 0), 0)).toBe(21770)
     }
+  })
+
+  it('sorts by the price including the base fee with unavailable prices last', () => {
+    // Arrange: Alpha has the lowest observed rate, but not the lowest price.
+    const groups: BillingProviderGroup[] = [
+      { normalizedName: 'alpha', name: 'Alpha', sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 40, totalCostCents: 1200, baseFee: { status: 'ready', feeCents: 1000 } },
+      { normalizedName: 'beta', name: 'Beta', sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 30, totalCostCents: 900, baseFee: { status: 'unavailable', problems: [{ reason: 'missing_tariff_history' }] } },
+      { normalizedName: 'gamma', name: 'Gamma', sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 20, totalCostCents: 1000 },
+    ]
+
+    // Act
+    const sorted = groupBillingProviders(groups, 'bottom-dock', 'price')
+
+    // Assert: 0,50 EUR, 0,55 EUR, unavailable.
+    expect(sorted.groups.map(({ name }) => name)).toEqual(['Gamma', 'Alpha', 'Beta'])
+  })
+
+  it('pools energy, session costs and fees of Others before dividing', () => {
+    // Arrange: Epsilon and Zeta are hidden; only Epsilon has a fee.
+    const visible = ['alpha', 'beta', 'gamma', 'delta'].map((name): BillingProviderGroup => (
+      { normalizedName: name, name, sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 100, totalCostCents: 4000 }
+    ))
+    const epsilon: BillingProviderGroup = { normalizedName: 'epsilon', name: 'Epsilon', sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 10, totalCostCents: 400, baseFee: { status: 'ready', feeCents: 600 } }
+    const zeta: BillingProviderGroup = { normalizedName: 'zeta', name: 'Zeta', sessionCount: 1, validBilledEnergySessionCount: 1, billedEnergyKwh: 30, totalCostCents: 1800 }
+    const affectedZeta: BillingProviderGroup = { ...zeta, baseFee: { status: 'unavailable', problems: [{ reason: 'missing_tariff_history' }] } }
+
+    // Act
+    const others = groupBillingProviders([...visible, epsilon, zeta], 'bottom-dock').groups.at(-1)!
+    const affectedOthers = groupBillingProviders([...visible, epsilon, affectedZeta], 'bottom-dock').groups.at(-1)!
+
+    // Assert: (400 + 1800 + 600) ct / 40 kWh; averaging the member prices would give 80.
+    expect(getProviderPriceInclBaseFeeCtPerKwh(others)).toBe(70)
+    expect(getProviderPriceInclBaseFeeCtPerKwh(affectedOthers)).toBeNull()
+    expect(getObservedProviderRateCtPerKwh(affectedOthers)).toBe(55)
+    expect(getProviderPriceInclBaseFeeCtPerKwh(affectedOthers.members!.find(({ name }) => name === 'Epsilon')!)).toBe(100)
   })
 
   it('handles provider sets larger than the color palette deterministically', () => {

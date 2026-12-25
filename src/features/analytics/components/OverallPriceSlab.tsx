@@ -3,13 +3,13 @@ import {
   formatCtPerKwhAsEuroAmount,
   formatCurrency,
   formatKwh,
-  formatMonthLabel,
 } from '../../../shared/lib'
 import type {
   OverallChargingPriceResult,
   TariffConflict,
 } from '../model/overallChargingPrice'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
+import { formatConflictMonth } from './analyticsPeriodLabels'
 import { OverallPriceInfoDisclosure } from './OverallPriceInfoDisclosure'
 
 /** Props for the presentational lifetime Overall Price Floating Slab. */
@@ -24,11 +24,6 @@ export interface OverallPriceSlabProps {
   onReviewTariffs: () => void
   /** Existing Analytics composition mode for the slab and disclosure. */
   layoutMode: AnalyticsLayoutMode
-}
-
-function formatConflictMonth(month: string): string {
-  const [year, monthNumber] = month.split('-').map(Number)
-  return formatMonthLabel(year, monthNumber - 1)
 }
 
 function formatConflictDescription(conflict: TariffConflict): string {

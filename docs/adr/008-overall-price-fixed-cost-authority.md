@@ -69,6 +69,14 @@ Use a split authority for the Overall Price calculation:
 implemented Analytics data flow; this ADR retains the fixed-cost authority
 decision and rationale.
 
+## Note: Provider Prices (2026-12-25)
+
+The prices including the base fee in Billing providers use the same fee rules and
+data sources. They differ in three ways: only the days of the selected period
+count, fees are rounded once per provider instead of once in total, and a problem
+makes the price unavailable for the affected provider instead of for the whole
+calculation.
+
 ## Relationship to ADR 006
 
 This decision complements and does not supersede ADR 006.

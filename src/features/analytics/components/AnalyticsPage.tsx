@@ -43,6 +43,7 @@ export function AnalyticsPage({
     previousResult,
     comparison,
     providerBreakdown,
+    isProviderBreakdownLoading,
     isLoading: isMonthlyLoading,
     error: monthlyError,
     retry: retryMonthlySessions,
@@ -125,11 +126,11 @@ export function AnalyticsPage({
             />
           </div>
           <div className="min-w-0">
-            <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isMonthlyLoading} error={monthlyError} layoutMode={layoutMode} />
+            <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isProviderBreakdownLoading} error={monthlyError} layoutMode={layoutMode} />
           </div>
         </div>
       ) : (
-        <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isMonthlyLoading} error={monthlyError} layoutMode={layoutMode} />
+        <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isProviderBreakdownLoading} error={monthlyError} layoutMode={layoutMode} />
       )}
       <section aria-label="Lifetime overall price" className="space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-slab-secondary">Lifetime · All recorded sessions</p>

@@ -1,5 +1,20 @@
 import type { ChargingSession } from '../../charging-sessions'
 import type { AnalyticsPeriodBounds } from './analyticsPeriods'
+import type { TariffConflict } from './baseFees'
+
+/** Why the base fees of a provider row are unknown. */
+export type BaseFeeProblem =
+  | { reason: 'unreadable_tariff_history' }
+  | { reason: 'missing_tariff_history' }
+  | {
+      reason: 'overlapping_paid_tariffs'
+      conflicts: readonly [TariffConflict, ...TariffConflict[]]
+    }
+
+/** Base fees counted for a provider row in the selected period. */
+export type ProviderRowBaseFee =
+  | { status: 'ready'; feeCents: number }
+  | { status: 'unavailable'; problems: readonly [BaseFeeProblem, ...BaseFeeProblem[]] }
 
 /** Aggregated billed amount and energy for one normalized billing-provider snapshot. */
 export interface BillingProviderGroup {
@@ -11,6 +26,8 @@ export interface BillingProviderGroup {
   validBilledEnergySessionCount: number
   billedEnergyKwh: number | null
   totalCostCents: number | null
+  /** Absent when no base fee counts for this row. */
+  baseFee?: ProviderRowBaseFee
 }
 
 /** Owner-scoped selected-period totals grouped by recorded billing-provider snapshots. */
@@ -38,6 +55,46 @@ export function getObservedProviderRateCtPerKwh(group: BillingProviderGroup): nu
     && group.totalCostCents >= 0
     ? group.totalCostCents / group.billedEnergyKwh
     : null
+}
+
+/**
+ * Returns cents per billed kWh including the row's base fees.
+ *
+ * Without a base fee this is the observed session rate. It is null when the
+ * observed session rate or the base fees are unavailable.
+ */
+export function getProviderPriceInclBaseFeeCtPerKwh(group: BillingProviderGroup): number | null {
+  const observedRate = getObservedProviderRateCtPerKwh(group)
+  if (observedRate === null || !group.baseFee) return observedRate
+  if (group.baseFee.status === 'unavailable' || group.billedEnergyKwh === null) return null
+  return observedRate + group.baseFee.feeCents / group.billedEnergyKwh
+}
+
+/**
+ * Pools the base fees of several providers or rows.
+ *
+ * One unknown fee makes the pooled fee unavailable, so that a price never
+ * silently leaves a fee out.
+ */
+export function poolBaseFees(
+  baseFees: readonly (ProviderRowBaseFee | undefined)[],
+): ProviderRowBaseFee | undefined {
+  const [firstProblem, ...remainingProblems] = baseFees.flatMap(
+    (baseFee) => baseFee?.status === 'unavailable' ? baseFee.problems : [],
+  )
+  if (firstProblem) {
+    return { status: 'unavailable', problems: [firstProblem, ...remainingProblems] }
+  }
+
+  const feeCents = baseFees.flatMap((baseFee) => baseFee?.status === 'ready' ? [baseFee.feeCents] : [])
+  return feeCents.length > 0
+    ? { status: 'ready', feeCents: feeCents.reduce((total, fee) => total + fee, 0) }
+    : undefined
+}
+
+/** Returns the row identity of a recorded provider name; empty for blank names. */
+export function normalizeProviderName(snapshot: string | null | undefined): string {
+  return (snapshot ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 interface MutableBillingProviderGroup {
@@ -83,7 +140,7 @@ export function calculateBillingProviderBreakdown(
 
   for (const session of includedSessions) {
     const snapshot = (session.provider_name_snapshot ?? '').trim()
-    const normalizedName = snapshot.replace(/\s+/g, ' ').toLowerCase()
+    const normalizedName = normalizeProviderName(snapshot)
     const timestamp = new Date(session.session_timestamp).getTime()
     let group = groupsByName.get(normalizedName)
 

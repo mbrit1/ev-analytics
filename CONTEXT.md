@@ -54,3 +54,7 @@ _Avoid_: Remove tariff
 **Observed session rate**:
 Recorded session spend divided by billed energy, without base fees.
 _Avoid_: Provider price, tariff price
+
+**Price incl. base fee**:
+Recorded session spend plus the base fees counted for the period, divided by billed energy.
+_Avoid_: Effective price, total price

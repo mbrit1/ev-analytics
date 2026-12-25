@@ -1,4 +1,4 @@
-import { getObservedProviderRateCtPerKwh, type BillingProviderGroup } from './billingProviderBreakdown'
+import { getProviderPriceInclBaseFeeCtPerKwh, poolBaseFees, type BillingProviderGroup } from './billingProviderBreakdown'
 
 type BillingProviderLayoutMode = 'sidebar' | 'bottom-dock'
 const PROVIDER_COLORS = ['#009E73', '#007AFF', '#E69F00', '#986CC7', '#D55E00', '#007C91', '#5B5FC7', '#6F7F28', '#8F694A'] as const
@@ -43,11 +43,13 @@ function assignProviderColors(groups: readonly BillingProviderGroup[]): Map<stri
 function addGroupTotals(groups: readonly BillingProviderGroup[]): Omit<BillingProviderGroup, 'normalizedName' | 'name'> {
   const hasEnergy = groups.some(({ billedEnergyKwh }) => billedEnergyKwh !== null)
   const hasInvalidCost = groups.some(({ totalCostCents }) => totalCostCents === null)
+  const baseFee = poolBaseFees(groups.map((group) => group.baseFee))
   return {
     sessionCount: groups.reduce((sum, group) => sum + group.sessionCount, 0),
     validBilledEnergySessionCount: groups.reduce((sum, group) => sum + group.validBilledEnergySessionCount, 0),
     billedEnergyKwh: hasEnergy ? groups.reduce((sum, group) => sum + (group.billedEnergyKwh ?? 0), 0) : null,
     totalCostCents: hasInvalidCost ? null : groups.reduce((sum, group) => sum + (group.totalCostCents ?? 0), 0),
+    ...(baseFee ? { baseFee } : {}),
   }
 }
 
@@ -81,12 +83,12 @@ export function groupBillingProviders(
       ? left.billedEnergyKwh
       : sortBy === 'spending'
         ? left.totalCostCents
-        : getObservedProviderRateCtPerKwh(left)
+        : getProviderPriceInclBaseFeeCtPerKwh(left)
     const rightValue = sortBy === 'energy'
       ? right.billedEnergyKwh
       : sortBy === 'spending'
         ? right.totalCostCents
-        : getObservedProviderRateCtPerKwh(right)
+        : getProviderPriceInclBaseFeeCtPerKwh(right)
     if (leftValue === null || rightValue === null) {
       return leftValue === rightValue ? compareName(left, right) : leftValue === null ? 1 : -1
     }

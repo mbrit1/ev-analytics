@@ -53,6 +53,7 @@ const emptyMonthlyQuery = {
   previousResult: monthlyResult,
   comparison: emptyComparison,
   providerBreakdown: emptyProviderBreakdown,
+  isProviderBreakdownLoading: false,
   isLoading: false,
   error: null,
   retry: vi.fn(),
@@ -78,6 +79,18 @@ const readyOverallPrice: OverallChargingPriceQueryState = {
  * focus recovery, technical error handling, and local-date rollover behavior.
  */
 describe('AnalyticsPage', () => {
+  it('keeps only the provider slab loading while tariff history is read', () => {
+    // Arrange: Sessions are ready before the tariff history.
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, isProviderBreakdownLoading: true })
+
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+
+    // Assert
+    expect(screen.getByText('Loading billing providers')).toBeInTheDocument()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+  })
+
   beforeEach(() => {
     vi.mocked(useMonthlySessionSpend).mockReturnValue(emptyMonthlyQuery)
     vi.mocked(useOverallChargingPrice).mockReturnValue(readyOverallPrice)
@@ -223,6 +236,7 @@ describe('AnalyticsPage', () => {
         previousResult: monthlyResult,
         comparison: emptyComparison,
         isLoading: false,
+        isProviderBreakdownLoading: false,
         error: null,
         retry: vi.fn(),
       }
@@ -346,6 +360,7 @@ describe('AnalyticsPage', () => {
         previousResult,
         comparison: comparePreviousPeriod(result, previousResult, period, previousPeriod),
         isLoading: false,
+        isProviderBreakdownLoading: false,
         error: null,
         retry: vi.fn(),
       }
@@ -481,6 +496,7 @@ describe('AnalyticsPage', () => {
         result: monthlyResult,
         providerBreakdown: calculateBillingProviderBreakdown([], period),
         isLoading: false,
+        isProviderBreakdownLoading: false,
         error: null,
         retry: vi.fn(),
         previousResult: monthlyResult,
@@ -534,6 +550,7 @@ describe('AnalyticsPage', () => {
       result: monthlyResult,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
+      isProviderBreakdownLoading: false,
       error: null,
       retry: vi.fn(),
       previousResult: monthlyResult,
@@ -588,6 +605,7 @@ describe('AnalyticsPage', () => {
       result: monthlyResult,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
+      isProviderBreakdownLoading: false,
       error: null,
       retry: vi.fn(),
       previousResult: monthlyResult,
@@ -782,6 +800,7 @@ describe('AnalyticsPage', () => {
         providerBreakdown: emptyProviderBreakdown,
         comparison: { status: 'compared', spending: { status: 'percentage', percentage: 25 }, energy: { status: 'percentage', percentage: 10 }, priceDifferenceEurPerKwh: 0.03 },
         isLoading: false,
+        isProviderBreakdownLoading: false,
         error: null,
         retry: vi.fn(),
       }
