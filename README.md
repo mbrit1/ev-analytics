@@ -14,6 +14,7 @@ This app replaces spreadsheet workflows with structured EV charging session trac
 - Offline-first charging session entry and editing
 - Local persistence with Dexie and queued sync via the outbox pattern
 - User-triggered recovery for duplicate provider-name sync conflicts
+- Guidance for unsent changes, with a manual retry when an upload is ready
 - Private, single-user Supabase backend with default-deny RLS
 - Tariff, provider, and charging plan modeling
 - Monthly charging-session spend and provider-billed energy analytics

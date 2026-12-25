@@ -1,0 +1,334 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { prepareSession, saveSession } from '../features/charging-sessions';
+import { createSyncOutboxEntry, db, type SyncOutbox } from '../infra/db';
+import { MOCK_AUTH_SESSION } from '../infra/mocks/mockAuth';
+import App from './App';
+
+const api = vi.hoisted(() => ({ from: vi.fn(), getSession: vi.fn(), getUser: vi.fn() }));
+vi.mock('../infra/supabase', () => ({ supabase: { from: api.from, auth: api } }));
+vi.mock('../features/auth', () => ({
+  useAuth: () => ({ user: MOCK_AUTH_SESSION.user, session: MOCK_AUTH_SESSION, loading: false }),
+}));
+
+const owner = MOCK_AUTH_SESSION.user.id;
+const timestamp = new Date('2026-06-01');
+const receipt = prepareSession({
+  user_id: owner, session_mode: 'ad_hoc', session_timestamp: timestamp,
+  charging_type: 'AC', billing_provider_name: 'Local', kwh_billed: 10,
+  ad_hoc_pricing: { pricePerKwh: 59 }, notes: 'private payload',
+});
+const failure = { retry_count: 2, last_attempt_at: timestamp, last_error: 'secret-backend bearer:private-key' };
+function provider(id: string, extra: Partial<SyncOutbox> = {}): SyncOutbox {
+  return {
+    ...createSyncOutboxEntry('providers', 'INSERT', {
+      id, user_id: owner, name: 'Private name', created_at: timestamp, updated_at: timestamp,
+    }, timestamp),
+    ...failure, ...extra,
+  };
+}
+
+/** Exercise the real banner, runtime, local receipt and exact replay against synthetic I/O. */
+describe('upload recovery', () => {
+  const upsert = vi.fn();
+  const select = vi.fn();
+  const lock = vi.fn();
+  const online = () => vi.spyOn(navigator, 'onLine', 'get');
+  const locks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+
+  beforeEach(async () => {
+    await db.sync_outbox.clear();
+    await db.sessions.clear();
+    await db.providers.clear();
+    vi.clearAllMocks();
+    lock.mockImplementation((_name, _options, run) => run());
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: lock } });
+    api.getSession.mockResolvedValue({ data: { session: MOCK_AUTH_SESSION }, error: null });
+    api.getUser.mockResolvedValue({ data: { user: MOCK_AUTH_SESSION.user }, error: null });
+    select.mockResolvedValue({ data: [], error: null });
+    upsert.mockResolvedValue({ error: null });
+    api.from.mockReturnValue({ select, upsert });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    if (locks) Object.defineProperty(navigator, 'locks', locks);
+    else Reflect.deleteProperty(navigator, 'locks');
+  });
+
+  it('keeps the first failure quiet, skips early reconnect and enables one ordinary retry only after backoff', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: new Date(+timestamp + 300) });
+    const connection = online().mockReturnValue(false);
+    render(<App />);
+    await waitFor(() => expect(lock).toHaveBeenCalledOnce());
+    await lock.mock.results[0].value;
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(screen.queryByText(/uploads failed/i)).toBeNull();
+    expect(await screen.findByText(/may still be unsent/i)).toBeVisible();
+
+    // Act: Reconnect just before the deadline. The display timer must never start a pass.
+    vi.setSystemTime(+timestamp + 200);
+    connection.mockReturnValue(true);
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
+    await lock.mock.results[1].value;
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await db.sync_outbox.count()).toBe(1);
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    vi.setSystemTime(+timestamp + 300);
+    const retry = await screen.findByRole('button', { name: 'Retry sync' });
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/only on this device/i)).toHaveTextContent(/private/i);
+    let finish!: (value: { error: null }) => void;
+    upsert.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    retry.focus();
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(upsert).toHaveBeenCalledOnce());
+    expect(retry).toHaveFocus();
+    expect(await db.sync_outbox.count()).toBe(1);
+    finish({ error: null });
+
+    // Assert
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull());
+    expect(screen.getByRole('main')).toHaveFocus();
+    expect(lock).toHaveBeenCalledTimes(3);
+    expect(upsert).toHaveBeenCalledOnce();
+    expect(await db.sync_outbox.count()).toBe(0);
+    expect(await db.sessions.get(receipt.id)).toEqual(receipt);
+    expect(document.body).not.toHaveTextContent(/secret-backend|private-key|private payload/);
+  });
+
+  it('exposes a delayed retry without scheduling it, even after another failed request', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, next_attempt_at: new Date(+timestamp + 400) });
+    upsert.mockResolvedValue({ error: { message: failure.last_error } });
+    render(<App />);
+    // Let startup finish while the clock is still inside backoff.
+    await waitFor(() => expect(lock).toHaveBeenCalledOnce());
+    await lock.mock.results[0].value;
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await screen.findByText(/waiting alone/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+
+    // Act
+    vi.setSystemTime(+timestamp + 400);
+    const retry = await screen.findByRole('button', { name: 'Retry sync' });
+    retry.focus();
+    fireEvent.click(retry);
+
+    // Assert
+    await waitFor(async () => expect((await db.sync_outbox.toArray())[0].retry_count).toBe(3));
+    expect(await screen.findByText(/waiting alone/i)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Upload delayed' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/secret-backend|private-key|private payload/);
+    expect(upsert).toHaveBeenCalledOnce();
+  });
+
+  it('stays quiet offline after the first retry delay ends but still warns after repeated failures', async () => {
+    // Arrange: The delay is over, but no pass has tried again.
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
+    online().mockReturnValue(false);
+    lock.mockResolvedValue(undefined);
+
+    // Act
+    render(<App />);
+
+    // Assert
+    expect(await screen.findByText(/may still be unsent/i)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Upload recovery' })).toBeNull();
+
+    // Act: A second failure is no longer an initial transient one.
+    await db.sync_outbox.toCollection().modify({ retry_count: 2 });
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Uploads pending' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+  });
+
+  it('offers retry for a receipt that was never tried because an earlier upload failed again', async () => {
+    // Arrange: The first receipt is due again and fails, which ends the pass before the second.
+    vi.useFakeTimers({ toFake: ['Date'], now: timestamp });
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify({ ...failure, retry_count: 1, next_attempt_at: timestamp });
+    await saveSession({ ...receipt, id: 'stranded' });
+    upsert.mockResolvedValueOnce({ error: { message: failure.last_error } });
+    render(<App />);
+    expect(await screen.findByText(/waiting alone/i)).toBeVisible();
+    expect(upsert).toHaveBeenCalledOnce();
+
+    // Act
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry sync' }));
+
+    // Assert: Only the second receipt uploads. The first keeps its delay.
+    await waitFor(async () => expect(await db.sync_outbox.count()).toBe(1));
+    expect(upsert).toHaveBeenCalledTimes(2);
+    expect(upsert.mock.calls[1][0]).toMatchObject({ id: 'stranded' });
+    expect((await db.sync_outbox.toArray())[0]).toMatchObject({ payload: { id: receipt.id }, retry_count: 2 });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Upload delayed' })).toBeVisible();
+  });
+
+  it('preserves typed review behind another failure and cancellation leaves both entries intact', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const staged = {
+      id: 'typed', name: 'Synthetic provider', user_id: owner, created_at: timestamp, updated_at: timestamp,
+    };
+    await db.providers.add(staged);
+    await db.sync_outbox.bulkAdd([
+      provider('legacy'), provider('typed', { payload: staged, failure_kind: 'provider-name-conflict' }),
+    ]);
+    const before = await db.sync_outbox.toArray();
+    render(<App />);
+
+    // Act
+    const review = await screen.findByRole('button', { name: 'Review provider conflict' });
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    await waitFor(() => expect(lock).toHaveBeenCalledOnce());
+    await lock.mock.results[0].value;
+    select.mockReturnValueOnce({
+      is: async () => ({ data: [{ ...staged, id: 'canonical' }], error: null }),
+    }).mockReturnValueOnce({ eq: async () => ({ data: [], error: null }) });
+    await user.click(review);
+    await screen.findByRole('button', { name: 'Use existing provider' });
+    await user.keyboard('{Escape}');
+
+    // Assert
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(review).toHaveFocus();
+    expect(await db.providers.get(staged.id)).toEqual(staged);
+    expect(await db.sync_outbox.toArray()).toEqual(before);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('shows both useful actions for mixed failures and rechecks the owner before retry', async () => {
+    // Arrange
+    const independentId = await db.sync_outbox.bulkAdd([
+      provider('conflict', { failure_kind: 'provider-name-conflict' }),
+      provider('independent', { next_attempt_at: new Date(Date.now() + 60_000) }),
+    ]);
+    render(<App />);
+    await screen.findByText(/waiting alone/i);
+    await waitFor(() => expect(lock).toHaveBeenCalledOnce());
+    await lock.mock.results[0].value;
+    await db.sync_outbox.update(independentId, { next_attempt_at: timestamp });
+    const retry = await screen.findByRole('button', { name: 'Retry sync' });
+    expect(screen.getByRole('button', { name: 'Review provider conflict' })).toBeVisible();
+    api.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'foreign' } } }, error: null });
+
+    // Act
+    fireEvent.click(retry);
+    await screen.findByText(/couldn’t request sync/i);
+
+    // Assert
+    expect(lock).toHaveBeenCalledOnce();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await db.sync_outbox.count()).toBe(2);
+    expect(document.body).not.toHaveTextContent(/foreign|independent|secret-backend|Private name/);
+  });
+
+  it('keeps ownership uncertainty private and does not offer a provider action', async () => {
+    // Arrange
+    const row = provider('foreign-provider', { failure_kind: 'provider-name-conflict' });
+    row.payload.user_id = 'foreign-owner';
+    await db.sync_outbox.add(row);
+
+    // Act
+    render(<App />);
+    await screen.findByText('Unable to check uploads');
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Review provider conflict' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/foreign|secret-backend|Private name|synced/i);
+  });
+
+  it('keeps a missing receipt out of manual retry', async () => {
+    // Arrange
+    await saveSession(receipt);
+    await db.sessions.delete(receipt.id);
+    await db.sync_outbox.toCollection().modify({ ...failure, next_attempt_at: timestamp });
+
+    // Act
+    render(<App />);
+    await screen.findByText(/its upload is blocked/i);
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await db.sync_outbox.count()).toBe(1);
+    expect(document.body).not.toHaveTextContent(/saved locally|private payload|secret-backend/);
+  });
+
+  it('keeps offline saves behind a generic terminal boundary and never offers retry for later work', async () => {
+    // Arrange
+    online().mockReturnValue(false);
+    await saveSession(receipt);
+    await db.sync_outbox.toCollection().modify(failure);
+    render(<App />);
+    await screen.findByText(/later uploads/i);
+
+    // Act
+    const second = { ...receipt, id: 'later', notes: 'offline' };
+    await saveSession(second);
+    await waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
+    await lock.mock.results[1].value;
+
+    // Assert
+    expect(await db.sessions.get(second.id)).toEqual(second);
+    expect(await db.sync_outbox.count()).toBe(2);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/secret-backend|private-key/);
+  });
+
+  it('allows a local recheck after an unreadable queue without starting sync or disclosing the error', async () => {
+    // Arrange
+    const read = vi.spyOn(db.sync_outbox, 'toArray').mockRejectedValue(new Error('private database details'));
+    render(<App />);
+    const check = await screen.findByRole('button', { name: 'Check again' });
+    expect(document.body).not.toHaveTextContent(/private database|saved locally|synced/i);
+    let complete!: (rows: SyncOutbox[]) => void;
+    read.mockReturnValueOnce(new Promise<SyncOutbox[]>(resolve => { complete = resolve; }) as ReturnType<typeof db.sync_outbox.toArray>);
+
+    // Act
+    check.focus();
+    fireEvent.click(check);
+    await screen.findByText('Checking uploads…');
+    expect(check).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(check);
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockRestore();
+    complete([]);
+
+    // Assert
+    await waitFor(() => expect(screen.queryByText(/unable to check uploads/i)).toBeNull());
+    expect(lock).toHaveBeenCalledOnce();
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed download separate from upload failures', async () => {
+    // Arrange
+    await db.sessions.put(receipt);
+    select.mockResolvedValue({ data: null, error: { message: 'secret-backend' } });
+
+    // Act
+    render(<App />);
+
+    // Assert
+    await screen.findByText(/sessions couldn’t be refreshed/i);
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/uploads failed|saved locally|secret-backend/);
+  });
+});

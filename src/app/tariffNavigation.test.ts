@@ -77,7 +77,7 @@ describe('app-owned tariff navigation', () => {
     vi.mocked(useSyncStatus).mockReturnValue({
       queueLength: 0, hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: false, blockingErrorMessage: undefined, retryCount: undefined, nextRetryAt: undefined,
+      hasBlockingSyncError: false, retryCount: undefined, nextRetryAt: undefined,
       oldestPendingAt: undefined,
       hydration: { providers: { status: 'ready' }, charging_plans: { status: 'ready' }, sessions: { status: 'ready' } },
       hasHydrationFailure: false, isHydrating: false, displayState: 'synced', isLoading: false,

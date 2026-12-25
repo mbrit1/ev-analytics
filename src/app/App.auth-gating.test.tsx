@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AuthError } from '@supabase/supabase-js';
 import App from './App';
 import { useAuth, type SignOutCheck } from '../features/auth';
@@ -155,7 +155,6 @@ vi.mock('../features/offline-sync', () => ({
     hasPendingSync: false,
     pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
     hasBlockingSyncError: false,
-    blockingErrorMessage: undefined,
     retryCount: undefined,
     nextRetryAt: undefined,
     oldestPendingAt: undefined,
@@ -180,6 +179,7 @@ vi.mock('../features/offline-sync', () => ({
  * the app shell, and the sign-out UI invokes the auth hook action.
  */
 describe('App auth gating', () => {
+  afterEach(() => vi.unstubAllGlobals());
   const mockSignOut = vi.fn();
   const recoveryOpen = vi.fn();
   const recoveryCancel = vi.fn();
@@ -206,7 +206,6 @@ describe('App auth gating', () => {
       hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
       hasBlockingSyncError: false,
-      blockingErrorMessage: undefined,
       retryCount: undefined,
       nextRetryAt: undefined,
       oldestPendingAt: undefined,
@@ -386,7 +385,6 @@ describe('App auth gating', () => {
       hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
       hasBlockingSyncError: false,
-      blockingErrorMessage: undefined,
       retryCount: undefined,
       nextRetryAt: undefined,
       oldestPendingAt: undefined,
@@ -769,7 +767,7 @@ describe('App auth gating', () => {
     vi.mocked(useSyncStatus).mockReturnValue({
       queueLength: 0, hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: false, blockingErrorMessage: undefined, retryCount: undefined, nextRetryAt: undefined,
+      hasBlockingSyncError: false, retryCount: undefined, nextRetryAt: undefined,
       oldestPendingAt: undefined,
       hydration: { providers: { status: 'loading' }, charging_plans: { status: 'loading' }, sessions: { status: 'ready' } },
       hasHydrationFailure: false, isHydrating: true, displayState: 'syncing', isLoading: false,
@@ -791,7 +789,7 @@ describe('App auth gating', () => {
     vi.mocked(useSyncStatus).mockReturnValue({
       queueLength: 0, hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: false, blockingErrorMessage: undefined, retryCount: undefined, nextRetryAt: undefined,
+      hasBlockingSyncError: false, retryCount: undefined, nextRetryAt: undefined,
       oldestPendingAt: undefined,
       hydration: { providers: { status: 'failed', failureKind: 'network' }, charging_plans: { status: 'ready' }, sessions: { status: 'ready' } },
       hasHydrationFailure: true, isHydrating: false, displayState: 'sync-issue', isLoading: false,
@@ -814,7 +812,7 @@ describe('App auth gating', () => {
     vi.mocked(useSyncStatus).mockReturnValue({
       queueLength: 0, hasPendingSync: false,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: false, blockingErrorMessage: undefined, retryCount: undefined, nextRetryAt: undefined,
+      hasBlockingSyncError: false, retryCount: undefined, nextRetryAt: undefined,
       oldestPendingAt: undefined,
       hydration: { providers: { status: 'loading' }, charging_plans: { status: 'ready' }, sessions: { status: 'ready' } },
       hasHydrationFailure: false, isHydrating: true, displayState: 'syncing', isLoading: false,
@@ -828,7 +826,7 @@ describe('App auth gating', () => {
     expect(await screen.findByTestId('tariff-location-hydration')).toHaveTextContent('loading:ready');
   });
 
-  it('shows a sync issue alert when blocking sync error metadata is present', () => {
+  it('describes eligible uploads without technical details or automatic retry promises', () => {
     // Arrange: Authenticated user with a blocking sync error in outbox status.
     vi.mocked(useAuth).mockReturnValue({
       user: {
@@ -850,7 +848,7 @@ describe('App auth gating', () => {
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 1, provider_plan_selections: 0 },
       hasBlockingSyncError: true,
       blockingErrorKind: 'retryable',
-      blockingErrorMessage: 'Unsupported sync table: provider_plan_selections',
+      recovery: { retry: true },
       retryCount: 1,
       nextRetryAt: new Date('2026-05-30T10:15:00.000Z'),
       oldestPendingAt: new Date('2026-05-30T10:00:00.000Z'),
@@ -869,16 +867,16 @@ describe('App auth gating', () => {
     render(<App />);
 
     // Assert
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Sync issue');
-    expect(alert).toHaveTextContent('Unsupported sync table: provider_plan_selections');
-    expect(alert).toHaveTextContent('Data is saved locally and will retry automatically.');
-    expect(alert).not.toHaveTextContent('Sync paused');
-    expect(screen.queryByRole('button', { name: 'Resolve provider conflict' })).not.toBeInTheDocument();
+    const notice = screen.getByRole('region', { name: 'Upload recovery' });
+    expect(notice).toHaveTextContent('Uploads pending');
+    expect(notice).toHaveTextContent('unconfirmed');
+    expect(notice).not.toHaveTextContent(/automatically|Unsupported sync table/);
+    expect(screen.queryByRole('button', { name: 'Review provider conflict' })).not.toBeInTheDocument();
   });
 
   it('shows a typed terminal provider conflict with a global resolve action', async () => {
     // Arrange: Authenticate a user with complete typed provider-conflict recovery metadata.
+    vi.stubGlobal('navigator', { onLine: true, locks: {} });
     const user = userEvent.setup();
     vi.mocked(useAuth).mockReturnValue({
       user: {
@@ -900,7 +898,7 @@ describe('App auth gating', () => {
       pendingByTable: { providers: 1, charging_plans: 1, sessions: 0, provider_plan_selections: 0 },
       hasBlockingSyncError: true,
       blockingErrorKind: 'terminal',
-      blockingErrorMessage: 'Provider name already exists remotely (active, case-insensitive)',
+      recovery: { provider: { terminalOutboxId: 42, stagedProviderId: 'provider-staged-conflict' } },
       blockingOutboxId: 42,
       blockingFailureKind: 'provider-name-conflict',
       blockingProviderId: 'provider-staged-conflict',
@@ -922,18 +920,11 @@ describe('App auth gating', () => {
     // Act: Render the app and request recovery from the global blocking alert.
     render(<App />);
 
-    // Assert: Terminal copy remains visible and the global alert offers typed conflict resolution.
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Sync paused');
-    expect(alert).toHaveTextContent(
-      'Provider name already exists remotely (active, case-insensitive)'
-    );
-    expect(alert).toHaveTextContent(
-      'Data is saved locally. Resolve this conflict before sync can continue.'
-    );
-    expect(alert).not.toHaveTextContent('will retry automatically');
-    expect(alert).not.toHaveTextContent('Next retry after');
-    const resolveAction = screen.getByRole('button', { name: 'Resolve provider conflict' });
+    // Assert
+    const notice = await screen.findByRole('region', { name: 'Upload recovery' });
+    expect(notice).toHaveTextContent('A provider name is already in use');
+    expect(notice).not.toHaveTextContent(/case-insensitive|will retry automatically/);
+    const resolveAction = screen.getByRole('button', { name: 'Review provider conflict' });
     await user.click(resolveAction);
     expect(providerConflictRecoveryMocks.useProviderConflictRecovery).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user-1' }),
@@ -1025,7 +1016,7 @@ describe('App auth gating', () => {
       pendingByTable: { providers: 1, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
       hasBlockingSyncError: true,
       blockingErrorKind: 'terminal',
-      blockingErrorMessage: 'A generic provider upload failed.',
+      recovery: { legacy: true },
       blockingOutboxId: 42,
       retryCount: 2,
       nextRetryAt: undefined,
@@ -1048,105 +1039,9 @@ describe('App auth gating', () => {
     expect(providerConflictRecoveryMocks.useProviderConflictRecovery).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user-1' }),
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('A generic provider upload failed.');
-    expect(screen.queryByRole('button', { name: 'Resolve provider conflict' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Upload recovery' })).toHaveTextContent('A provider upload failed.');
+    expect(screen.queryByRole('button', { name: 'Review provider conflict' })).not.toBeInTheDocument();
     expect(recoveryOpen).not.toHaveBeenCalled();
-  });
-
-  it('does not show the provider-conflict action when typed recovery metadata is incomplete', () => {
-    // Arrange: Authenticate a user with a typed terminal conflict but no stable outbox identity.
-    vi.mocked(useAuth).mockReturnValue({
-      user: {
-        id: 'user-1',
-        email: 'driver@example.com',
-        app_metadata: {},
-        user_metadata: {},
-        aud: 'authenticated',
-        created_at: new Date().toISOString(),
-      },
-      session: null,
-      loading: false,
-      signIn: vi.fn(),
-      signOut: mockSignOut,
-    });
-    const syncStatus: ProviderConflictSyncStatus = {
-      queueLength: 1,
-      hasPendingSync: true,
-      pendingByTable: { providers: 1, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: true,
-      blockingErrorKind: 'terminal',
-      blockingErrorMessage: 'Provider name already exists remotely (active, case-insensitive)',
-      blockingFailureKind: 'provider-name-conflict',
-      blockingProviderId: 'provider-staged-conflict',
-      retryCount: 1,
-      nextRetryAt: undefined,
-      oldestPendingAt: new Date('2026-05-30T10:00:00.000Z'),
-      hydration: {
-        providers: { status: 'ready' },
-        charging_plans: { status: 'ready' },
-        sessions: { status: 'ready' },
-      },
-      hasHydrationFailure: false,
-      isHydrating: false,
-      displayState: 'sync-issue',
-      isLoading: false,
-    };
-    vi.mocked(useSyncStatus).mockReturnValue(syncStatus);
-
-    // Act: Render the app while the typed conflict lacks a stable outbox ID.
-    render(<App />);
-
-    // Assert: Generic terminal copy remains, but recovery cannot start without both identities.
-    expect(screen.getByRole('alert')).toHaveTextContent('Sync paused');
-    expect(screen.queryByRole('button', { name: 'Resolve provider conflict' })).not.toBeInTheDocument();
-  });
-
-  it('does not show the provider-conflict action when typed recovery lacks a staged provider ID', () => {
-    // Arrange: Authenticate a user with a typed terminal conflict but no staged provider identity.
-    vi.mocked(useAuth).mockReturnValue({
-      user: {
-        id: 'user-1',
-        email: 'driver@example.com',
-        app_metadata: {},
-        user_metadata: {},
-        aud: 'authenticated',
-        created_at: new Date().toISOString(),
-      },
-      session: null,
-      loading: false,
-      signIn: vi.fn(),
-      signOut: mockSignOut,
-    });
-    const syncStatus: ProviderConflictSyncStatus = {
-      queueLength: 1,
-      hasPendingSync: true,
-      pendingByTable: { providers: 1, charging_plans: 0, sessions: 0, provider_plan_selections: 0 },
-      hasBlockingSyncError: true,
-      blockingErrorKind: 'terminal',
-      blockingErrorMessage: 'Provider name already exists remotely (active, case-insensitive)',
-      blockingOutboxId: 42,
-      blockingFailureKind: 'provider-name-conflict',
-      retryCount: 1,
-      nextRetryAt: undefined,
-      oldestPendingAt: new Date('2026-05-30T10:00:00.000Z'),
-      hydration: {
-        providers: { status: 'ready' },
-        charging_plans: { status: 'ready' },
-        sessions: { status: 'ready' },
-      },
-      hasHydrationFailure: false,
-      isHydrating: false,
-      displayState: 'sync-issue',
-      isLoading: false,
-    };
-    vi.mocked(useSyncStatus).mockReturnValue(syncStatus);
-
-    // Act: Render the app while the typed conflict lacks a staged provider ID.
-    render(<App />);
-
-    // Assert: Generic terminal copy remains, but recovery cannot start without both identities.
-    expect(screen.getByRole('alert')).toHaveTextContent('Sync paused');
-    expect(screen.queryByRole('button', { name: 'Resolve provider conflict' })).not.toBeInTheDocument();
   });
 
   it('does not show sync issue alert for first-failure sync state', () => {
@@ -1170,7 +1065,6 @@ describe('App auth gating', () => {
       hasPendingSync: true,
       pendingByTable: { providers: 0, charging_plans: 0, sessions: 1, provider_plan_selections: 0 },
       hasBlockingSyncError: false,
-      blockingErrorMessage: undefined,
       retryCount: 1,
       nextRetryAt: new Date('2026-05-30T10:15:00.000Z'),
       oldestPendingAt: new Date('2026-05-30T10:00:00.000Z'),
@@ -1189,6 +1083,6 @@ describe('App auth gating', () => {
     render(<App />);
 
     // Assert
-    expect(screen.queryByText('Sync issue')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Upload recovery' })).not.toBeInTheDocument();
   });
 });

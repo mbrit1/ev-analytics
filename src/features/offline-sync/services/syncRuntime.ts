@@ -1,9 +1,10 @@
+import { supabase } from '../../../infra/supabase';
 import { db } from '../../../infra/db';
 import type {
   InitialSyncResult,
   SyncRuntimeHydrationSnapshot,
 } from '../model/types';
-import { initialSync, processOutbox } from './syncEngine';
+import { describeUploadRecovery, initialSync, processOutbox } from './syncEngine';
 import { runWithSyncExclusion, SyncExclusionUnavailableError } from './syncExclusion';
 
 /** The runtime passes one authenticated identity to both phases of a cycle. */
@@ -65,6 +66,8 @@ const activeRuntimeRetries = new Set<() => void>();
 const hydrationStateListeners = new Set<() => void>();
 
 interface ActiveSyncRuntimeControl {
+  userId: string;
+  requestUpload: () => Promise<void> | undefined;
   pauseForExclusiveWork: () => Promise<void>;
   resumeAfterExclusiveWork: () => void;
 }
@@ -122,6 +125,23 @@ export function subscribeSyncRuntimeHydration(listener: () => void): () => void 
 /** Requests a new hydration pass from every active authenticated runtime. */
 export function retryActiveSyncRuntime(): void {
   activeRuntimeRetries.forEach((retry) => retry());
+}
+
+/** Recheck ownership and eligibility before requesting one ordinary runtime pass. */
+export async function retryPendingUploads(userId: string): Promise<boolean> {
+  const runtime = [...activeRuntimeControls].find(control => control.userId === userId);
+  if (!runtime || !navigator.onLine || !navigator.locks) return false;
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error || session?.user.id !== userId) return false;
+  const rows = await db.sync_outbox.toArray();
+  if (rows.some(row => row.payload.user_id !== userId)) return false;
+  const recovery = await describeUploadRecovery(rows);
+  if (!recovery?.retry || !navigator.onLine || !activeRuntimeControls.has(runtime)
+    || (session.expires_at != null && (!Number.isFinite(session.expires_at) || session.expires_at * 1000 <= Date.now()))) return false;
+  const pass = runtime.requestUpload();
+  if (!pass) return false;
+  await pass;
+  return true;
 }
 
 /**
@@ -301,6 +321,12 @@ export function startSyncRuntime(
   });
 
   const runtimeControl: ActiveSyncRuntimeControl = {
+    userId,
+    requestUpload: () => {
+      if (exclusivePauseCount > 0 || isDisposed) return;
+      requestRun();
+      return activeRunPromise;
+    },
     pauseForExclusiveWork: async () => {
       exclusivePauseCount += 1;
       await activeRunPromise;

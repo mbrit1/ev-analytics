@@ -10,7 +10,7 @@ import {
 } from '../../../infra/db'
 import Dexie, { type Transaction } from 'dexie'
 import {
-  describePendingSync, processOutbox as replayForOwner, initialSync as pullForOwner,
+  describePendingSync, describeUploadRecovery, processOutbox as replayForOwner, initialSync as pullForOwner,
   type InitialSyncOptions, type ProcessOutboxOptions,
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
@@ -1173,6 +1173,9 @@ describe('syncEngine', () => {
       }),
     }) as unknown as ReturnType<typeof supabase.from>)
 
+    const rows = await db.sync_outbox.toArray()
+    expect(await describeUploadRecovery([rows[0]])).toEqual({ overlap: true })
+    expect(await describeUploadRecovery(rows)).toEqual({ overlap: true, retry: true })
     // Act: Process the terminal insert, repair, and dependent mutation in one pass.
     await processOutbox({ now: () => new Date('2026-05-21T12:00:00.000Z') })
 
@@ -1217,6 +1220,7 @@ describe('syncEngine', () => {
       upsert: tableName === 'charging_plans' ? planUpsert : sessionUpsert,
     }) as unknown as ReturnType<typeof supabase.from>)
 
+    expect(await describeUploadRecovery(await db.sync_outbox.toArray())).toEqual({ blocked: true })
     // Act: Process the persisted generic terminal state and following ready row.
     await processOutbox({ now: () => new Date('2026-05-21T12:00:00.000Z') })
 
@@ -2007,6 +2011,24 @@ describe('syncEngine', () => {
     expect(await db.sync_outbox.count()).toBe(2)
   })
 
+  it.each([
+    { id: undefined, providerId: 'staged' },
+    { id: 42, providerId: '' },
+  ])('withholds review when the typed conflict lacks either identity ($id, $providerId)', async ({ id, providerId }) => {
+    // Arrange
+    const conflict: SyncOutbox = {
+      id, table_name: 'providers', action: 'INSERT', payload: buildProvider({ id: providerId }),
+      timestamp: utc('2026-06-01'), retry_count: 1, last_attempt_at: utc('2026-06-02'),
+      failure_kind: 'provider-name-conflict',
+    }
+
+    // Act
+    const recovery = await describeUploadRecovery([conflict])
+
+    // Assert
+    expect(recovery).toEqual({ legacy: true })
+  })
+
   it('quarantines an untyped legacy terminal provider insert without resending or retiring it', async () => {
     // Arrange: historical terminal copy is not durable evidence and cannot authorize a resend.
     const providerUpsert = vi.fn(() => Promise.resolve({ error: null }))
@@ -2045,6 +2067,9 @@ describe('syncEngine', () => {
       timestamp: new Date('2026-05-21T11:02:00.000Z'),
     })
 
+    const rows = await db.sync_outbox.toArray()
+    expect(await describeUploadRecovery(rows.slice(0, 2))).toEqual({ legacy: true })
+    expect(await describeUploadRecovery(rows)).toEqual({ legacy: true, retry: true })
     // Act: a later provider update must not supersede the retained terminal INSERT.
     await processOutbox({ now: () => new Date('2026-05-21T12:00:00.000Z') })
 
@@ -3497,8 +3522,10 @@ describe('syncEngine', () => {
       const rows = await db.sync_outbox.toArray()
 
       // Act: Ask during the wait and after it.
+      expect(await describeUploadRecovery(rows)).toEqual({ firstDelayUntil: +at(60) })
       const duringWait = await describePendingSync(rows)
       vi.setSystemTime(at(60))
+      expect(await describeUploadRecovery(rows)).toEqual({ retry: true })
       const afterWait = await describePendingSync(rows)
 
       // Assert: Guidance agrees with what a sync pass would do.
@@ -4254,6 +4281,7 @@ describe('syncEngine', () => {
       await queuePlan(buildChargingPlan({ affiliation: 'Club' }), rejected('charging_plans_affiliation_object_check'))
       await queuePlan(buildChargingPlan({ id: 'plan-later', provider_id: 'other' }))
 
+      expect(await describeUploadRecovery(await db.sync_outbox.toArray())).toEqual({ retry: true })
       // Act: Replay after the fix.
       await processOutbox()
 

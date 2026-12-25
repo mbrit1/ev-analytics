@@ -263,27 +263,101 @@ export type PendingSyncGuidance =
   | { kind: 'provider'; terminalOutboxId: number; stagedProviderId: string }
   | { kind: 'overlap' | 'blocked' | 'delayed' | 'retry' | 'missing' };
 
-/** Describe only a verified owner's queue. Never expose a stored error or payload. */
-export async function describePendingSync(rows: SyncOutbox[]): Promise<PendingSyncGuidance> {
-  const ordered = [...rows].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+function inReplayOrder(rows: SyncOutbox[]) {
+  return [...rows].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime()
     || (a.id ?? 0) - (b.id ?? 0));
-  const conflict = ordered.find(isTypedTerminalProviderNameConflict);
-  if (conflict?.id != null && conflict.payload.id) {
-    return { kind: 'provider', terminalOutboxId: conflict.id, stagedProviderId: conflict.payload.id };
-  }
+}
 
+// Both recovery surfaces must respect the same boundaries as replay. Include
+// terminal rows for guidance but never consider work beyond a hard stop.
+function* reachableRows(ordered: SyncOutbox[]) {
   const { isBehindRetry, sessionQueues, blockedDependencies } = indexOutbox(ordered);
-  let fallback: PendingSyncGuidance = { kind: 'blocked' };
-  const now = new Date();
   for (const row of ordered) {
     if (isTerminalOutboxItem(row)) {
+      yield row;
       if (!canContinuePastTerminalOutboxItem(row)) break;
-      if (isBlockedChargingPlanOverlap(row)) fallback = { kind: 'overlap' };
       continue;
     }
     if (row.table_name === 'sessions' && sessionQueues.get(row.payload.id)?.entries[0] !== row) continue;
-    if (isBehindRetry(row)) continue;
-    if (!getOutboxIdentity(row) || blockedDependencies(row).size > 0) continue;
+    if (isBehindRetry(row) || !getOutboxIdentity(row) || blockedDependencies(row).size > 0) continue;
+    yield row;
+  }
+}
+
+function providerReview(ordered: SyncOutbox[]) {
+  const conflict = ordered.find(isTypedTerminalProviderNameConflict);
+  if (conflict?.id != null && conflict.payload.id) {
+    return { terminalOutboxId: conflict.id, stagedProviderId: conflict.payload.id };
+  }
+}
+
+/** Safe facts about queued uploads. A retry applies only to reachable work. */
+export interface UploadRecovery {
+  provider?: { terminalOutboxId: number; stagedProviderId: string };
+  overlap?: boolean;
+  legacy?: boolean;
+  blocked?: boolean;
+  missing?: boolean;
+  retry?: boolean;
+  delayedUntil?: number;
+  firstDelayUntil?: number;
+}
+
+/** Keep simultaneous problems independent without forwarding errors or queued values. */
+export async function describeUploadRecovery(rows: SyncOutbox[]): Promise<UploadRecovery | undefined> {
+  if (!rows.some(row => row.last_error != null || row.next_attempt_at || isBlockedProviderNameConflict(row))) {
+    return undefined;
+  }
+  const ordered = inReplayOrder(rows);
+  const recovery: UploadRecovery = { provider: providerReview(ordered) };
+  const hasTerminal = ordered.some(isTerminalOutboxItem);
+  const now = Date.now();
+  // A repeated failure ends its pass, so later writes may never have been tried.
+  const hasRepeatedDelay = ordered.some(row => (row.retry_count ?? 0) >= 2
+    && row.next_attempt_at != null && row.next_attempt_at.getTime() > now);
+  for (const row of reachableRows(ordered)) {
+    if (isTerminalOutboxItem(row)) {
+      if (isBlockedChargingPlanOverlap(row)) recovery.overlap = true;
+      else if (isBlockedProviderNameConflict(row)) {
+        if (!isTypedTerminalProviderNameConflict(row) || !row.payload.id || row.id == null) recovery.legacy = true;
+      } else recovery.blocked = true;
+      continue;
+    }
+    const deadline = row.next_attempt_at?.getTime();
+    if (deadline != null && deadline > now) {
+      const field = (row.retry_count ?? 0) < 2 ? 'firstDelayUntil' : 'delayedUntil';
+      recovery[field] = Math.min(recovery[field] ?? deadline, deadline);
+      continue;
+    }
+    // A brand-new write is normally handled by its commit trigger. A queued
+    // correction or independent write alongside a reported failure can still help.
+    if (!row.last_error && !row.next_attempt_at && !hasTerminal && !hasRepeatedDelay) continue;
+    if (recovery.retry) continue;
+    if (row.table_name === 'sessions') {
+      const receipt = await db.sessions.get(row.payload.id);
+      if (receipt?.user_id !== row.payload.user_id) {
+        recovery.missing = true;
+        continue;
+      }
+    }
+    recovery.retry = true;
+  }
+  return recovery;
+}
+
+/** Describe only a verified owner's queue. Never expose a stored error or payload. */
+export async function describePendingSync(rows: SyncOutbox[]): Promise<PendingSyncGuidance> {
+  const ordered = inReplayOrder(rows);
+  const provider = providerReview(ordered);
+  if (provider) return { kind: 'provider', ...provider };
+
+  let fallback: PendingSyncGuidance = { kind: 'blocked' };
+  const now = new Date();
+  for (const row of reachableRows(ordered)) {
+    if (isTerminalOutboxItem(row)) {
+      if (isBlockedChargingPlanOverlap(row)) fallback = { kind: 'overlap' };
+      continue;
+    }
     if (row.next_attempt_at && row.next_attempt_at > now) {
       if (fallback.kind === 'blocked') fallback = { kind: 'delayed' };
       continue;

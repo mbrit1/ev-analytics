@@ -1,13 +1,12 @@
 import { AlertCircle, CheckCircle2, Clock3, Loader2 } from 'lucide-react';
-import { useSyncStatus } from '../hooks/useSyncStatus';
+import type { SyncDisplayState } from '../hooks/useSyncStatus';
 
 /**
  * Renders a compact, non-interactive summary of the local outbox sync status.
  */
-export function SyncStatusIndicator({ userId }: { userId: string | undefined }) {
-  const status = useSyncStatus(userId);
+export function SyncStatusIndicator({ displayState }: { displayState: SyncDisplayState }) {
 
-  if (status.displayState === 'sync-issue') {
+  if (displayState === 'sync-issue') {
     return (
       <span
         aria-label="Sync status issue"
@@ -19,7 +18,7 @@ export function SyncStatusIndicator({ userId }: { userId: string | undefined }) 
     );
   }
 
-  if (status.displayState === 'syncing') {
+  if (displayState === 'syncing') {
     return (
       <span
         aria-label="Sync status syncing"
@@ -31,7 +30,7 @@ export function SyncStatusIndicator({ userId }: { userId: string | undefined }) 
     );
   }
 
-  if (status.displayState === 'pending') {
+  if (displayState === 'pending') {
     return (
       <span
         aria-label="Sync status pending"
