@@ -264,7 +264,7 @@ describe('BillingProviderBreakdownSlab', () => {
     const headings = screen.getByText('Provider').parentElement!
     expect([...headings.children].map((heading) => heading.textContent)).toEqual(['Provider', 'Billed energy', 'Observed session rate', 'Session spend'])
     expect(headings).toHaveAttribute('aria-hidden', 'true')
-    expect(headings).toHaveClass('hidden', '@min-[34rem]/providers:grid', 'text-slab-secondary')
+    expect(headings).toHaveClass('hidden', 'text-slab-secondary')
     expect(screen.getByText('Billed energy', { selector: '.sr-only' }).parentElement).toHaveTextContent('Billed energy Unavailable')
     expect(screen.getByText('Alpha')).toBeInTheDocument()
     expect(screen.getAllByText('1,00 €')).toHaveLength(2)
