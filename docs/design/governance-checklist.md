@@ -31,7 +31,9 @@ Use this checklist for every UI-facing change. The default baseline is
   mobile size. Stack dock icons above their labels when available width is tight
   relative to text size. Use the shared adaptive dock-height token for both the
   slab and the main-content reserve, including the bottom inset, lift and
-  clearance. Verify the last content can scroll above the dock.
+  clearance. Verify the last content can scroll above the dock. Keep the dock
+  surface fully opaque: page text must not show through, and backdrop blur
+  cannot be relied on to hide it.
 - Sessions history is a local exception for enlarged text. Keep the cost
   and billed energy at the trailing edge of the card. Wrap them together below
   the metadata when its text-relative minimum and the recorded values no longer
