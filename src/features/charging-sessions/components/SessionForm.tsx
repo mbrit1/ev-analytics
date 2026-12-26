@@ -1114,6 +1114,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 label="Date"
                 value={field.value}
                 onChange={(value) => {
+                  if (value === field.value) return;
                   resetRefusedSave();
                   field.onChange(value);
                 }}
@@ -1145,6 +1146,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                   label="Pricing Source"
                   value={field.value}
                   onChange={(value) => {
+                    if (value === field.value) return;
                     resetRefusedSave();
                     field.onChange(value);
                   }}
