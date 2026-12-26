@@ -370,6 +370,34 @@ describe('SessionForm tariff version boundary', () => {
       ]));
     });
 
+    it.each(['date', 'pricing source'])('still requires a tariff after confirming the unchanged %s', async (field) => {
+      // Arrange: the refused tariff has disappeared and only a differently priced one remains.
+      await db.charging_plans.delete('successor');
+      await db.charging_plans.add(otherTariff);
+      await submitWhileTariffIsDeleted();
+      const plan = screen.getByRole('combobox', { name: /plan/i });
+      expect(plan).toHaveValue('');
+
+      // Act: confirm the current choice without changing what tariffs apply.
+      if (field === 'date') {
+        fireEvent.click(screen.getByRole('button', { name: /date/i }));
+        fireEvent.click(screen.getByRole('button', { name: /set date/i }));
+      } else {
+        const source = screen.getByRole('radio', { name: 'Charging Plan' });
+        expect(source).toHaveAttribute('aria-checked', 'true');
+        fireEvent.click(source);
+      }
+
+      // Assert: the refusal remains and another save cannot accept the replacement price.
+      expect(plan).toHaveValue('');
+      await expectRefusal();
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+      await screen.findByText('Plan is required');
+      expect(await db.sessions.count()).toBe(0);
+      expect(await db.provider_plan_selections.count()).toBe(0);
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
     it('does not select the only other tariff when the user saves again without choosing', async () => {
       // Arrange
       await db.charging_plans.delete('successor');
