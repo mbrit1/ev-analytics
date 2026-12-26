@@ -394,6 +394,28 @@ describe('TariffVersionEditor', () => {
       expect(screen.getByRole('button', { name: 'Remove upcoming prices' })).toHaveFocus();
     });
 
+    it('keeps focus in the dialog when synced data takes the focused button away', async () => {
+      // Arrange: The removal is allowed, and focus is on the button that does it.
+      const user = userEvent.setup();
+      const versions = [{ ...CURRENT, monthly_base_fee: 499 }, { ...PROMOTION, valid_to: null }];
+      const others = [
+        plan('other', '2026-01-01', '2027-03-01', { name: 'Plus' }),
+        plan('other-fee', '2027-03-01', null, { name: 'Plus', monthly_base_fee: 999 }),
+      ];
+      const initialTarget: TariffEditTarget = { kind: 'upcoming', versionId: 'promotion' };
+      const { rerender } = render(<Harness versions={versions} initialTarget={initialTarget} />);
+      await user.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Remove prices' })).toHaveFocus();
+
+      // Act: Another tariff with a monthly fee arrives.
+      rerender(<Harness versions={versions} providerVersions={[...versions, ...others]} initialTarget={initialTarget} />);
+
+      // Assert
+      const dialog = screen.getByRole('dialog', { name: 'These prices can’t be removed' });
+      await waitFor(() => expect(dialog).toHaveFocus());
+    });
+
     it('keeps the prices and the input on Keep prices or Escape', async () => {
       // Arrange: Change a price, which the dialog does not ask about.
       const user = userEvent.setup();
