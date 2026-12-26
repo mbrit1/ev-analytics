@@ -155,6 +155,32 @@ describe('useAuth', () => {
     expect(mockClearLocalUserData).not.toHaveBeenCalled();
   });
 
+  it('keeps pending work through token refresh but cancels it across sign-out and immediate re-entry', async () => {
+    // Arrange
+    mockIsMockMode.mockReturnValue(false);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const signal = result.current.ownerSignal;
+    const notify = mockOnAuthStateChange.mock.calls[0][0];
+
+    // Act
+    act(() => notify('TOKEN_REFRESHED', { ...MOCK_AUTH_SESSION }));
+
+    // Assert
+    expect(result.current.ownerSignal).toBe(signal);
+    expect(signal?.aborted).toBe(false);
+
+    // Act: both events can arrive before another render.
+    act(() => {
+      notify('SIGNED_OUT', null);
+      notify('SIGNED_IN', MOCK_AUTH_SESSION);
+    });
+
+    // Assert
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.ownerSignal?.aborted).toBe(false);
+  });
+
   it('keeps a newer auth event authoritative over delayed hydration', async () => {
     // Arrange
     mockIsMockMode.mockReturnValue(false);

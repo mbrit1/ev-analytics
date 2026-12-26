@@ -15,6 +15,8 @@ interface AuthContextType {
   session: Session | null;
   /** True while the initial Supabase session lookup is still unresolved. */
   loading: boolean;
+  /** Aborted when this identity ends, even if a pending operation outlives its screen. */
+  ownerSignal?: AbortSignal;
   /** Signs a user in via email/password; mock mode accepts any credentials. */
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
   /** Checks for unsynced changes before signing out and clearing local data. */
@@ -57,7 +59,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(!isMockMode());
 
   // Invalidate even a change away and back during one read, before React rerenders.
-  const identity = useRef({ id: user?.id });
+  const [owner, setOwner] = useState(() => ({ id: user?.id, controller: new AbortController() }));
+  const identity = useRef(owner);
   const activeSignOut = useRef<{
     owner: typeof identity.current;
     promise: Promise<SignOutResult>;
@@ -65,7 +68,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   } | null>(null);
 
   function observeIdentity(id: string | undefined) {
-    if (identity.current.id !== id) identity.current = { id };
+    if (identity.current.id === id) return;
+    const previous = identity.current;
+    identity.current = { id, controller: new AbortController() };
+    previous.controller.abort();
+    setOwner(identity.current);
   }
 
   const signIn = async (email: string, password: string): Promise<{ error: AuthError | null }> => {
@@ -197,7 +204,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, session, loading, ownerSignal: owner.controller.signal, signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   );
