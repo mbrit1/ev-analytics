@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Slab } from '../../../shared/ui';
-import { isolateDialogBackground } from '../../../shared/ui/isolateDialogBackground';
+import { useRef } from 'react';
+import { ModalDialog, Slab } from '../../../shared/ui';
 import type {
   ProviderConflictBlockReason,
   ProviderConflictRecoverySummary,
@@ -45,74 +43,13 @@ export function ProviderConflictRecoveryDialog({
   onConfirm,
   onAcknowledge,
 }: ProviderConflictRecoveryDialogProps) {
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const onCancelRef = useRef(onCancel);
-  const isPendingRef = useRef(isPending);
-  const stateKindRef = useRef(state.kind);
-  const [portalElement] = useState(() => document.createElement('div'));
-
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-    isPendingRef.current = isPending;
-    stateKindRef.current = state.kind;
-  }, [isPending, onCancel, state.kind]);
-
-  useEffect(() => {
-    portalElement.setAttribute('data-provider-conflict-recovery-dialog', 'true');
-    document.body.appendChild(portalElement);
-    const restoreBackground = isolateDialogBackground(portalElement);
-
-    const previouslyFocused = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    cancelRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isPendingRef.current && stateKindRef.current !== 'success') {
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialogRef.current) return;
-
-      const actions = Array.from(dialogRef.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-      if (actions.length === 0) {
-        event.preventDefault();
-        dialogRef.current.focus();
-        return;
-      }
-
-      const first = actions[0];
-      const last = actions[actions.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      restoreBackground();
-      portalElement.remove();
-      if (previouslyFocused?.isConnected) previouslyFocused.focus();
-    };
-  }, [portalElement]);
-
-  useEffect(() => {
-    const activeElement = document.activeElement;
-    const activeElementDisabled = activeElement instanceof HTMLButtonElement && activeElement.disabled;
-    if (isPending && (!dialogRef.current?.contains(activeElement) || activeElementDisabled)) {
-      dialogRef.current?.focus();
-    }
-  }, [isPending]);
+  // "Cancel", or "Done" after success. Only one of them is rendered at a time.
+  const safeActionRef = useRef<HTMLButtonElement>(null);
 
   const actionClassName = 'min-h-[44px] rounded-xl px-4 py-2 font-bold';
   const cancelAction = (
     <button
-      ref={cancelRef}
+      ref={safeActionRef}
       type="button"
       onClick={onCancel}
       disabled={isPending}
@@ -205,7 +142,7 @@ export function ProviderConflictRecoveryDialog({
       content = <p role="status" className="text-sm text-secondary">Provider conflict resolved</p>;
       actions = (
         <button
-          ref={cancelRef}
+          ref={safeActionRef}
           type="button"
           onClick={onAcknowledge}
           disabled={isPending}
@@ -217,30 +154,26 @@ export function ProviderConflictRecoveryDialog({
       break;
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="presentation">
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="provider-conflict-recovery-heading"
-        aria-describedby="provider-conflict-recovery-description"
-        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto"
-      >
-        <Slab className="w-full space-y-4 p-6">
-          <h2 id="provider-conflict-recovery-heading" className="text-xl font-semibold text-primary">
-            Resolve provider conflict
-          </h2>
-          <div id="provider-conflict-recovery-description" className="space-y-3">
-            {content}
-          </div>
-          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            {actions}
-          </div>
-        </Slab>
-      </div>
-    </div>,
-    portalElement,
+  return (
+    <ModalDialog
+      headingId="provider-conflict-recovery-heading"
+      descriptionId="provider-conflict-recovery-description"
+      initialFocusRef={safeActionRef}
+      // Success stays until it is acknowledged, so that the result is not missed.
+      onDismiss={isPending || state.kind === 'success' ? undefined : onCancel}
+      panelClassName="max-w-lg"
+    >
+      <Slab className="w-full space-y-4 p-6">
+        <h2 id="provider-conflict-recovery-heading" className="text-xl font-semibold text-primary">
+          Resolve provider conflict
+        </h2>
+        <div id="provider-conflict-recovery-description" className="space-y-3">
+          {content}
+        </div>
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          {actions}
+        </div>
+      </Slab>
+    </ModalDialog>
   );
 }

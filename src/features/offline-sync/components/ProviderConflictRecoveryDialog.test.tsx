@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ComponentProps } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ProviderConflictRecoveryDialog } from './ProviderConflictRecoveryDialog';
 
 type DialogProps = ComponentProps<typeof ProviderConflictRecoveryDialog>;
@@ -34,15 +34,13 @@ const renderDialog = (overrides: Partial<DialogProps> = {}) => {
   };
 };
 
-afterEach(() => {
-  document.querySelectorAll('[data-provider-conflict-test-trigger]').forEach((element) => element.remove());
-});
-
 /**
- * Defines the recovery-dialog user contract before Task 14 implements its UI.
+ * Test suite for the provider-conflict recovery dialog.
  *
- * These RED tests intentionally exercise the no-op scaffold so future dialog
- * behavior must satisfy every recovery, safety, and accessibility state.
+ * Verifies the text and actions of every recovery state, protection while a
+ * recovery runs, focus while one state replaces another, and that success must
+ * be acknowledged. The keyboard and focus rules of all dialogs are covered by
+ * the ModalDialog suite.
  */
 describe('ProviderConflictRecoveryDialog', () => {
   it('renders a named loading dialog while the safe recovery review is loading', () => {
@@ -231,29 +229,14 @@ describe('ProviderConflictRecoveryDialog', () => {
     expect(screen.getByText('0 sessions')).toBeInTheDocument();
   });
 
-  it('focuses Cancel initially, contains Tab navigation, and restores the invoking control', async () => {
-    // Arrange: Open the dialog from a focusable global recovery trigger.
-    const trigger = document.createElement('button');
-    trigger.dataset.providerConflictTestTrigger = 'true';
-    document.body.appendChild(trigger);
-    trigger.focus();
-    const user = userEvent.setup();
-    const { unmount } = renderDialog();
-    const cancel = screen.getByRole('button', { name: 'Cancel' });
-    const confirm = screen.getByRole('button', { name: 'Use existing provider' });
+  it('describes the replacement and opens on Cancel', () => {
+    // Arrange and Act: Open a review that is ready to confirm.
+    renderDialog();
 
-    // Act: Cycle focus at both dialog-action boundaries and close the dialog.
-    expect(cancel).toHaveFocus();
-    await user.tab();
-    expect(confirm).toHaveFocus();
-    await user.tab();
-    expect(cancel).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(confirm).toHaveFocus();
-    unmount();
-
-    // Assert: Closing restores focus to the invoking global control.
-    expect(trigger).toHaveFocus();
+    // Assert: The consequence is announced on opening, and Enter would not change any data.
+    expect(screen.getByRole('dialog'))
+      .toHaveAccessibleDescription(/replace staged provider ionity with existing provider ionity germany/i);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   });
 
   it('dismisses on Escape only while idle and blocks dismissal while confirmation is pending', async () => {
@@ -307,6 +290,36 @@ describe('ProviderConflictRecoveryDialog', () => {
     expect(confirm).toBeDisabled();
     expect(onCancel).not.toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus in the dialog through the confirmation, a stale review and the success message', async () => {
+    // Arrange: Choose the confirmation with the keyboard.
+    const user = userEvent.setup();
+    const { props, rerender } = renderDialog();
+    const show = (changes: Partial<DialogProps>) => rerender(<ProviderConflictRecoveryDialog {...props} {...changes} />);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Use existing provider' })).toHaveFocus();
+    const dialog = screen.getByRole('dialog');
+
+    // Act: The confirmation runs and then asks for a new review.
+    show({ isPending: true });
+    await waitFor(() => expect(dialog).toHaveFocus());
+    show({ state: { kind: 'stale-review', message: 'Your data changed.' } });
+
+    // Assert: No action is preselected, and Shift+Tab stays inside.
+    expect(dialog).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Review again' })).toHaveFocus();
+
+    // Act: The next attempt succeeds.
+    show({ state: { kind: 'loading' }, isPending: true });
+    await waitFor(() => expect(dialog).toHaveFocus());
+    show({ state: { kind: 'success' } });
+
+    // Assert: The result stays in focus until the driver moves on to Done.
+    expect(dialog).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus();
   });
 
   it('exposes a labelled modal dialog with 44px-minimum action controls', () => {
