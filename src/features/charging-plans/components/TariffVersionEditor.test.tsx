@@ -462,7 +462,7 @@ describe('TariffVersionEditor', () => {
 
       // Assert: The reason is shown, and the user can leave again.
       expect(await screen.findByRole('alert')).toHaveTextContent('This tariff changed since you opened it.');
-      expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, false);
+      await waitFor(() => expect(onDialogOpenChange).toHaveBeenLastCalledWith(true, false));
       expect(screen.getByRole('button', { name: 'Keep prices' })).toBeEnabled();
     });
 

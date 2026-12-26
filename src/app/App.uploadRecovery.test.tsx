@@ -285,21 +285,36 @@ describe('upload recovery', () => {
       ac_price_per_kwh: 39, monthly_base_fee: 0, session_fee: 0, created_at: timestamp, updated_at: timestamp,
     });
     window.history.replaceState({}, '', '#tariffs');
-    render(<App />);
+    const { container } = render(<App />, { reactStrictMode: true });
     const review = await screen.findByRole('button', { name: 'Review provider conflict' });
     await user.click(await screen.findByRole('button', { name: /^tariff actions for/i }));
     await user.click(await screen.findByRole('button', { name: 'Delete tariff' }));
     await screen.findByRole('dialog', { name: 'Delete tariff' });
 
-    // Act: The review takes over and is then canceled.
+    const backgroundMutations: MutationRecord[] = [];
+    const background = new MutationObserver(records => backgroundMutations.push(...records));
+    background.observe(container, { attributes: true, attributeFilter: ['inert'] });
+    background.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+    const pageFocus = vi.fn();
+    container.addEventListener('focusin', pageFocus);
+
+    // Act: The review takes over. The next focus inside the page should come only after Cancel.
     fireEvent.click(review);
     await screen.findByRole('button', { name: 'Use existing provider' });
+    backgroundMutations.push(...background.takeRecords());
+    background.disconnect();
+    container.removeEventListener('focusin', pageFocus);
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(backgroundMutations).toHaveLength(0);
+    expect(pageFocus).not.toHaveBeenCalled();
     await user.keyboard('{Escape}');
 
     // Assert
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
+    expect(container).not.toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('shows both useful actions for mixed failures and rechecks the owner before retry', async () => {

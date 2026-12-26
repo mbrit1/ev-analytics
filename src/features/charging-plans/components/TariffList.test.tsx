@@ -648,6 +648,44 @@ describe('TariffList', () => {
     expect(onModalStateChange).not.toHaveBeenCalledWith({ isOpen: false, isPending: false });
   });
 
+  it.each(['Delete tariff', 'Retire tariff'])('hands the action sheet directly to %s', async (name) => {
+    // Arrange: Start with the compact action sheet open.
+    const user = userEvent.setup();
+    const { container } = render(tariffListElement({}), { reactStrictMode: true });
+    const trigger = screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' });
+    await user.click(trigger);
+    const sheet = screen.getByRole('dialog', { name: 'Tariff actions for Ionity Lidl' });
+    const records: MutationRecord[] = [];
+    const background = new MutationObserver(changes => records.push(...changes));
+    background.observe(container, { attributes: true, attributeFilter: ['inert'] });
+    background.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+    const pageFocus = vi.fn();
+    container.addEventListener('focusin', pageFocus);
+
+    // Act: Open the confirmation and observe focus and isolation through the swap.
+    await user.click(within(sheet).getByRole('button', { name }));
+    const confirmation = await screen.findByRole('dialog', { name });
+    records.push(...background.takeRecords());
+    background.disconnect();
+    container.removeEventListener('focusin', pageFocus);
+
+    // Assert: Only the confirmation is active. The page is never unlocked or focused in between.
+    expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
+    expect(within(confirmation).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(records).toHaveLength(0);
+    expect(pageFocus).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+    expect(container).not.toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('');
+
+    // The same trigger can open a fresh, interactive sheet after the confirmation.
+    await user.click(trigger);
+    const reopened = screen.getByRole('dialog', { name: 'Tariff actions for Ionity Lidl' });
+    expect(reopened.closest('[inert]')).toBeNull();
+    expect(within(reopened).getByRole('button', { name: 'Run temporary promotion' })).toHaveFocus();
+  });
+
   it('restores focus to the exact duplicate-label tariff trigger that opened deletion confirmation', async () => {
     // Arrange: Give two logical tariffs colliding display labels but separate keys and trigger elements.
     const tariffA = buildLogicalTariff({ key: 'p1::lidl', providerId: 'p1', name: 'Lidl' });

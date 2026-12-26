@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { ModalDialog, Slab } from '../../../shared/ui';
+import { useLayoutEffect, useRef } from 'react';
+import { ModalDialog, Slab, type ModalDialogProps } from '../../../shared/ui';
 import type {
   ProviderConflictBlockReason,
   ProviderConflictRecoverySummary,
@@ -30,8 +30,8 @@ type ProviderConflictRecoveryDialogState =
 interface ProviderConflictRecoveryDialogProps {
   state: ProviderConflictRecoveryDialogState;
   isPending: boolean;
-  /** Names the element that gets focus after closing. It receives the one that had it on opening. */
-  returnFocus: (opener: HTMLElement | null) => HTMLElement | null;
+  /** Names the element that gets focus after closing the review. */
+  returnFocus: NonNullable<ModalDialogProps['returnFocus']>;
   onCancel: () => void;
   onConfirm: () => void;
   onAcknowledge: () => void;
@@ -48,6 +48,16 @@ export function ProviderConflictRecoveryDialog({
 }: ProviderConflictRecoveryDialogProps) {
   // "Cancel", or "Done" after success. Only one of them is rendered at a time.
   const safeActionRef = useRef<HTMLButtonElement>(null);
+  const hasShownInitialAction = useRef(false);
+
+  useLayoutEffect(() => {
+    if (hasShownInitialAction.current || isPending || state.kind === 'loading') return;
+    hasShownInitialAction.current = true;
+    const action = safeActionRef.current;
+    // The opening read leaves focus on the panel. Later action failures keep that
+    // panel focus so Shift+Tab can reach the retry action.
+    if (action && action.closest('[role="dialog"]') === document.activeElement) action.focus();
+  }, [isPending, state.kind]);
 
   const actionClassName = 'min-h-[44px] rounded-xl px-4 py-2 font-bold';
   const cancelAction = (

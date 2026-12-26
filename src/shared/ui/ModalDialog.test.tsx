@@ -170,7 +170,7 @@ describe('ModalDialog', () => {
     unmount();
 
     // Assert: The caller could decide.
-    expect(returnFocus).toHaveBeenCalledExactlyOnceWith(opener);
+    expect(returnFocus).toHaveBeenCalledExactlyOnceWith(opener, opener);
     expect(fallback).toHaveFocus();
   });
 

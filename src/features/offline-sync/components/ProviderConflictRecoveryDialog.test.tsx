@@ -56,6 +56,18 @@ describe('ProviderConflictRecoveryDialog', () => {
     expect(dialog).toHaveTextContent('No changes have been made');
   });
 
+  it('moves focus from the loading panel to Cancel when the first review is ready', () => {
+    // Arrange: The loading review has no enabled action.
+    const { props, rerender } = renderDialog({ state: { kind: 'loading' }, isPending: true });
+    expect(screen.getByRole('dialog')).toHaveFocus();
+
+    // Act: The first review finishes and enables Cancel.
+    rerender(<ProviderConflictRecoveryDialog {...props} state={readyState} isPending={false} />);
+
+    // Assert: The review starts on its safe action.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
   it('shows the ready provider match, affected-data counts, and safe confirmation summary', () => {
     // Arrange: Receive a reviewed graph that can be reconciled safely.
     renderDialog();

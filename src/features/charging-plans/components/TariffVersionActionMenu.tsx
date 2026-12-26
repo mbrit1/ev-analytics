@@ -188,7 +188,9 @@ export function TariffVersionActionMenu({
         : onDelete;
     return {
       ...action,
-      onSelect: action.id === 'retire' || action.id === 'delete'
+      // The sheet and confirmation share a lock and swap in one render.
+      // The popover still closes before dispatch because it is non-modal.
+      onSelect: presentation === 'menu' && (action.id === 'retire' || action.id === 'delete')
         ? () => {
           suppressTriggerFocusRestore();
           pendingActionRef.current = onSelect;
@@ -196,7 +198,7 @@ export function TariffVersionActionMenu({
         }
         : onSelect,
     };
-  }), [onDelete, onPromotion, onRetire, suppressTriggerFocusRestore]);
+  }), [onDelete, onPromotion, onRetire, presentation, suppressTriggerFocusRestore]);
 
   useEffect(() => {
     if (previousPresentationRef.current !== presentation) {
@@ -225,9 +227,9 @@ export function TariffVersionActionMenu({
   }, [restoreTriggerInertState]);
 
   useLayoutEffect(() => {
-    if (!disabled || !isOpen) return;
+    if (presentation !== 'menu' || !disabled || !isOpen) return;
     suppressTriggerFocusRestore();
-  }, [disabled, isOpen, suppressTriggerFocusRestore]);
+  }, [disabled, isOpen, presentation, suppressTriggerFocusRestore]);
 
   useEffect(() => {
     if (!disabled || !isOpen) return;

@@ -1,5 +1,5 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { UploadRecoveryBanner } from './UploadRecoveryBanner'
 import { SignOutDialog } from './SignOutDialog'
 import { useSignOutFlow } from './useSignOutFlow'
@@ -22,6 +22,7 @@ import {
 import { type ChargingSession } from '../infra/db'
 import { isOrdinaryLinkActivation } from '../shared/lib'
 import { Navigation, PageActionSlab } from '../shared/ui'
+import { retainDialogBackground } from '../shared/ui/isolateDialogBackground'
 import { type NavigationTab } from '../shared/ui/Navigation/types'
 import { AnalyticsPage } from '../features/analytics'
 import {
@@ -95,7 +96,23 @@ function App() {
     : { isOpen: false, isPending: false }
   const providerRecoveryRequested = providerConflictRecovery.isOpen && providerConflictRecovery.state.kind !== 'closed'
   const recoveryExclusion = providerRecoveryRequested && !visibleTariffModalState.isPending
-  const isProviderRecoveryVisible = providerRecoveryRequested && !visibleTariffModalState.isOpen
+  const recoveryWaitingForTariff = providerRecoveryRequested && visibleTariffModalState.isPending
+  const releaseTariffBackground = useRef<(() => void) | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    if (recoveryWaitingForTariff) releaseTariffBackground.current ??= retainDialogBackground()
+  }, [recoveryWaitingForTariff])
+
+  useEffect(() => {
+    if (recoveryWaitingForTariff) return
+    releaseTariffBackground.current?.()
+    releaseTariffBackground.current = undefined
+  }, [recoveryWaitingForTariff])
+
+  useEffect(() => () => {
+    releaseTariffBackground.current?.()
+    releaseTariffBackground.current = undefined
+  }, [])
 
   const applyTariffLocation = useCallback(() => {
     const location = parseTariffLocation(window.location.hash)
@@ -421,12 +438,17 @@ function App() {
    * The review button leaves the banner once the conflict is resolved or the connection is lost.
    * The opener is the body if nothing had focus, for example after recovery replaced a tariff dialog.
    */
-  const returnFocusFromRecovery = (opener: HTMLElement | null) => {
+  const returnFocusFromRecovery = (opener: HTMLElement | null, originalOpener: HTMLElement | null) => {
     if (opener?.isConnected && opener !== document.body) return opener
+    // A review opened from sign-out returns to the visible sign-out control.
+    if (originalOpener?.matches('[data-sign-out]')) {
+      const controls = Array.from(document.querySelectorAll<HTMLElement>('[data-sign-out]'))
+      return controls.find(control => control.getClientRects().length > 0) ?? originalOpener
+    }
     const heading = mainRef.current?.querySelector<HTMLElement>('#upload-heading')
-    if (heading) return heading
-    // Focused here, because the page is taller than the screen and would scroll.
-    mainRef.current?.focus({ preventScroll: true })
+    // Keep the driver's scroll position even when the heading is offscreen.
+    const target = heading ?? mainRef.current
+    target?.focus({ preventScroll: true })
     return null
   }
 
@@ -589,7 +611,7 @@ function App() {
           {logout.dialog && (
             <SignOutDialog {...logout.dialog} dismiss={logout.dismiss} recover={logout.recover} />
           )}
-          {isProviderRecoveryVisible && providerConflictRecovery.state.kind !== 'closed' && (
+          {recoveryExclusion && providerConflictRecovery.state.kind !== 'closed' && (
             <ProviderConflictRecoveryDialog
               state={providerConflictRecovery.state}
               isPending={providerConflictRecovery.isPending}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Info } from 'lucide-react';
 import { formatCurrency } from '../../../shared/lib';
 import { EntitySlab, PageActionSlab, Slab } from '../../../shared/ui';
@@ -327,6 +327,19 @@ export function TariffList({
   const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending || editorDialog.isPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
+  // Dispose of excluded surfaces before rendering the recovery handover.
+  if (recoveryExclusion && !isTariffModalPending) {
+    if (surface.kind !== 'none') {
+      setSurface({ kind: 'none' });
+      setPendingTariffRetirement(null);
+      setRetirementError(null);
+    }
+    if (pendingPaidTariffSwitch) {
+      setPendingPaidTariffSwitch(null);
+      setPaidTariffSwitchError(null);
+    }
+  }
+
   const handleEditorDialogChange = useCallback((isOpen: boolean, isPending: boolean) => {
     setEditorDialog({ isOpen, isPending });
   }, []);
@@ -344,15 +357,22 @@ export function TariffList({
       return next;
     });
   }, []);
+  // A confirmation can leave in the update that first excludes it. Read the
+  // committed value when the outgoing dialog runs its focus cleanup.
+  const recoveryExclusionRef = useRef(recoveryExclusion);
+  useLayoutEffect(() => {
+    recoveryExclusionRef.current = recoveryExclusion;
+  }, [recoveryExclusion]);
+
   // Conflict recovery opens its own dialog, which must keep focus. Otherwise the trigger is
   // looked up on closing, because its menu blurs it before the confirmation opens.
   const returnFocusToTariffActions = (logicalTariffKey: string): HTMLElement | null => (
-    recoveryExclusion ? null : tariffActionTriggerElementsRef.current[logicalTariffKey] ?? null
+    recoveryExclusionRef.current ? null : tariffActionTriggerElementsRef.current[logicalTariffKey] ?? null
   );
   // The list can drop a deleted tariff before or after its confirmation closes. This runs with the
   // order from while it was open. It focuses a card itself, because the dialog would scroll to it.
   const returnFocusFromDeletion = (logicalTariffKey: string): HTMLElement | null => {
-    if (recoveryExclusion) return null;
+    if (recoveryExclusionRef.current) return null;
     const trigger = tariffActionTriggerElementsRef.current[logicalTariffKey];
     if (trigger && deletedTariffKeyRef.current !== logicalTariffKey) return trigger;
 
@@ -364,7 +384,7 @@ export function TariffList({
   };
   // The form may have replaced its submit button since. After a switch it is gone, and the list places focus.
   const returnFocusToCreateForm = (): HTMLElement | null => (
-    recoveryExclusion ? null : createTariffFormRef.current?.querySelector<HTMLElement>('button[type="submit"]') ?? null
+    recoveryExclusionRef.current ? null : createTariffFormRef.current?.querySelector<HTMLElement>('button[type="submit"]') ?? null
   );
 
   const toOpenedTariff = (
@@ -413,26 +433,6 @@ export function TariffList({
   useEffect(() => () => {
     onModalStateChange?.({ isOpen: false, isPending: false });
   }, [onModalStateChange]);
-
-  useEffect(() => {
-    if (!recoveryExclusion || isTariffModalPending) return;
-
-    // Close from this effect, not while rendering: the open dialog must first have
-    // rendered with recoveryExclusion, so that it leaves focus alone.
-    const exclusionTaskId = window.setTimeout(() => {
-      if (surface.kind !== 'none') {
-        setSurface({ kind: 'none' });
-        setPendingTariffRetirement(null);
-        setRetirementError(null);
-      }
-      if (pendingPaidTariffSwitch) {
-        setPendingPaidTariffSwitch(null);
-        setPaidTariffSwitchError(null);
-      }
-    }, 0);
-
-    return () => window.clearTimeout(exclusionTaskId);
-  }, [isTariffModalPending, pendingPaidTariffSwitch, recoveryExclusion, surface.kind]);
 
   useEffect(() => {
     if (isShellOwnedFormVisible || !retiredCloneRestoreFocusKey) return;
