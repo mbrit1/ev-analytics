@@ -516,8 +516,9 @@ function App() {
                   Sign-out failed. Please try again.
                 </div>
               )}
+              {/* Its key must differ from that of TariffList beside it, or React leaves old banners on the page. */}
               <UploadRecoveryBanner
-                key={user.id}
+                key={`upload-recovery-${user.id}`}
                 userId={user.id}
                 status={syncStatus}
                 openReview={providerConflictRecovery.open}

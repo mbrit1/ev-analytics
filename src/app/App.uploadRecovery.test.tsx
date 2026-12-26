@@ -54,6 +54,7 @@ describe('upload recovery', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    window.history.replaceState({}, '', '/');
     if (locks) Object.defineProperty(navigator, 'locks', locks);
     else Reflect.deleteProperty(navigator, 'locks');
   });
@@ -251,6 +252,21 @@ describe('upload recovery', () => {
     expect(connected ? screen.getByRole('main') : screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
     // jsdom cannot scroll. The page is taller than the screen, so focusing it would lose the driver's place.
     expect(focusMain.mock.calls).toEqual(connected ? [[{ preventScroll: true }]] : []);
+  });
+
+  it('shows one banner after switching between pages', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    await db.sync_outbox.add(provider('conflict', { failure_kind: 'provider-name-conflict' }));
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Some uploads failed' });
+
+    // Act
+    await user.click(screen.getAllByRole('button', { name: /tariffs/i })[0]);
+    await screen.findByRole('region', { name: 'Tariffs list' });
+
+    // Assert
+    expect(screen.getAllByRole('heading', { name: 'Some uploads failed' })).toHaveLength(1);
   });
 
   it('shows both useful actions for mixed failures and rechecks the owner before retry', async () => {
