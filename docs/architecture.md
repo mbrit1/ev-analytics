@@ -67,8 +67,9 @@ visual-viewport and dock-aware popover. Both preserve action identity and
 trigger restoration. Retire and Delete are separate destructive confirmations.
 Removing upcoming prices belongs to their editor instead, where Delete tariff takes
 its place if the tariff has no other version. After a removal the list focuses the
-tariff, opening the retired section if it moved there; after a deletion it focuses
-Add tariff. Only one Tariffs modal owns inert background, scroll lock, Escape, and focus at a
+tariff, opening the retired section if it moved there; after a deletion there it focuses
+Add tariff. After a deletion from the list it focuses the next tariff, else the previous
+one, else Add tariff, without scrolling. Only one Tariffs modal owns inert background, scroll lock, Escape, and focus at a
 time. Provider-conflict recovery is an app-shell exclusion handshake and cannot
 overlap a Tariffs modal.
 

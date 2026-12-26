@@ -1,8 +1,9 @@
 import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { UploadRecoveryBanner } from './UploadRecoveryBanner'
 import { SignOutDialog } from './SignOutDialog'
 import { useSignOutFlow } from './useSignOutFlow'
+import { visibleSignOutControl } from './visibleSignOutControl'
 import { useAuth, LoginForm } from '../features/auth'
 import { TariffList, type TariffEditTarget } from '../features/charging-plans'
 import {
@@ -22,6 +23,7 @@ import {
 import { type ChargingSession } from '../infra/db'
 import { isOrdinaryLinkActivation } from '../shared/lib'
 import { Navigation, PageActionSlab } from '../shared/ui'
+import { retainDialogBackground } from '../shared/ui/isolateDialogBackground'
 import { type NavigationTab } from '../shared/ui/Navigation/types'
 import { AnalyticsPage } from '../features/analytics'
 import {
@@ -81,6 +83,7 @@ function App() {
   const [tariffModalState, setTariffModalState] = useState<TariffModalState>({ isOpen: false, isPending: false })
   const isSessionFormOpen = sessionFormState.mode !== 'closed'
   const historyScrollSnapshotRef = useRef(0)
+  const mainRef = useRef<HTMLElement>(null)
   const addSessionButtonRef = useRef<HTMLButtonElement>(null)
   const shouldRestoreCreateFocusRef = useRef(false)
   const tariffScrollSnapshotRef = useRef(0)
@@ -94,7 +97,23 @@ function App() {
     : { isOpen: false, isPending: false }
   const providerRecoveryRequested = providerConflictRecovery.isOpen && providerConflictRecovery.state.kind !== 'closed'
   const recoveryExclusion = providerRecoveryRequested && !visibleTariffModalState.isPending
-  const isProviderRecoveryVisible = providerRecoveryRequested && !visibleTariffModalState.isOpen
+  const recoveryWaitingForTariff = providerRecoveryRequested && visibleTariffModalState.isPending
+  const releaseTariffBackground = useRef<(() => void) | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    if (recoveryWaitingForTariff) releaseTariffBackground.current ??= retainDialogBackground()
+  }, [recoveryWaitingForTariff])
+
+  useEffect(() => {
+    if (recoveryWaitingForTariff) return
+    releaseTariffBackground.current?.()
+    releaseTariffBackground.current = undefined
+  }, [recoveryWaitingForTariff])
+
+  useEffect(() => () => {
+    releaseTariffBackground.current?.()
+    releaseTariffBackground.current = undefined
+  }, [])
 
   const applyTariffLocation = useCallback(() => {
     const location = parseTariffLocation(window.location.hash)
@@ -416,6 +435,21 @@ function App() {
       : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
 
+  /**
+   * The review button leaves the banner once the conflict is resolved or the connection is lost.
+   * The opener is the body if nothing had focus, for example after recovery replaced a tariff dialog.
+   */
+  const returnFocusFromRecovery = (opener: HTMLElement | null, originalOpener: HTMLElement | null) => {
+    if (opener?.isConnected && opener !== document.body) return opener
+    // A review opened from sign-out returns to the visible sign-out control.
+    if (originalOpener?.matches('[data-sign-out]')) return visibleSignOutControl(originalOpener)
+    const heading = mainRef.current?.querySelector<HTMLElement>('#upload-heading')
+    // Keep the driver's scroll position even when the heading is offscreen.
+    const target = heading ?? mainRef.current
+    target?.focus({ preventScroll: true })
+    return null
+  }
+
   const mobileMainPaddingClass = 'pb-[var(--mobile-content-clearance-dock-only)]'
 
   if (loading) {
@@ -491,6 +525,7 @@ function App() {
 
           {/* Main Content */}
           <main
+            ref={mainRef}
             tabIndex={-1}
             className={`flex-1 w-full p-4 md:p-8 ${mobileMainPaddingClass} md:pb-8`}
           >
@@ -504,8 +539,9 @@ function App() {
                   Sign-out failed. Please try again.
                 </div>
               )}
+              {/* Its key must differ from that of TariffList beside it, or React leaves old banners on the page. */}
               <UploadRecoveryBanner
-                key={user.id}
+                key={`upload-recovery-${user.id}`}
                 userId={user.id}
                 status={syncStatus}
                 openReview={providerConflictRecovery.open}
@@ -573,10 +609,11 @@ function App() {
           {logout.dialog && (
             <SignOutDialog {...logout.dialog} dismiss={logout.dismiss} recover={logout.recover} />
           )}
-          {isProviderRecoveryVisible && providerConflictRecovery.state.kind !== 'closed' && (
+          {recoveryExclusion && providerConflictRecovery.state.kind !== 'closed' && (
             <ProviderConflictRecoveryDialog
               state={providerConflictRecovery.state}
               isPending={providerConflictRecovery.isPending}
+              returnFocus={returnFocusFromRecovery}
               onCancel={providerConflictRecovery.cancel}
               onConfirm={() => void providerConflictRecovery.confirm()}
               onAcknowledge={providerConflictRecovery.acknowledge}

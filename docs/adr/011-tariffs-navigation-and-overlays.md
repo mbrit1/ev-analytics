@@ -255,15 +255,20 @@ visible focus, and key/ref-based trigger restoration.
 
 One feature-owned surface state identifies the active action overlay or
 confirmation. Before Retire or Delete confirmation becomes interactive, the
-action overlay must be fully closed. Its cleanup receives an explicit
-do-not-restore-focus handoff policy; focus transfers directly to the incoming
-confirmation instead of briefly returning behind it.
+action overlay must be closed. The modal sheet closes in the same update that
+opens the confirmation, and the incoming portal takes over the existing
+background lock. Focus moves directly to the confirmation. The desktop
+popover closes before dispatching the action.
 
 Only one Tariffs modal layer may own inert state, scroll lock, Escape, and focus
-at a time. The captured trigger element and logical tariff key survive the
-handoff so final cancellation, success, or failure restoration can resolve a
-connected target. If live data removes the trigger, restoration falls back
-safely without recreating the entity.
+at a time. Only the logical tariff key survives the handoff. The trigger is
+looked up by this key when the confirmation closes, because the action overlay
+takes focus from it before the confirmation opens. If live data removes the
+trigger, restoration falls back safely without recreating the entity.
+After a deletion from the list, focus goes to the main anchor of the next tariff,
+else of the previous one, else to Add tariff. The list does not scroll. Closing
+Retire after live data removed or renamed its card falls back to the first remaining
+card, else to Add tariff.
 
 Delete is a body portal with the same isolation, scroll, focus,
 Escape, pending, error, and restoration guarantees as the proven confirmation
@@ -278,11 +283,12 @@ body portal with the same inert, scroll, Escape, and focus responsibilities.
 It must never overlap a Tariffs sheet or confirmation. The app shell therefore
 owns a narrow exclusion handshake, not a general shared modal manager:
 
-- opening provider-conflict recovery first requests closure of any non-pending
-  Tariffs overlay with focus restoration suppressed, then opens recovery after
-  that cleanup is acknowledged;
-- a pending Tariffs confirmation cannot be pre-empted, so the provider-recovery
-  request waits or remains unavailable until the pending operation settles;
+- opening provider-conflict recovery closes any non-pending Tariffs overlay in
+  the same update, with focus restoration suppressed and background isolation
+  retained;
+- a pending Tariffs confirmation cannot be pre-empted. The provider-recovery
+  request waits for the operation to settle, and the background stays locked
+  until recovery takes over;
 - while provider-conflict recovery is open, Tariffs refuses new action-sheet or
   confirmation requests; and
 - a non-modal desktop menu closes through its outside-focus/pointer path before
@@ -422,6 +428,26 @@ version, so it belongs to the open prices and not to the tariff's action menu:
   a retired card has no main anchor and its button would start a new tariff.
 - After a deletion in the editor, no card is left, so the list opens at the top
   with focus on Add tariff.
+
+### Shared modal lifecycle refinement (2026-12-26)
+
+Issue #442 gives seven dialogs one shared lifecycle: Delete, Retire, paid tariff
+switch, discard changes, remove upcoming prices, provider-conflict recovery, and
+sign-out. Each had its own copy, and the copies had drifted apart. This refines
+the ownership rules above.
+
+- `ModalDialog` in `src/shared/ui` owns the lifecycle of one dialog: body portal,
+  background isolation, scroll lock, focus while it is open, Tab, and Escape. It
+  knows nothing about tariffs, sync, or sign-out.
+- Each caller owns the content and actions, decides when the dialog may be
+  dismissed, and can name the element that gets focus after closing. Otherwise,
+  focus returns to the element that had it on opening.
+- The action sheet keeps its own presentation and keyboard behavior. It uses
+  the same portal isolation as the confirmations. The popover remains
+  feature-owned.
+- Callers still render one active modal at a time. During a handover the
+  incoming portal takes ownership before the outgoing portal releases the
+  background. Recovery focuses Cancel when its opening review enables it.
 
 ## Preserved Product and Data Contracts
 

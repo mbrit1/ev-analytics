@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { TariffList } from './TariffList';
 import { useChargingPlans } from '../hooks/useChargingPlans';
 import { useProviders } from '../hooks/useProviders';
@@ -648,6 +648,44 @@ describe('TariffList', () => {
     expect(onModalStateChange).not.toHaveBeenCalledWith({ isOpen: false, isPending: false });
   });
 
+  it.each(['Delete tariff', 'Retire tariff'])('hands the action sheet directly to %s', async (name) => {
+    // Arrange: Start with the compact action sheet open.
+    const user = userEvent.setup();
+    const { container } = render(tariffListElement({}), { reactStrictMode: true });
+    const trigger = screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' });
+    await user.click(trigger);
+    const sheet = screen.getByRole('dialog', { name: 'Tariff actions for Ionity Lidl' });
+    const records: MutationRecord[] = [];
+    const background = new MutationObserver(changes => records.push(...changes));
+    background.observe(container, { attributes: true, attributeFilter: ['inert'] });
+    background.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+    const pageFocus = vi.fn();
+    container.addEventListener('focusin', pageFocus);
+
+    // Act: Open the confirmation and observe focus and isolation through the swap.
+    await user.click(within(sheet).getByRole('button', { name }));
+    const confirmation = await screen.findByRole('dialog', { name });
+    records.push(...background.takeRecords());
+    background.disconnect();
+    container.removeEventListener('focusin', pageFocus);
+
+    // Assert: Only the confirmation is active. The page is never unlocked or focused in between.
+    expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
+    expect(within(confirmation).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(records).toHaveLength(0);
+    expect(pageFocus).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+    expect(container).not.toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('');
+
+    // The same trigger can open a fresh, interactive sheet after the confirmation.
+    await user.click(trigger);
+    const reopened = screen.getByRole('dialog', { name: 'Tariff actions for Ionity Lidl' });
+    expect(reopened.closest('[inert]')).toBeNull();
+    expect(within(reopened).getByRole('button', { name: 'Run temporary promotion' })).toHaveFocus();
+  });
+
   it('restores focus to the exact duplicate-label tariff trigger that opened deletion confirmation', async () => {
     // Arrange: Give two logical tariffs colliding display labels but separate keys and trigger elements.
     const tariffA = buildLogicalTariff({ key: 'p1::lidl', providerId: 'p1', name: 'Lidl' });
@@ -672,6 +710,131 @@ describe('TariffList', () => {
 
     // Assert: Restoration follows the initiating element identity, not the first matching display label.
     await waitFor(() => expect(triggers[1]).toHaveFocus());
+  });
+
+  describe.each([
+    { order: 'before', listUpdatesFirst: true },
+    { order: 'after', listUpdatesFirst: false },
+  ])('when the list drops a deleted tariff $order the confirmation closes', ({ listUpdatesFirst }) => {
+    it.each([
+      { position: 'first', names: ['Lidl', 'Aldi', 'Kaufland'], target: 'Open tariff Ionity Aldi' },
+      { position: 'middle', names: ['Aldi', 'Lidl', 'Kaufland'], target: 'Open tariff Ionity Kaufland' },
+      { position: 'last', names: ['Aldi', 'Kaufland', 'Lidl'], target: 'Open tariff Ionity Kaufland' },
+      { position: 'only', names: ['Lidl'], target: 'Add tariff' },
+    ])('moves focus from the $position tariff to "$target" without scrolling', async ({ names, target }) => {
+      // Arrange: Confirm the deletion of Lidl, which stays pending.
+      const tariffs = names.map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+      let finishDeletion!: () => void;
+      const changeTariff = vi.fn(() => new Promise<void>((resolve) => { finishDeletion = resolve; }));
+      const showTariffs = (logicalTariffs: LogicalTariff[]) => {
+        vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs, changeTariff }));
+      };
+      showTariffs(tariffs);
+      const { rerender } = render(tariffListElement());
+      await openMenuAndChoose('^delete tariff$');
+      fireEvent.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+      const updateList = () => {
+        showTariffs(tariffs.filter(({ name }) => name !== 'Lidl'));
+        rerender(tariffListElement());
+      };
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      onTestFinished(() => focus.mockRestore());
+
+      // Act
+      if (listUpdatesFirst) updateList();
+      await act(async () => finishDeletion());
+      if (!listUpdatesFirst) updateList();
+
+      // Assert: jsdom cannot scroll, so check that the browser is told not to.
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const destination = screen.getByRole(target === 'Add tariff' ? 'button' : 'link', { name: target });
+      expect(destination).toHaveFocus();
+      expect(focus.mock.contexts.at(-1)).toBe(destination);
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    });
+  });
+
+  it.each([
+    { change: 'removes the tariff', names: ['Lidl', 'Aldi'], after: ['Aldi'], target: 'Open tariff Ionity Aldi' },
+    { change: 'removes the only tariff', names: ['Lidl'], after: [], target: 'Add tariff' },
+    { change: 'renames the tariff', names: ['Lidl'], after: ['Lidl Plus'], target: 'Open tariff Ionity Lidl Plus' },
+  ])('places focus after canceling retirement when live data $change', async ({ names, after, target }) => {
+    // Arrange: The list changes behind the open confirmation.
+    const tariffs = (list: string[]) => list.map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+    const showTariffs = (list: string[]) => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: tariffs(list) }));
+    };
+    showTariffs(names);
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await user.click(screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' }));
+    await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
+    showTariffs(after);
+    rerender(tariffListElement());
+
+    // Act
+    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
+      .getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.getByRole(target === 'Add tariff' ? 'button' : 'link', { name: target })).toHaveFocus();
+  });
+
+  it('returns focus to the actions of a tariff that was deleted and added again after canceling retirement', async () => {
+    // Arrange: Delete Lidl, then let the list show it once more.
+    const tariffs = ['Lidl', 'Aldi'].map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+    const showTariffs = (logicalTariffs: LogicalTariff[]) => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs }));
+    };
+    showTariffs(tariffs);
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('^delete tariff$');
+    await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+    showTariffs(tariffs.slice(1));
+    rerender(tariffListElement());
+    showTariffs(tariffs);
+    rerender(tariffListElement());
+    const trigger = screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' });
+
+    // Act
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(trigger).toHaveFocus();
+  });
+
+  it('keeps focus in the deletion confirmation when the tariff list refreshes, also while deleting', async () => {
+    // Arrange: Choose the destructive action in an open confirmation. The deletion never finishes.
+    const changeTariff = vi.fn(() => new Promise<void>(() => undefined));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('delete tariff');
+    const dialog = screen.getByRole('dialog', { name: 'Delete tariff' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete complete tariff' });
+    await user.tab();
+    expect(confirm).toHaveFocus();
+    const refresh = () => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
+      rerender(tariffListElement());
+    };
+
+    // Act: A background sync delivers new tariff data.
+    refresh();
+
+    // Assert: The choice of the driver stands.
+    expect(confirm).toHaveFocus();
+
+    // Act: Start the deletion, during which the data refreshes again.
+    await user.keyboard('{Enter}');
+    expect(changeTariff).toHaveBeenCalledTimes(1);
+    refresh();
+
+    // Assert: Focus does not reach the page behind the dialog.
+    await waitFor(() => expect(dialog).toHaveFocus());
   });
 
   it('renders the current tariff main anchor as an app-owned location and only intercepts ordinary activation', async () => {
@@ -1609,6 +1772,52 @@ describe('TariffList', () => {
     expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { name: 'Delete tariff', action: 'delete tariff' },
+    { name: 'Retire tariff', action: 'retire tariff' },
+    { name: 'Replace active paid tariff?', action: null },
+  ])('closes "$name" without moving focus on the page when conflict recovery takes over', async ({ name, action }) => {
+    // Arrange: Open the confirmation and watch the control that gets focus after an ordinary close.
+    const candidate = buildPlan({
+      id: 'created-plan', provider_id: 'p1', name: 'Created Tariff', valid_from: utc('2026-08-15'), monthly_base_fee: 499,
+    });
+    const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
+    mockedCreatePlanOverrides = candidate;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
+    }));
+    const props = { tariffFormState: { mode: action ? 'closed' as const : 'create' as const } };
+    const { rerender } = render(tariffListElement(props));
+    const origin = screen.getByRole('button', { name: action ? 'Tariff actions for Ionity Lidl' : 'Submit' });
+    if (action) {
+      await openMenuAndChoose(`^${action}$`);
+    } else {
+      await userEvent.setup().click(origin);
+    }
+    expect(await screen.findByRole('dialog', { name })).toBeInTheDocument();
+    const focus = vi.spyOn(origin, 'focus');
+
+    // Act: Conflict recovery needs the screen.
+    rerender(tariffListElement({ ...props, recoveryExclusion: true }));
+
+    // Assert: The confirmation is gone, and focus is left to the recovery dialog.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it('closes the promotion form when conflict recovery takes over', async () => {
+    // Arrange: Open the form from the tariff card.
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('run temporary promotion');
+    expect(screen.getByText('Temporary Promotion Form')).toBeInTheDocument();
+
+    // Act: Conflict recovery needs the screen.
+    rerender(tariffListElement({ recoveryExclusion: true }));
+
+    // Assert: The form is gone.
+    await waitFor(() => expect(screen.queryByText('Temporary Promotion Form')).not.toBeInTheDocument());
+  });
+
   it('confirms a paid-tariff switch through the hook before completing the save', async () => {
     // Arrange: Reject create, then resolve the explicit switch operation.
     const candidate = buildPlan({
@@ -1642,6 +1851,36 @@ describe('TariffList', () => {
       ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
+  });
+
+  it('leaves focus to the list after a successful paid-tariff switch', async () => {
+    // Arrange: The app closes the form when the switch is saved.
+    const candidate = buildPlan({
+      id: 'created-plan', provider_id: 'p1', name: 'Created Tariff', valid_from: utc('2026-08-15'), monthly_base_fee: 499,
+    });
+    const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
+    mockedCreatePlanOverrides = candidate;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      changeTariff: vi.fn().mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent])).mockResolvedValue(undefined),
+    }));
+    function App() {
+      const [mode, setMode] = useState<'create' | 'closed'>('create');
+      return tariffListElement({ tariffFormState: { mode }, onSaveComplete: () => setMode('closed') });
+    }
+    const user = userEvent.setup();
+    render(<App />);
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    await user.click(submit);
+    const confirm = await screen.findByRole('button', { name: 'Confirm switch' });
+    const focus = vi.spyOn(submit, 'focus');
+
+    // Act: Confirm the switch.
+    await user.click(confirm);
+
+    // Assert: The dialog and the form are gone, and the old submit button did not take focus.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(submit).not.toBeInTheDocument();
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it('keeps confirmation visible when the paid-tariff switch fails', async () => {

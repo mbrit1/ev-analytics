@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Info } from 'lucide-react';
 import { formatCurrency } from '../../../shared/lib';
 import { EntitySlab, PageActionSlab, Slab } from '../../../shared/ui';
@@ -45,8 +45,6 @@ interface PendingPaidTariffSwitch {
   incumbent: ChargingPlan;
   openedVersions: readonly TariffVersionSnapshot[];
   providerName: string;
-  restoreFocusElement: HTMLElement | null;
-  resolveRestoreFocusElement: () => HTMLElement | null;
 }
 
 interface RetiredTariffCloneDraft {
@@ -267,19 +265,14 @@ export function TariffList({
   const utcToday = useUtcToday();
   const [surface, setSurface] = useState<TariffSurface>({ kind: 'none' });
   const [isDeletePending, setIsDeletePending] = useState(false);
-  const [deleteRestoreFocusElement, setDeleteRestoreFocusElement] = useState<HTMLElement | null>(null);
-  const [suppressDeleteFocusRestore, setSuppressDeleteFocusRestore] = useState(false);
   const [isRetirementPending, setIsRetirementPending] = useState(false);
   const [retirementError, setRetirementError] = useState<string | null>(null);
-  const [retirementRestoreFocusElement, setRetirementRestoreFocusElement] = useState<HTMLElement | null>(null);
-  const [suppressRetirementFocusRestore, setSuppressRetirementFocusRestore] = useState(false);
   const [pendingTariffRetirement, setPendingTariffRetirement] = useState<PendingTariffRetirement | null>(null);
   const [tariffActionOverlayKeys, setTariffActionOverlayKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [isRetiredTariffsOpen, setIsRetiredTariffsOpen] = useState(false);
   const [retiredTariffCloneDraft, setRetiredTariffCloneDraft] = useState<RetiredTariffCloneDraft | null>(null);
   const [retiredCloneRestoreFocusKey, setRetiredCloneRestoreFocusKey] = useState<string | null>(null);
   const [pendingPaidTariffSwitch, setPendingPaidTariffSwitch] = useState<PendingPaidTariffSwitch | null>(null);
-  const [suppressPaidTariffSwitchFocusRestore, setSuppressPaidTariffSwitchFocusRestore] = useState(false);
   const [paidTariffSwitchPending, setPaidTariffSwitchPending] = useState(false);
   const [paidTariffSwitchError, setPaidTariffSwitchError] = useState<string | null>(null);
   const [editorDialog, setEditorDialog] = useState({ isOpen: false, isPending: false });
@@ -287,6 +280,7 @@ export function TariffList({
   const tariffActionTriggerElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const retiredHeadingElementsRef = useRef<Record<string, HTMLHeadingElement | null>>({});
   const removedVersionIdRef = useRef<string | null>(null);
+  const deletedTariffKeyRef = useRef<string | null>(null);
   const retiredCreateButtonElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const createTariffFormRef = useRef<HTMLDivElement>(null);
   const addTariffActionRef = useRef<HTMLButtonElement>(null);
@@ -333,6 +327,19 @@ export function TariffList({
   const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending || editorDialog.isPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
+  // Dispose of excluded surfaces before rendering the recovery handover.
+  if (recoveryExclusion && !isTariffModalPending) {
+    if (surface.kind !== 'none') {
+      setSurface({ kind: 'none' });
+      setPendingTariffRetirement(null);
+      setRetirementError(null);
+    }
+    if (pendingPaidTariffSwitch) {
+      setPendingPaidTariffSwitch(null);
+      setPaidTariffSwitchError(null);
+    }
+  }
+
   const handleEditorDialogChange = useCallback((isOpen: boolean, isPending: boolean) => {
     setEditorDialog({ isOpen, isPending });
   }, []);
@@ -350,19 +357,33 @@ export function TariffList({
       return next;
     });
   }, []);
-  const resolveTariffActionTrigger = useCallback((logicalTariffKey: string): HTMLElement | null => (
-    tariffActionTriggerElementsRef.current[logicalTariffKey] ?? null
-  ), []);
-  const resolveRetirementRestoreFocusElement = useCallback(() => (
-    pendingTariffRetirement == null
-      ? null
-      : resolveTariffActionTrigger(pendingTariffRetirement.logicalTariffKey)
-  ), [pendingTariffRetirement, resolveTariffActionTrigger]);
-  const resolveDeleteRestoreFocusElement = useCallback(() => (
-    activeSurfaceLogicalTariff == null
-      ? null
-      : resolveTariffActionTrigger(activeSurfaceLogicalTariff.key)
-  ), [activeSurfaceLogicalTariff, resolveTariffActionTrigger]);
+  // A confirmation can leave in the update that first excludes it. Read the
+  // committed value when the outgoing dialog runs its focus cleanup.
+  const recoveryExclusionRef = useRef(recoveryExclusion);
+  useLayoutEffect(() => {
+    recoveryExclusionRef.current = recoveryExclusion;
+  }, [recoveryExclusion]);
+
+  // Closes Delete and Retire. Conflict recovery opens its own dialog, which must keep focus. Otherwise
+  // the trigger is looked up on closing, because its menu blurs it before the confirmation opens.
+  // The list can drop the tariff before or after that, by deletion or live data. This runs with the
+  // order from while the confirmation was open. It focuses a card itself, because the dialog would
+  // scroll to it.
+  const returnFocusFromConfirmation = (logicalTariffKey: string): HTMLElement | null => {
+    if (recoveryExclusionRef.current) return null;
+    const trigger = tariffActionTriggerElementsRef.current[logicalTariffKey];
+    if (trigger && deletedTariffKeyRef.current !== logicalTariffKey) return trigger;
+
+    const index = mainLogicalTariffs.findIndex(({ key }) => key === logicalTariffKey);
+    const neighbors = [...mainLogicalTariffs.slice(index + 1), ...mainLogicalTariffs.slice(0, index).reverse()];
+    const card = neighbors.map(({ key }) => editButtonElementsRef.current[key]).find((element) => element != null);
+    (card ?? addTariffActionRef.current)?.focus({ preventScroll: true });
+    return null;
+  };
+  // The form may have replaced its submit button since. After a switch it is gone, and the list places focus.
+  const returnFocusToCreateForm = (): HTMLElement | null => (
+    recoveryExclusionRef.current ? null : createTariffFormRef.current?.querySelector<HTMLElement>('button[type="submit"]') ?? null
+  );
 
   const toOpenedTariff = (
     { providerId, name }: Pick<LogicalTariff, 'providerId' | 'name'>,
@@ -373,8 +394,6 @@ export function TariffList({
     if (isRetirementPending) return;
     setSurface({ kind: 'none' });
     setRetirementError(null);
-    setRetirementRestoreFocusElement(null);
-    setSuppressRetirementFocusRestore(false);
     setPendingTariffRetirement(null);
   };
 
@@ -390,7 +409,6 @@ export function TariffList({
         lastDay: pendingTariffRetirement.retirementDate,
       });
       setSurface({ kind: 'none' });
-      setRetirementRestoreFocusElement(null);
       setPendingTariffRetirement(null);
     } catch (error) {
       setRetirementError(error instanceof Error ? error.message : 'Could not retire tariff.');
@@ -413,43 +431,6 @@ export function TariffList({
   useEffect(() => () => {
     onModalStateChange?.({ isOpen: false, isPending: false });
   }, [onModalStateChange]);
-
-  useEffect(() => {
-    if (!recoveryExclusion || isTariffModalPending) return;
-
-    const exclusionTaskId = window.setTimeout(() => {
-      if (surface.kind === 'retire') {
-        if (!suppressRetirementFocusRestore) {
-          setSuppressRetirementFocusRestore(true);
-          return;
-        }
-        setRetirementError(null);
-        setRetirementRestoreFocusElement(null);
-        setPendingTariffRetirement(null);
-        setSurface({ kind: 'none' });
-      } else if (surface.kind === 'delete') {
-        if (!suppressDeleteFocusRestore) {
-          setSuppressDeleteFocusRestore(true);
-          return;
-        }
-        setDeleteRestoreFocusElement(null);
-        setSurface({ kind: 'none' });
-      } else if (surface.kind === 'promotion') {
-        setSurface({ kind: 'none' });
-      }
-
-      if (pendingPaidTariffSwitch) {
-        if (!suppressPaidTariffSwitchFocusRestore) {
-          setSuppressPaidTariffSwitchFocusRestore(true);
-          return;
-        }
-        setPendingPaidTariffSwitch(null);
-        setPaidTariffSwitchError(null);
-      }
-    }, 0);
-
-    return () => window.clearTimeout(exclusionTaskId);
-  }, [isTariffModalPending, pendingPaidTariffSwitch, recoveryExclusion, suppressDeleteFocusRestore, suppressPaidTariffSwitchFocusRestore, suppressRetirementFocusRestore, surface.kind]);
 
   useEffect(() => {
     if (isShellOwnedFormVisible || !retiredCloneRestoreFocusKey) return;
@@ -525,12 +506,6 @@ export function TariffList({
       throw new Error('You must be signed in to save a tariff.');
     }
     const candidate = { ...submission.plan, user_id: authenticatedUserId };
-    const restoreFocusElement = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    const resolveRestoreFocusElement = () => (
-      createTariffFormRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? null
-    );
     try {
       const { stagedProvider } = submission;
       const now = new Date();
@@ -553,14 +528,11 @@ export function TariffList({
         && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
       if (!canSwitch) throw error;
       setPaidTariffSwitchError(null);
-      setSuppressPaidTariffSwitchFocusRestore(false);
       setPendingPaidTariffSwitch({
         candidate,
         incumbent,
         openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
-        restoreFocusElement,
-        resolveRestoreFocusElement,
       });
     }
   };
@@ -582,7 +554,6 @@ export function TariffList({
         name: pendingPaidTariffSwitch.candidate.name,
       }));
       setPendingPaidTariffSwitch(null);
-      setSuppressPaidTariffSwitchFocusRestore(false);
     } catch (error) {
       setPaidTariffSwitchError(error instanceof Error ? error.message : 'Could not switch paid tariff.');
     } finally {
@@ -662,16 +633,13 @@ export function TariffList({
           providerName={pendingPaidTariffSwitch.providerName}
           incumbentName={pendingPaidTariffSwitch.incumbent.name}
           candidateStart={pendingPaidTariffSwitch.candidate.valid_from}
-          restoreFocusElement={pendingPaidTariffSwitch.restoreFocusElement}
-          resolveRestoreFocusElement={pendingPaidTariffSwitch.resolveRestoreFocusElement}
-          suppressFocusRestore={suppressPaidTariffSwitchFocusRestore}
+          returnFocus={returnFocusToCreateForm}
           isPending={paidTariffSwitchPending}
           error={paidTariffSwitchError}
           onCancel={() => {
             if (!paidTariffSwitchPending) {
               setPendingPaidTariffSwitch(null);
               setPaidTariffSwitchError(null);
-              setSuppressPaidTariffSwitchFocusRestore(false);
             }
           }}
           onConfirm={confirmPaidTariffSwitch}
@@ -682,9 +650,7 @@ export function TariffList({
         <RetireLogicalTariffDialog
           logicalTariffLabel={pendingTariffRetirement.logicalTariffLabel}
           finalActiveDate={pendingTariffRetirement.retirementDate}
-          restoreFocusElement={retirementRestoreFocusElement}
-          resolveRestoreFocusElement={resolveRetirementRestoreFocusElement}
-          suppressFocusRestore={suppressRetirementFocusRestore}
+          returnFocus={() => returnFocusFromConfirmation(pendingTariffRetirement.logicalTariffKey)}
           isPending={isRetirementPending}
           error={retirementError}
           onCancel={closeRetirementDialog}
@@ -842,9 +808,8 @@ export function TariffList({
                     tariffActionTriggerElementsRef.current[logicalTariff.key] = element;
                   }}
                   onRetire={canRetire ? () => {
+                    deletedTariffKeyRef.current = null;
                     setRetirementError(null);
-                    setRetirementRestoreFocusElement(resolveTariffActionTrigger(logicalTariff.key));
-                    setSuppressRetirementFocusRestore(false);
                     setPendingTariffRetirement({
                       providerId: logicalTariff.providerId,
                       name: logicalTariff.name,
@@ -861,8 +826,7 @@ export function TariffList({
                       openedVersions: snapshotTariffVersions(logicalTariff.versions),
                     })}
                     onDelete={() => {
-                      setDeleteRestoreFocusElement(resolveTariffActionTrigger(logicalTariff.key));
-                      setSuppressDeleteFocusRestore(false);
+                      deletedTariffKeyRef.current = null;
                       setSurface({
                         kind: 'delete',
                         key: logicalTariff.key,
@@ -955,14 +919,10 @@ export function TariffList({
             activeSurfaceLogicalTariff.name,
           )}
           isDeleting={isDeletePending}
-          restoreFocusElement={deleteRestoreFocusElement}
-          resolveRestoreFocusElement={resolveDeleteRestoreFocusElement}
-          suppressFocusRestore={suppressDeleteFocusRestore}
+          returnFocus={() => returnFocusFromConfirmation(activeSurfaceLogicalTariff.key)}
           onCancel={() => {
             if (isDeletePending) return;
             setSurface({ kind: 'none' });
-            setDeleteRestoreFocusElement(null);
-            setSuppressDeleteFocusRestore(false);
           }}
           onConfirm={async () => {
             setIsDeletePending(true);
@@ -972,9 +932,8 @@ export function TariffList({
                 kind: 'delete',
                 tariff: toOpenedTariff(activeSurfaceLogicalTariff, resolvedSurface.openedVersions),
               });
+              deletedTariffKeyRef.current = activeSurfaceLogicalTariff.key;
               setSurface({ kind: 'none' });
-              setDeleteRestoreFocusElement(null);
-              setSuppressDeleteFocusRestore(false);
             } finally {
               setIsDeletePending(false);
             }

@@ -1,19 +1,16 @@
 import { act, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SignOutDialog } from './SignOutDialog';
 
-/** Connectivity guidance and document-level keyboard handling of the sign-out dialog. */
+/** Connectivity guidance of the sign-out dialog. The ModalDialog suite covers keyboard and focus rules. */
 describe('SignOutDialog', () => {
   const online = 'We stopped sign-out because we couldn’t verify your changes. Keep your browser data and check again.';
   const offline = 'We stopped sign-out because we couldn’t verify your changes. Keep your browser data, reconnect, then check again.';
 
   function renderUncertain() {
-    const dismiss = vi.fn();
-    const view = render(
-      <SignOutDialog view={{ kind: 'uncertain' }} trigger={document.createElement('button')} dismiss={dismiss} recover={vi.fn()} />,
+    render(
+      <SignOutDialog view={{ kind: 'uncertain' }} trigger={document.createElement('button')} dismiss={vi.fn()} recover={vi.fn()} />,
     );
-    return { dismiss, ...view };
   }
 
   afterEach(() => {
@@ -52,28 +49,23 @@ describe('SignOutDialog', () => {
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(online);
   });
 
-  it('keeps Escape from background handlers and stops listening once closed', async () => {
-    // Arrange
-    const user = userEvent.setup();
-    const background = vi.fn();
-    document.addEventListener('keydown', background);
-    const { dismiss, unmount } = renderUncertain();
-    await user.click(screen.getByRole('dialog').parentElement!);
+  it.each([
+    { guidance: { kind: 'retry' }, label: 'Retry sync' },
+    { guidance: { kind: 'provider', terminalOutboxId: 1, stagedProviderId: 'staged' }, label: 'Review provider conflict' },
+  ] as const)('returns focus to Keep working when reconnecting turns Check again into $label', ({ guidance, label }) => {
+    // Arrange: The driver has moved to the secondary action while offline.
+    const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    render(
+      <SignOutDialog view={{ kind: 'pending', guidance }} trigger={document.createElement('button')} dismiss={vi.fn()} recover={vi.fn()} />,
+    );
+    screen.getByRole('button', { name: 'Check again' }).focus();
 
     // Act
-    await user.keyboard('{Escape}');
+    connected.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
 
-    // Assert
-    expect(dismiss).toHaveBeenCalledTimes(1);
-    expect(background).not.toHaveBeenCalled();
-
-    // Act
-    unmount();
-    await user.keyboard('{Escape}');
-
-    // Assert
-    expect(dismiss).toHaveBeenCalledTimes(1);
-    expect(background).toHaveBeenCalledTimes(1);
-    document.removeEventListener('keydown', background);
+    // Assert: Enter must not start the action that replaced the focused one.
+    expect(screen.getByRole('button', { name: label })).not.toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Keep working' })).toHaveFocus();
   });
 });

@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogPortal } from '../../../shared/ui/useDialogPortal';
 
 /** An actionable Tariffs descriptor with its dispatch callback. */
 export interface TariffActionSheetAction {
@@ -20,13 +21,6 @@ export interface TariffActionSheetProps {
   onDismiss: () => void;
 }
 
-interface InertSnapshot {
-  element: HTMLElement;
-  inert: boolean;
-  hadInertAttribute: boolean;
-  inertAttribute: string | null;
-}
-
 function getFocusableElements(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(
     'button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
@@ -43,43 +37,30 @@ export function TariffActionSheet({
   triggerRef,
   onDismiss,
 }: TariffActionSheetProps) {
+  const [portal] = useState(() => document.createElement('div'));
   const rootRef = useRef<HTMLDivElement>(null);
-  const priorFocusRef = useRef<HTMLElement | null>(null);
+  const priorTriggerRef = useRef<HTMLButtonElement | null>(null);
   const hasDispatchedRef = useRef(false);
 
+  useDialogPortal({
+    portal,
+    open,
+    reserveScrollbar: true,
+    focusOnOpen: () => {
+      hasDispatchedRef.current = false;
+      priorTriggerRef.current = triggerRef.current;
+      rootRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    },
+    focusOnClose: (opener) => {
+      const trigger = priorTriggerRef.current;
+      const target = trigger?.isConnected ? trigger : opener;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+    },
+  });
+
   useEffect(() => {
-    if (!open || !rootRef.current) return undefined;
-
     const root = rootRef.current;
-    const bodyOverflow = document.body.style.overflow;
-    const bodyPaddingRight = document.body.style.paddingRight;
-    const layoutViewportWidth = document.documentElement.clientWidth;
-    const scrollbarWidth = layoutViewportWidth > 0
-      ? Math.max(0, window.innerWidth - layoutViewportWidth)
-      : 0;
-    const priorSiblings: InertSnapshot[] = Array.from(document.body.children)
-      .filter((child): child is HTMLElement => child !== root)
-      .map((element) => ({
-        element,
-        inert: element.inert,
-        hadInertAttribute: element.hasAttribute('inert'),
-        inertAttribute: element.getAttribute('inert'),
-      }));
-
-    priorFocusRef.current = triggerRef.current?.isConnected
-      ? triggerRef.current
-      : document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    hasDispatchedRef.current = false;
-    priorSiblings.forEach(({ element }) => {
-      element.inert = true;
-      element.setAttribute('inert', '');
-    });
-    document.body.style.overflow = 'hidden';
-    if (scrollbarWidth > 0) {
-      document.body.style.paddingRight = `calc(${window.getComputedStyle(document.body).paddingRight} + ${scrollbarWidth}px)`;
-    }
+    if (!open || !root) return;
 
     const dismissForOutsideInteraction = (event: PointerEvent) => {
       if (event.target instanceof Node && !root.contains(event.target)) onDismiss();
@@ -112,24 +93,12 @@ export function TariffActionSheet({
 
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('pointerdown', dismissForOutsideInteraction);
-    root.querySelector<HTMLElement>('[data-autofocus]')?.focus();
 
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', dismissForOutsideInteraction);
-      document.body.style.overflow = bodyOverflow;
-      document.body.style.paddingRight = bodyPaddingRight;
-      priorSiblings.forEach(({ element, inert, hadInertAttribute, inertAttribute }) => {
-        element.inert = inert;
-        if (hadInertAttribute) {
-          element.setAttribute('inert', inertAttribute ?? '');
-        } else {
-          element.removeAttribute('inert');
-        }
-      });
-      if (priorFocusRef.current?.isConnected) priorFocusRef.current.focus();
     };
-  }, [onDismiss, open, triggerRef]);
+  }, [onDismiss, open]);
 
   if (!open) return null;
 
@@ -209,6 +178,6 @@ export function TariffActionSheet({
         </section>
       </div>
     </div>,
-    document.body,
+    portal,
   );
 }

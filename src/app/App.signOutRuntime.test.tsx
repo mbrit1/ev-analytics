@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../features/auth';
@@ -9,11 +9,13 @@ import App from './App';
 
 const auth = vi.hoisted(() => ({
   getSession: vi.fn(),
+  getUser: vi.fn(),
   onAuthStateChange: vi.fn(),
   signOut: vi.fn(),
 }));
+const from = vi.hoisted(() => vi.fn());
 
-vi.mock('../infra/supabase', () => ({ supabase: { auth } }));
+vi.mock('../infra/supabase', () => ({ supabase: { auth, from } }));
 vi.mock('../infra/mocks', () => ({ isMockMode: () => false }));
 vi.mock('../features/charging-sessions', () => ({ ChargingHistory: () => null, SessionForm: () => null }));
 
@@ -101,6 +103,7 @@ describe('App sync runtime during sign-out', () => {
     expect(keep).toHaveFocus();
     await user.click(check);
     await screen.findByText('No changes waiting to sync');
+    expect(keep).toHaveFocus();
     await user.keyboard('{Escape}');
 
     // Assert
@@ -191,6 +194,61 @@ describe('App sync runtime during sign-out', () => {
 
     // Assert
     expect(screen.getByRole('button', { name })).toHaveFocus();
+  });
+
+  it('keeps Shift+Tab in the dialog after a click on its text', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    render(<AuthProvider><App /></AuthProvider>);
+    auth.getSession.mockRejectedValueOnce(new Error('private details'));
+    await user.click((await screen.findAllByRole('button', { name: 'Sign Out' }))[1]);
+    await user.click(await screen.findByText(/we stopped sign-out/i));
+
+    // Act
+    await user.tab({ shift: true });
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Check again' })).toHaveFocus();
+  });
+
+  it.each([
+    { focused: 'nothing', focusMain: false },
+    { focused: 'the page', focusMain: true },
+  ])('returns focus to the sign-out control after a canceled review when $focused had focus on activation', async ({ focusMain }) => {
+    // Arrange: A conflict that can be reviewed blocks sign-out.
+    const user = userEvent.setup();
+    const timestamp = new Date('2026-12-01T12:00:00Z');
+    const staged = {
+      id: 'staged', name: 'Synthetic', user_id: MOCK_AUTH_SESSION.user.id,
+      created_at: timestamp, updated_at: timestamp,
+    };
+    await db.providers.put(staged);
+    await db.sync_outbox.add({
+      ...createSyncOutboxEntry('providers', 'INSERT', staged, timestamp),
+      retry_count: 2, last_attempt_at: timestamp, failure_kind: 'provider-name-conflict',
+    });
+    auth.getUser.mockResolvedValue({ data: { user: MOCK_AUTH_SESSION.user }, error: null });
+    from.mockImplementation((table: string) => {
+      const data = table === 'providers' ? [{ ...staged, id: 'canonical' }] : [];
+      const query = Object.assign(Promise.resolve({ data, error: null }), { eq: () => query, is: () => query });
+      return { select: () => query };
+    });
+    render(<AuthProvider><App /></AuthProvider>);
+    const trigger = (await screen.findAllByRole('button', { name: 'Sign Out' }))[1];
+    if (focusMain) screen.getByRole('main').focus();
+    // Unlike user.click, this leaves focus where it is, as Safari does for buttons.
+    fireEvent.click(trigger);
+    const signOut = await screen.findByRole('dialog', { name: 'You have unsynced changes' });
+
+    // Act: The review replaces the sign-out dialog and is then canceled.
+    await user.click(within(signOut).getByRole('button', { name: 'Review provider conflict' }));
+    await screen.findByRole('button', { name: 'Use existing provider' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+
+    // Assert
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 
   it('disposes the previous runtime on owner replacement and the next one on sign-out', async () => {

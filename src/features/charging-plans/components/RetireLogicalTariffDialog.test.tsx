@@ -12,6 +12,7 @@ const renderDialog = (
     logicalTariffLabel="Ionity Lidl"
     finalActiveDate={finalActiveDate}
     isPending={false}
+    returnFocus={() => null}
     onCancel={vi.fn()}
     onConfirm={vi.fn()}
     {...overrides}
@@ -21,8 +22,9 @@ const renderDialog = (
 /**
  * Test suite for the tariff retirement confirmation dialog.
  *
- * Verifies inclusive-date disclosure, historical immutability, and accessible
- * modal behavior before the retirement mutation is exposed to the overview.
+ * Verifies inclusive-date disclosure, historical immutability, cancellation,
+ * protection while the retirement runs, and failure. The keyboard and focus
+ * rules of all dialogs are covered by the ModalDialog suite.
  */
 describe('RetireLogicalTariffDialog', () => {
   it('explains the inclusive final date, same-day coverage, future cancellation, and immutability', () => {
@@ -40,54 +42,14 @@ describe('RetireLogicalTariffDialog', () => {
     expect(screen.getByText(/cannot be reversed by editing the historical tariff/i)).toBeInTheDocument();
   });
 
-  it('focuses Cancel, traps Tab navigation, and restores the invoking control when closed', async () => {
-    // Arrange: Open the dialog from a focusable overflow-menu trigger.
-    const trigger = document.createElement('button');
-    document.body.appendChild(trigger);
-    trigger.focus();
-    const user = userEvent.setup();
-    const { unmount } = renderDialog();
-    const cancel = screen.getByRole('button', { name: 'Cancel' });
-    const confirm = screen.getByRole('button', { name: /retire tariff/i });
-
-    // Act: Cycle focus forwards then backwards between the enabled actions.
-    expect(cancel).toHaveFocus();
-    await user.tab();
-    expect(confirm).toHaveFocus();
-    await user.tab();
-    expect(cancel).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(confirm).toHaveFocus();
-    unmount();
-
-    // Assert: Focus starts and remains in the modal, then returns to its trigger.
-    expect(trigger).toHaveFocus();
-    trigger.remove();
-  });
-
-  it('isolates the app while open and restores body state after closing', () => {
-    // Arrange: Preserve existing app and scroll state before opening the modal.
-    const appRoot = document.createElement('main');
-    document.body.appendChild(appRoot);
-    document.body.style.overflow = 'scroll';
-
-    // Act: Mount then unmount the portalled confirmation surface.
-    const { unmount } = renderDialog();
-    expect(appRoot).toHaveAttribute('inert', '');
-    expect(document.body.style.overflow).toBe('hidden');
-    unmount();
-
-    // Assert: The surrounding app is available again with its original scroll state.
-    expect(appRoot).not.toHaveAttribute('inert');
-    expect(document.body.style.overflow).toBe('scroll');
-    appRoot.remove();
-  });
-
-  it('cancels with Escape and the Cancel action', async () => {
+  it('opens on Cancel, and cancels with Escape and the Cancel action', async () => {
     // Arrange: Render an idle dialog with a cancel callback.
     const onCancel = vi.fn();
     const user = userEvent.setup();
     renderDialog({ onCancel });
+
+    // Assert: Enter would not confirm anything.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
 
     // Act: Use both supported non-destructive dismissal paths.
     await user.keyboard('{Escape}');
@@ -97,20 +59,23 @@ describe('RetireLogicalTariffDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
-  it('prevents a second retirement confirmation while the first is pending', async () => {
+  it('blocks a second confirmation, Cancel and Escape while the retirement runs', async () => {
     // Arrange: Render the pending state after a confirmation request has started.
     const onConfirm = vi.fn();
+    const onCancel = vi.fn();
     const user = userEvent.setup();
-    renderDialog({ isPending: true, onConfirm });
+    renderDialog({ isPending: true, onConfirm, onCancel });
     const confirm = screen.getByRole('button', { name: /retiring tariff/i });
 
-    // Act: Attempt to activate the disabled confirmation action twice.
+    // Act: Try to confirm again and to cancel.
     await user.click(confirm);
-    await user.click(confirm);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.keyboard('{Escape}');
 
-    // Assert: Pending state makes duplicate mutation requests impossible.
+    // Assert: Nothing is written twice, and the result cannot be hidden.
     expect(confirm).toBeDisabled();
     expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('keeps the dialog open and announces a service failure', () => {
