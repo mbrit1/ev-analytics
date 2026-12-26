@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionForm } from './SessionForm';
 import {
@@ -96,14 +96,19 @@ describe('SessionForm tariff version boundary', () => {
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   });
 
-  beforeEach(async () => {
+  function mockAccount(id: string, ownerSignal?: AbortSignal) {
     vi.mocked(useAuth).mockReturnValue({
-      user: { id: 'user-1' } as NonNullable<ReturnType<typeof useAuth>['user']>,
+      user: { id } as NonNullable<ReturnType<typeof useAuth>['user']>,
+      ownerSignal,
       loading: false,
       session: null,
       signIn: vi.fn(),
       signOut: vi.fn(),
     });
+  }
+
+  beforeEach(async () => {
+    mockAccount('user-1');
     await Promise.all(db.tables.map((table) => table.clear()));
     await db.providers.add({
       id: 'boundary-provider',
@@ -188,6 +193,65 @@ describe('SessionForm tariff version boundary', () => {
       total_cost: 20 * 50 + 25,
     });
   });
+
+  it.each(['change account', 'leave form', 'leave form then sign out'] as const)(
+    'commits a pending local save only for an uninterrupted account (%s)',
+    async (action) => {
+      // Arrange: keep another writer ahead of the save while the form is submitting.
+      const owner = new AbortController();
+      if (action !== 'change account') mockAccount('user-1', owner.signal);
+      const initialValues = newSessionValues('2026-06-29', 'DC', 'standard');
+      const onSubmit = vi.fn(saveSession);
+      const form = () => <SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />;
+      const { rerender, unmount } = render(form());
+      const save = screen.getByRole('button', { name: /save session/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      const writer = db.backendDB().transaction('provider_plan_selections', 'readwrite');
+      const selections = writer.objectStore('provider_plan_selections');
+      let hold = true;
+      function keepWriterOpen() {
+        if (hold) selections.count().onsuccess = keepWriterOpen;
+      }
+      keepWriterOpen();
+
+      // Act: change account or navigate away after validation has handed off the save.
+      try {
+        fireEvent.click(save);
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+        expect(save).toBeDisabled();
+        if (action === 'change account') {
+          mockAccount('user-2');
+          rerender(form());
+          expect(screen.getByLabelText(/provider/i)).toHaveValue('');
+        } else {
+          unmount();
+          if (action === 'leave form then sign out') owner.abort();
+        }
+      } finally {
+        await act(async () => {
+          hold = false;
+          await new Promise<void>((resolve) => { writer.oncomplete = () => resolve(); });
+        });
+      }
+
+      // Assert: navigation leaves the save intact, an account switch cancels every write.
+      if (action === 'leave form') {
+        await waitFor(() => expect(onSubmit).toHaveResolvedTimes(1));
+        expect(await db.sessions.count()).toBe(1);
+        expect(await db.provider_plan_selections.count()).toBe(1);
+        expect(await db.sync_outbox.count()).toBe(2);
+        return;
+      }
+      await expect(onSubmit.mock.results[0].value).rejects.toThrow();
+      if (action === 'change account') {
+        expect(await screen.findByRole('alert')).toHaveTextContent(/active account changed/i);
+        expect(save).toBeEnabled();
+      }
+      expect(await db.sessions.count()).toBe(0);
+      expect(await db.provider_plan_selections.count()).toBe(0);
+      expect(await db.sync_outbox.count()).toBe(0);
+    },
+  );
 
   it.each(['new', 'edit'] as const)(
     'stores and queues the current tariff selection when it changes during submission (%s)',

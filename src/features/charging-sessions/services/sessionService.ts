@@ -22,6 +22,8 @@ import {
 export interface SaveSessionRequest {
   session: ChargingSession;
   mode: 'new' | 'edit';
+  /** Cancels the entire local transaction if the submitting account changes. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -488,7 +490,8 @@ function applyEditToStoredSession(existing: ChargingSession, session: ChargingSe
  * @throws When an edited session is missing locally, belongs to another user or
  * changes its pricing source, or when the provider is unavailable.
  */
-export async function saveSession({ session: submitted, mode }: SaveSessionRequest): Promise<void> {
+export async function saveSession({ session: submitted, mode, signal }: SaveSessionRequest): Promise<void> {
+  let abort: (() => void) | undefined;
   await db.transaction(
     'rw',
     db.providers,
@@ -496,7 +499,11 @@ export async function saveSession({ session: submitted, mode }: SaveSessionReque
     db.sessions,
     db.provider_plan_selections,
     db.sync_outbox,
-    async () => {
+    async (transaction) => {
+      signal?.throwIfAborted();
+      abort = () => transaction.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+
       const existing = mode === 'edit' ? await db.sessions.get(submitted.id) : undefined;
       if (mode === 'edit' && !existing) {
         throw new Error(`Session not found: ${submitted.id}`);
@@ -531,7 +538,10 @@ export async function saveSession({ session: submitted, mode }: SaveSessionReque
         existing ? session.updated_at : new Date(),
       ));
     }
-  );
+  ).finally(() => {
+    // Stay subscribed through the IndexedDB commit, including pending outbox writes.
+    if (abort) signal?.removeEventListener('abort', abort);
+  });
 }
 
 /**

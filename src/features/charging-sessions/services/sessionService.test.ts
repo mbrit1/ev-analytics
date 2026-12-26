@@ -1664,6 +1664,28 @@ describe('sessionService', () => {
     expect(await sharedDb.sync_outbox.count()).toBe(1);
   });
 
+  it('rolls back a pending save if the account changes after the selection was queued', async () => {
+    // Arrange
+    await seedSessionTariff();
+    const session = buildSessionFixture({ session_timestamp: utc('2026-06-15') });
+    const account = new AbortController();
+    const cancel = () => account.abort();
+    sharedDb.sessions.hook('creating', cancel);
+
+    // Act: invalidate the account during the session write.
+    try {
+      await expect(saveSession({ session, mode: 'new', signal: account.signal })).rejects.toThrow();
+    } finally {
+      sharedDb.sessions.hook('creating').unsubscribe(cancel);
+    }
+
+    // Assert
+    expect(account.signal.aborted).toBe(true);
+    expect(await sharedDb.sessions.count()).toBe(0);
+    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
+    expect(await sharedDb.sync_outbox.count()).toBe(0);
+  });
+
   it('rolls back the session, selection, and outbox when the session outbox write fails', async () => {
     // Arrange: fail the session queue write after the selection mutation has been queued in the transaction.
     await seedSessionTariff({ id: 'plan-1' });

@@ -367,7 +367,7 @@ interface SessionFormProps {
  */
 export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, initialValues }) => {
   const legacyInitialValues = initialValues as LegacySessionInitialValues | undefined;
-  const { user, loading: isAuthLoading } = useAuth();
+  const { user, loading: isAuthLoading, ownerSignal } = useAuth();
   const { planVersions, isLoading: arePlansLoading } = useChargingPlans();
   const { providers, isLoading: areProvidersLoading } = useProviders();
   const ownerId = user?.id ?? null;
@@ -380,8 +380,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const hasUserChangedLogicalSelectionRef = React.useRef(false);
   const currentOwnerRef = React.useRef(ownerId);
   const currentAuthLoadingRef = React.useRef(isAuthLoading);
-  const authGenerationRef = React.useRef(0);
-  const committedAuthStateRef = React.useRef({ ownerId, isLoading: isAuthLoading });
+  const authGenerationRef = React.useRef<AbortController | null>(null);
   const ownerProviders = React.useMemo(
     () => ownerId ? providers.filter((provider) => provider.user_id === ownerId) : [],
     [ownerId, providers]
@@ -452,13 +451,12 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const isEditMode = Boolean(initialValues?.id);
   const existingSession = isEditMode ? initialValues as ChargingSession : undefined;
   React.useLayoutEffect(() => {
-    if (
-      committedAuthStateRef.current.ownerId !== ownerId
-      || committedAuthStateRef.current.isLoading !== isAuthLoading
-    ) {
-      authGenerationRef.current += 1;
-      committedAuthStateRef.current = { ownerId, isLoading: isAuthLoading };
-    }
+    // A pending save can outlive this screen. Only a new auth state invalidates it.
+    authGenerationRef.current?.abort();
+    authGenerationRef.current = new AbortController();
+  }, [ownerId, isAuthLoading]);
+
+  React.useLayoutEffect(() => {
     currentAuthLoadingRef.current = isAuthLoading;
     if (isAuthLoading) {
       currentOwnerRef.current = null;
@@ -838,7 +836,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     setValue(field, next, { shouldDirty: true, shouldValidate: true });
   };
 
-  const handleFormSubmit = async (values: z.output<typeof sessionSchema>, submittedAuthGeneration: number) => {
+  const handleFormSubmit = async (values: z.output<typeof sessionSchema>, signal: AbortSignal) => {
     clearErrors('root.submit');
     clearErrors('billing_provider_name');
 
@@ -853,7 +851,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         return;
       }
 
-      if (submittedAuthGeneration !== authGenerationRef.current) {
+      if (signal.aborted) {
         setError('root.submit', {
           type: 'manual',
           message: 'The active account changed while this session was being validated. Review it before saving.',
@@ -938,6 +936,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               price_snapshot: existingSession.price_snapshot,
             }),
             mode,
+            signal,
           });
           return;
         }
@@ -986,7 +985,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         const session = existingSession
           ? prepareSessionEdit(existingSession, input, submittedEffectivePlan, provider)
           : prepareSession(input, submittedEffectivePlan, provider);
-        await onSubmit({ session, mode });
+        await onSubmit({ session, mode, signal });
         return;
       }
 
@@ -1039,8 +1038,16 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         }, { shouldFocus: true });
         return;
       }
-      await onSubmit({ session, mode });
+      await onSubmit({ session, mode, signal });
     } catch (error) {
+      if (signal.aborted) {
+        setError('root.submit', {
+          type: 'manual',
+          message: 'The active account changed. Review this session before saving.',
+        });
+        return;
+      }
+
       if (error instanceof AdHocTariffConflictError) {
         setError('billing_provider_name', {
           type: 'server',
@@ -1066,8 +1073,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
 
   const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const submittedAuthGeneration = authGenerationRef.current;
-    void handleSubmit((values) => handleFormSubmit(values, submittedAuthGeneration))(event);
+    const signal = ownerSignal ?? authGenerationRef.current?.signal;
+    if (signal) void handleSubmit((values) => handleFormSubmit(values, signal))(event);
   };
 
   return (
