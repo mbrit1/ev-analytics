@@ -260,10 +260,10 @@ do-not-restore-focus handoff policy; focus transfers directly to the incoming
 confirmation instead of briefly returning behind it.
 
 Only one Tariffs modal layer may own inert state, scroll lock, Escape, and focus
-at a time. The captured trigger element and logical tariff key survive the
-handoff so final cancellation, success, or failure restoration can resolve a
-connected target. If live data removes the trigger, restoration falls back
-safely without recreating the entity.
+at a time. Only the logical tariff key survives the handoff. The trigger is
+looked up by this key when the confirmation closes, because the action overlay
+takes focus from it before the confirmation opens. If live data removes the
+trigger, restoration falls back safely without recreating the entity.
 
 Delete is a body portal with the same isolation, scroll, focus,
 Escape, pending, error, and restoration guarantees as the proven confirmation
@@ -422,6 +422,25 @@ version, so it belongs to the open prices and not to the tariff's action menu:
   a retired card has no main anchor and its button would start a new tariff.
 - After a deletion in the editor, no card is left, so the list opens at the top
   with focus on Add tariff.
+
+### Shared modal lifecycle refinement (2026-12-26)
+
+Issue #442 gives seven dialogs one shared lifecycle: Delete, Retire, paid tariff
+switch, discard changes, remove upcoming prices, provider-conflict recovery, and
+sign-out. Each had its own copy, and the copies had drifted apart. This refines
+the ownership rules above.
+
+- `ModalDialog` in `src/shared/ui` owns the lifecycle of one dialog: body portal,
+  background isolation, scroll lock, focus while it is open, Tab, and Escape. It
+  knows nothing about tariffs, sync, or sign-out.
+- Each caller owns the content and actions, decides when the dialog may be
+  dismissed, and can name the element that gets focus after closing. Otherwise,
+  focus returns to the element that had it on opening.
+- The action sheet and popover keep their own mechanics in the tariff feature.
+- Only one `ModalDialog` may be open at a time. The component documents this but
+  does not enforce it, so it is not the global overlay manager rejected below.
+  The app-shell exclusion between tariff dialogs and provider-conflict recovery
+  stays as it is.
 
 ## Preserved Product and Data Contracts
 
