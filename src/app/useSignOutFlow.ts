@@ -40,6 +40,8 @@ export function useSignOutFlow(
     if (active.current) return
     const attempt: Attempt = { controller: new AbortController(), trigger, executing: false }
     active.current = attempt
+    // Safari does not focus a clicked button. The dialogs return focus to where it was on opening.
+    trigger.focus({ preventScroll: true })
     setFailed(false)
     setDialog({ trigger, view: { kind: 'checking' } })
     try {

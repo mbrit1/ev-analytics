@@ -48,4 +48,24 @@ describe('SignOutDialog', () => {
     // Assert
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(online);
   });
+
+  it.each([
+    { guidance: { kind: 'retry' }, label: 'Retry sync' },
+    { guidance: { kind: 'provider', terminalOutboxId: 1, stagedProviderId: 'staged' }, label: 'Review provider conflict' },
+  ] as const)('returns focus to Keep working when reconnecting turns Check again into $label', ({ guidance, label }) => {
+    // Arrange: The driver has moved to the secondary action while offline.
+    const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    render(
+      <SignOutDialog view={{ kind: 'pending', guidance }} trigger={document.createElement('button')} dismiss={vi.fn()} recover={vi.fn()} />,
+    );
+    screen.getByRole('button', { name: 'Check again' }).focus();
+
+    // Act
+    connected.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+
+    // Assert: Enter must not start the action that replaced the focused one.
+    expect(screen.getByRole('button', { name: label })).not.toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Keep working' })).toHaveFocus();
+  });
 });

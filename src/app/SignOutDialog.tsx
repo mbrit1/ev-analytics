@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { ModalDialog } from '../shared/ui'
 import type { SignOutView } from './useSignOutFlow'
+import { visibleSignOutControl } from './visibleSignOutControl'
 
 /** Shared mobile sheet and desktop dialog for the initiating control. */
 interface SignOutDialogProps {
@@ -68,7 +69,7 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
   useLayoutEffect(() => {
     keep.current?.focus({ preventScroll: true })
     if (copy.current) copy.current.scrollTop = 0
-  }, [view])
+  }, [view, detail])
 
   // Not a layout effect: on opening, the text has no size until ModalDialog has attached it.
   useEffect(() => {
@@ -83,19 +84,13 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
     return () => observer.disconnect()
   }, [title, detail])
 
-  /** Each layout has its own control, and the layout can change while the dialog is open. */
-  function visibleControl() {
-    const controls = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sign-out]'))
-    return controls.find(button => button.getClientRects().length > 0) ?? trigger
-  }
-
   return (
     <ModalDialog
       headingId="sign-out-title"
       descriptionId="sign-out-detail"
       initialFocusRef={keep}
       onDismiss={view.kind === 'executing' ? undefined : dismiss}
-      returnFocus={visibleControl}
+      returnFocus={() => visibleSignOutControl(trigger)}
       placement="bottom-sheet"
       panelClassName="flex max-w-[28rem] flex-col rounded-slab border border-slab-border bg-surface p-[min(5vw,20px)] text-primary shadow-slab [overflow-wrap:anywhere] md:p-[24px]"
     >

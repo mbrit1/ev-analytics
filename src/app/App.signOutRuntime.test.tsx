@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../features/auth';
@@ -211,7 +211,10 @@ describe('App sync runtime during sign-out', () => {
     expect(screen.getByRole('button', { name: 'Check again' })).toHaveFocus();
   });
 
-  it('returns focus to the control that started sign-out after a canceled conflict review', async () => {
+  it.each([
+    { focused: 'nothing', focusMain: false },
+    { focused: 'the page', focusMain: true },
+  ])('returns focus to the sign-out control after a canceled review when $focused had focus on activation', async ({ focusMain }) => {
     // Arrange: A conflict that can be reviewed blocks sign-out.
     const user = userEvent.setup();
     const timestamp = new Date('2026-12-01T12:00:00Z');
@@ -232,7 +235,9 @@ describe('App sync runtime during sign-out', () => {
     });
     render(<AuthProvider><App /></AuthProvider>);
     const trigger = (await screen.findAllByRole('button', { name: 'Sign Out' }))[1];
-    await user.click(trigger);
+    if (focusMain) screen.getByRole('main').focus();
+    // Unlike user.click, this leaves focus where it is, as Safari does for buttons.
+    fireEvent.click(trigger);
     const signOut = await screen.findByRole('dialog', { name: 'You have unsynced changes' });
 
     // Act: The review replaces the sign-out dialog and is then canceled.

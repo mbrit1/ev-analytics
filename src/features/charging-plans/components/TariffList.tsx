@@ -364,14 +364,12 @@ export function TariffList({
     recoveryExclusionRef.current = recoveryExclusion;
   }, [recoveryExclusion]);
 
-  // Conflict recovery opens its own dialog, which must keep focus. Otherwise the trigger is
-  // looked up on closing, because its menu blurs it before the confirmation opens.
-  const returnFocusToTariffActions = (logicalTariffKey: string): HTMLElement | null => (
-    recoveryExclusionRef.current ? null : tariffActionTriggerElementsRef.current[logicalTariffKey] ?? null
-  );
-  // The list can drop a deleted tariff before or after its confirmation closes. This runs with the
-  // order from while it was open. It focuses a card itself, because the dialog would scroll to it.
-  const returnFocusFromDeletion = (logicalTariffKey: string): HTMLElement | null => {
+  // Closes Delete and Retire. Conflict recovery opens its own dialog, which must keep focus. Otherwise
+  // the trigger is looked up on closing, because its menu blurs it before the confirmation opens.
+  // The list can drop the tariff before or after that, by deletion or live data. This runs with the
+  // order from while the confirmation was open. It focuses a card itself, because the dialog would
+  // scroll to it.
+  const returnFocusFromConfirmation = (logicalTariffKey: string): HTMLElement | null => {
     if (recoveryExclusionRef.current) return null;
     const trigger = tariffActionTriggerElementsRef.current[logicalTariffKey];
     if (trigger && deletedTariffKeyRef.current !== logicalTariffKey) return trigger;
@@ -652,7 +650,7 @@ export function TariffList({
         <RetireLogicalTariffDialog
           logicalTariffLabel={pendingTariffRetirement.logicalTariffLabel}
           finalActiveDate={pendingTariffRetirement.retirementDate}
-          returnFocus={() => returnFocusToTariffActions(pendingTariffRetirement.logicalTariffKey)}
+          returnFocus={() => returnFocusFromConfirmation(pendingTariffRetirement.logicalTariffKey)}
           isPending={isRetirementPending}
           error={retirementError}
           onCancel={closeRetirementDialog}
@@ -810,6 +808,7 @@ export function TariffList({
                     tariffActionTriggerElementsRef.current[logicalTariff.key] = element;
                   }}
                   onRetire={canRetire ? () => {
+                    deletedTariffKeyRef.current = null;
                     setRetirementError(null);
                     setPendingTariffRetirement({
                       providerId: logicalTariff.providerId,
@@ -920,7 +919,7 @@ export function TariffList({
             activeSurfaceLogicalTariff.name,
           )}
           isDeleting={isDeletePending}
-          returnFocus={() => returnFocusFromDeletion(activeSurfaceLogicalTariff.key)}
+          returnFocus={() => returnFocusFromConfirmation(activeSurfaceLogicalTariff.key)}
           onCancel={() => {
             if (isDeletePending) return;
             setSurface({ kind: 'none' });

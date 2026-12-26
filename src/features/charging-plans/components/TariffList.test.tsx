@@ -754,6 +754,58 @@ describe('TariffList', () => {
     });
   });
 
+  it.each([
+    { change: 'removes the tariff', names: ['Lidl', 'Aldi'], after: ['Aldi'], target: 'Open tariff Ionity Aldi' },
+    { change: 'removes the only tariff', names: ['Lidl'], after: [], target: 'Add tariff' },
+    { change: 'renames the tariff', names: ['Lidl'], after: ['Lidl Plus'], target: 'Open tariff Ionity Lidl Plus' },
+  ])('places focus after canceling retirement when live data $change', async ({ names, after, target }) => {
+    // Arrange: The list changes behind the open confirmation.
+    const tariffs = (list: string[]) => list.map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+    const showTariffs = (list: string[]) => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: tariffs(list) }));
+    };
+    showTariffs(names);
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await user.click(screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' }));
+    await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
+    showTariffs(after);
+    rerender(tariffListElement());
+
+    // Act
+    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
+      .getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.getByRole(target === 'Add tariff' ? 'button' : 'link', { name: target })).toHaveFocus();
+  });
+
+  it('returns focus to the actions of a tariff that was deleted and added again after canceling retirement', async () => {
+    // Arrange: Delete Lidl, then let the list show it once more.
+    const tariffs = ['Lidl', 'Aldi'].map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+    const showTariffs = (logicalTariffs: LogicalTariff[]) => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs }));
+    };
+    showTariffs(tariffs);
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('^delete tariff$');
+    await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+    showTariffs(tariffs.slice(1));
+    rerender(tariffListElement());
+    showTariffs(tariffs);
+    rerender(tariffListElement());
+    const trigger = screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' });
+
+    // Act
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(trigger).toHaveFocus();
+  });
+
   it('keeps focus in the deletion confirmation when the tariff list refreshes, also while deleting', async () => {
     // Arrange: Choose the destructive action in an open confirmation. The deletion never finishes.
     const changeTariff = vi.fn(() => new Promise<void>(() => undefined));

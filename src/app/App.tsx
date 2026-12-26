@@ -3,6 +3,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react
 import { UploadRecoveryBanner } from './UploadRecoveryBanner'
 import { SignOutDialog } from './SignOutDialog'
 import { useSignOutFlow } from './useSignOutFlow'
+import { visibleSignOutControl } from './visibleSignOutControl'
 import { useAuth, LoginForm } from '../features/auth'
 import { TariffList, type TariffEditTarget } from '../features/charging-plans'
 import {
@@ -441,10 +442,7 @@ function App() {
   const returnFocusFromRecovery = (opener: HTMLElement | null, originalOpener: HTMLElement | null) => {
     if (opener?.isConnected && opener !== document.body) return opener
     // A review opened from sign-out returns to the visible sign-out control.
-    if (originalOpener?.matches('[data-sign-out]')) {
-      const controls = Array.from(document.querySelectorAll<HTMLElement>('[data-sign-out]'))
-      return controls.find(control => control.getClientRects().length > 0) ?? originalOpener
-    }
+    if (originalOpener?.matches('[data-sign-out]')) return visibleSignOutControl(originalOpener)
     const heading = mainRef.current?.querySelector<HTMLElement>('#upload-heading')
     // Keep the driver's scroll position even when the heading is offscreen.
     const target = heading ?? mainRef.current

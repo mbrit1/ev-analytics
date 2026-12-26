@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareSession, saveSession } from '../features/charging-sessions';
@@ -8,6 +8,18 @@ import App from './App';
 
 const api = vi.hoisted(() => ({ from: vi.fn(), getSession: vi.fn(), getUser: vi.fn() }));
 vi.mock('../infra/supabase', () => ({ supabase: { from: api.from, auth: api } }));
+// Every tariff write stays real. A test can hold one back before it starts.
+const holdTariffWrite = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('../features/charging-plans/services/tariffTimeline', async importOriginal => {
+  const original = await importOriginal<{ changeTariff: (change: unknown) => Promise<void> }>();
+  return {
+    ...original,
+    changeTariff: async (change: unknown) => {
+      await holdTariffWrite();
+      await original.changeTariff(change);
+    },
+  };
+});
 vi.mock('../features/auth', () => ({
   useAuth: () => ({ user: MOCK_AUTH_SESSION.user, session: MOCK_AUTH_SESSION, loading: false }),
 }));
@@ -311,6 +323,66 @@ describe('upload recovery', () => {
     await user.keyboard('{Escape}');
 
     // Assert
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
+    expect(container).not.toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  it.each([
+    { how: 'succeeds', failure: undefined, lastDay: expect.any(Date) },
+    { how: 'fails', failure: new Error('Could not retire tariff.'), lastDay: null },
+  ])('hands a pending tariff write over to recovery when it $how', async ({ failure, lastDay }) => {
+    // Arrange: A retirement is being saved while a conflict waits for review.
+    const user = userEvent.setup();
+    const staged = await stageResolvableConflict();
+    await db.charging_plans.add({
+      id: 'plan', user_id: owner, provider_id: staged.id, name: 'Flex', valid_from: timestamp, valid_to: null,
+      ac_price_per_kwh: 39, monthly_base_fee: 0, session_fee: 0, created_at: timestamp, updated_at: timestamp,
+    });
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve, reject) => { settle = () => (failure ? reject(failure) : resolve()); });
+    holdTariffWrite.mockClear().mockReturnValueOnce(settled);
+    window.history.replaceState({}, '', '#tariffs');
+    const { container } = render(<App />, { reactStrictMode: true });
+    const review = await screen.findByRole('button', { name: 'Review provider conflict' });
+    await user.click(await screen.findByRole('button', { name: /^tariff actions for/i }));
+    await user.click(await screen.findByRole('button', { name: 'Retire tariff' }));
+    const retirement = await screen.findByRole('dialog', { name: 'Retire tariff' });
+    await user.click(within(retirement).getByRole('button', { name: 'Retire tariff' }));
+
+    // Act: The review is requested during the write, which then settles.
+    fireEvent.click(review);
+    await waitFor(() => expect(holdTariffWrite).toHaveBeenCalledOnce());
+    expect(screen.getAllByRole('dialog')).toEqual([retirement]);
+    expect(retirement).toHaveFocus();
+    expect(container).toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('hidden');
+
+    const backgroundMutations: MutationRecord[] = [];
+    const background = new MutationObserver(records => backgroundMutations.push(...records));
+    background.observe(container, { attributes: true, attributeFilter: ['inert'] });
+    background.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+    const pageFocus = vi.fn();
+    container.addEventListener('focusin', pageFocus);
+    await act(async () => settle());
+
+    // Assert: Recovery takes over without the page becoming reachable in between.
+    const recovery = await screen.findByRole('dialog', { name: 'Resolve provider conflict' });
+    await waitFor(() => expect(within(recovery).getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.queryByRole('dialog', { name: 'Retire tariff' })).toBeNull();
+    backgroundMutations.push(...background.takeRecords());
+    background.disconnect();
+    container.removeEventListener('focusin', pageFocus);
+    expect(backgroundMutations).toHaveLength(0);
+    expect(pageFocus).not.toHaveBeenCalled();
+    expect((await db.charging_plans.get('plan'))?.valid_to).toEqual(lastDay);
+
+    // Act
+    await user.keyboard('{Escape}');
+
+    // Assert: Only now is the page restored.
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
     expect(container).not.toHaveAttribute('inert');
