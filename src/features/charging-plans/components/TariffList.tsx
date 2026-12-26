@@ -280,6 +280,7 @@ export function TariffList({
   const tariffActionTriggerElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const retiredHeadingElementsRef = useRef<Record<string, HTMLHeadingElement | null>>({});
   const removedVersionIdRef = useRef<string | null>(null);
+  const deletedTariffKeyRef = useRef<string | null>(null);
   const retiredCreateButtonElementsRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const createTariffFormRef = useRef<HTMLDivElement>(null);
   const addTariffActionRef = useRef<HTMLButtonElement>(null);
@@ -348,6 +349,19 @@ export function TariffList({
   const returnFocusToTariffActions = (logicalTariffKey: string): HTMLElement | null => (
     recoveryExclusion ? null : tariffActionTriggerElementsRef.current[logicalTariffKey] ?? null
   );
+  // The list can drop a deleted tariff before or after its confirmation closes. This runs with the
+  // order from while it was open. It focuses a card itself, because the dialog would scroll to it.
+  const returnFocusFromDeletion = (logicalTariffKey: string): HTMLElement | null => {
+    if (recoveryExclusion) return null;
+    const trigger = tariffActionTriggerElementsRef.current[logicalTariffKey];
+    if (trigger && deletedTariffKeyRef.current !== logicalTariffKey) return trigger;
+
+    const index = mainLogicalTariffs.findIndex(({ key }) => key === logicalTariffKey);
+    const neighbors = [...mainLogicalTariffs.slice(index + 1), ...mainLogicalTariffs.slice(0, index).reverse()];
+    const card = neighbors.map(({ key }) => editButtonElementsRef.current[key]).find((element) => element != null);
+    (card ?? addTariffActionRef.current)?.focus({ preventScroll: true });
+    return null;
+  };
   // The form may have replaced its submit button since. After a switch it is gone, and the list places focus.
   const returnFocusToCreateForm = (): HTMLElement | null => (
     recoveryExclusion ? null : createTariffFormRef.current?.querySelector<HTMLElement>('button[type="submit"]') ?? null
@@ -813,6 +827,7 @@ export function TariffList({
                       openedVersions: snapshotTariffVersions(logicalTariff.versions),
                     })}
                     onDelete={() => {
+                      deletedTariffKeyRef.current = null;
                       setSurface({
                         kind: 'delete',
                         key: logicalTariff.key,
@@ -905,7 +920,7 @@ export function TariffList({
             activeSurfaceLogicalTariff.name,
           )}
           isDeleting={isDeletePending}
-          returnFocus={() => returnFocusToTariffActions(activeSurfaceLogicalTariff.key)}
+          returnFocus={() => returnFocusFromDeletion(activeSurfaceLogicalTariff.key)}
           onCancel={() => {
             if (isDeletePending) return;
             setSurface({ kind: 'none' });
@@ -918,6 +933,7 @@ export function TariffList({
                 kind: 'delete',
                 tariff: toOpenedTariff(activeSurfaceLogicalTariff, resolvedSurface.openedVersions),
               });
+              deletedTariffKeyRef.current = activeSurfaceLogicalTariff.key;
               setSurface({ kind: 'none' });
             } finally {
               setIsDeletePending(false);

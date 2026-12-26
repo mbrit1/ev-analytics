@@ -264,6 +264,8 @@ at a time. Only the logical tariff key survives the handoff. The trigger is
 looked up by this key when the confirmation closes, because the action overlay
 takes focus from it before the confirmation opens. If live data removes the
 trigger, restoration falls back safely without recreating the entity.
+After a deletion from the list, focus goes to the main anchor of the next tariff,
+else of the previous one, else to Add tariff. The list does not scroll.
 
 Delete is a body portal with the same isolation, scroll, focus,
 Escape, pending, error, and restoration guarantees as the proven confirmation

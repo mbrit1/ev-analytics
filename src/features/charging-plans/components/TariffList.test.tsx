@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { TariffList } from './TariffList';
 import { useChargingPlans } from '../hooks/useChargingPlans';
 import { useProviders } from '../hooks/useProviders';
@@ -672,6 +672,48 @@ describe('TariffList', () => {
 
     // Assert: Restoration follows the initiating element identity, not the first matching display label.
     await waitFor(() => expect(triggers[1]).toHaveFocus());
+  });
+
+  describe.each([
+    { order: 'before', listUpdatesFirst: true },
+    { order: 'after', listUpdatesFirst: false },
+  ])('when the list drops a deleted tariff $order the confirmation closes', ({ listUpdatesFirst }) => {
+    it.each([
+      { position: 'first', names: ['Lidl', 'Aldi', 'Kaufland'], target: 'Open tariff Ionity Aldi' },
+      { position: 'middle', names: ['Aldi', 'Lidl', 'Kaufland'], target: 'Open tariff Ionity Kaufland' },
+      { position: 'last', names: ['Aldi', 'Kaufland', 'Lidl'], target: 'Open tariff Ionity Kaufland' },
+      { position: 'only', names: ['Lidl'], target: 'Add tariff' },
+    ])('moves focus from the $position tariff to "$target" without scrolling', async ({ names, target }) => {
+      // Arrange: Confirm the deletion of Lidl, which stays pending.
+      const tariffs = names.map((name) => buildLogicalTariff({ key: `p1::${name.toLowerCase()}`, name }));
+      let finishDeletion!: () => void;
+      const changeTariff = vi.fn(() => new Promise<void>((resolve) => { finishDeletion = resolve; }));
+      const showTariffs = (logicalTariffs: LogicalTariff[]) => {
+        vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs, changeTariff }));
+      };
+      showTariffs(tariffs);
+      const { rerender } = render(tariffListElement());
+      await openMenuAndChoose('^delete tariff$');
+      fireEvent.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+      const updateList = () => {
+        showTariffs(tariffs.filter(({ name }) => name !== 'Lidl'));
+        rerender(tariffListElement());
+      };
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      onTestFinished(() => focus.mockRestore());
+
+      // Act
+      if (listUpdatesFirst) updateList();
+      await act(async () => finishDeletion());
+      if (!listUpdatesFirst) updateList();
+
+      // Assert: jsdom cannot scroll, so check that the browser is told not to.
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const destination = screen.getByRole(target === 'Add tariff' ? 'button' : 'link', { name: target });
+      expect(destination).toHaveFocus();
+      expect(focus.mock.contexts.at(-1)).toBe(destination);
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    });
   });
 
   it('keeps focus in the deletion confirmation when the tariff list refreshes, also while deleting', async () => {
