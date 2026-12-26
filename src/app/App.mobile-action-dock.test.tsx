@@ -169,6 +169,7 @@ vi.mock('../features/analytics/hooks/useOverallChargingPrice', () => ({
   useOverallChargingPrice: mockUseOverallChargingPrice,
 }));
 vi.mock('../shared/ui', async () => ({
+  ModalDialog: (await import('../shared/ui/ModalDialog')).ModalDialog,
   Navigation: ({
     activeTab,
     onTabChange,

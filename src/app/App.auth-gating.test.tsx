@@ -83,7 +83,8 @@ vi.mock('../features/charging-sessions', () => ({
   ),
   SessionForm: () => <div>Session Form</div>,
 }));
-vi.mock('../shared/ui', () => ({
+vi.mock('../shared/ui', async () => ({
+  ModalDialog: (await import('../shared/ui/ModalDialog')).ModalDialog,
   Navigation: ({
     activeTab,
     onTabChange,
