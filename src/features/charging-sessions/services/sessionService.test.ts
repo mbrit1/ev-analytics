@@ -250,6 +250,18 @@ describe('sessionService', () => {
     await sharedDb.charging_plans.add(plan);
   }
 
+  /** Stores the tariff version that session fixtures refer to. */
+  async function seedSessionTariff(overrides: Partial<ChargingPlan> = {}): Promise<ChargingPlan> {
+    const version = buildVersionFixture({
+      id: 'tariff-1',
+      user_id: 'user-456',
+      provider_id: 'provider-1',
+      ...overrides,
+    });
+    await sharedDb.charging_plans.add(version);
+    return version;
+  }
+
   const expectAdHocTariffConflict = (error: unknown): error is AdHocTariffConflictError => {
     expect(error).toMatchObject({
       name: 'AdHocTariffConflictError',
@@ -1322,6 +1334,7 @@ describe('sessionService', () => {
 
   it('should atomically save a session and create an outbox entry', async () => {
     // Arrange: Create a complete session whose tariff is already selected.
+    await seedSessionTariff({ valid_from: utc('2024-01-01') });
     await sharedDb.provider_plan_selections.add(buildSelectionFixture({ tariff_plan_id: 'tariff-1', valid_from: utc('2024-01-01') }));
     const sessionData = buildSessionFixture({ id: 'session-123' })
 
@@ -1348,6 +1361,7 @@ describe('sessionService', () => {
 
   it('rolls back saveSession when outbox add fails', async () => {
     // Arrange: force outbox write failure inside saveSession transaction.
+    await seedSessionTariff({ valid_from: utc('2024-01-01') });
     const sessionData = buildSessionFixture({ id: 'session-rollback' })
     const outboxSpy = vi.spyOn(sharedDb.sync_outbox, 'add').mockRejectedValueOnce(new Error('Outbox failed'))
 
@@ -1362,6 +1376,7 @@ describe('sessionService', () => {
 
   it('atomically saves a plan session together with its plan-selection history', async () => {
     // Arrange: create a prepared plan session without any stored selection.
+    await seedSessionTariff({ id: 'plan-1', valid_from: utc('2024-01-01') });
     const session = buildSessionFixture({
       id: 'session-with-selection',
       provider_id: 'provider-1',
@@ -1401,6 +1416,7 @@ describe('sessionService', () => {
 
   it('rechecks a prepared selection ID and replaces it with the transactional compatible winner', async () => {
     // Arrange: preflight sees one row, then another database connection inserts the later canonical row.
+    await seedSessionTariff({ id: 'plan-1' });
     await sharedDb.provider_plan_selections.add(
       buildSelectionFixture({ id: 'selection-old', tariff_plan_id: 'plan-1', valid_from: utc('2026-01-01') })
     );
@@ -1436,6 +1452,7 @@ describe('sessionService', () => {
 
   it('creates a provisional selection atomically when canonical history is absent or incompatible', async () => {
     // Arrange: an older matching row is covered by a newer canonical row for a different plan.
+    await seedSessionTariff({ id: 'plan-1' });
     await sharedDb.provider_plan_selections.bulkAdd([
       buildSelectionFixture({ id: 'older-matching', tariff_plan_id: 'plan-1', valid_from: utc('2026-01-01'), valid_to: utc('2026-04-01') }),
       buildSelectionFixture({ id: 'canonical-other-plan', tariff_plan_id: 'plan-2', valid_from: utc('2026-04-01') }),
@@ -1468,8 +1485,98 @@ describe('sessionService', () => {
     ]));
   });
 
+  const unavailableTariffs: Array<[string, Partial<ChargingPlan>]> = [
+    ['was deleted', { deleted_at: utc('2026-06-20') }],
+    ['starts after the session date', { valid_from: utc('2026-06-16') }],
+    ['ends on the session date', { valid_to: utc('2026-06-15') }],
+    ['belongs to another provider', { provider_id: 'provider-2' }],
+    ['belongs to another user', { user_id: 'user-999' }],
+    ['is not stored', { id: 'other-version' }],
+  ];
+
+  it.each(unavailableTariffs)('refuses a new session when its tariff version %s', async (_reason, overrides) => {
+    // Arrange: the form priced the session before the version became unavailable.
+    await seedSessionTariff(overrides);
+    const session = buildSessionFixture({ session_timestamp: utc('2026-06-15') });
+
+    // Act and Assert: the save is refused with its own error and writes nothing.
+    await expect(saveSession({ session, mode: 'new' })).rejects.toMatchObject({
+      name: 'TariffVersionUnavailableError',
+      field: 'logical_tariff_key',
+    });
+    expect(await sharedDb.sessions.count()).toBe(0);
+    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
+    expect(await sharedDb.sync_outbox.count()).toBe(0);
+  });
+
+  it.each(unavailableTariffs)('refuses a repricing edit when its tariff version %s', async (_reason, overrides) => {
+    // Arrange: a stored session and its selection predate the change to the version.
+    await seedSessionTariff(overrides);
+    const selection = buildSelectionFixture({ tariff_plan_id: 'tariff-1' });
+    await sharedDb.provider_plan_selections.add(selection);
+    const original = buildSessionFixture({
+      session_timestamp: utc('2026-06-15'),
+      charging_type: 'AC',
+      plan_selection_id: selection.id,
+    });
+    await sharedDb.sessions.add(original);
+
+    // Act and Assert: the save is refused and the stored rows stay as they were.
+    await expect(saveSession({ session: { ...original, charging_type: 'DC' }, mode: 'edit' })).rejects.toMatchObject({
+      name: 'TariffVersionUnavailableError',
+      field: 'logical_tariff_key',
+    });
+    expect(await sharedDb.sessions.toArray()).toEqual([original]);
+    expect(await sharedDb.provider_plan_selections.toArray()).toEqual([selection]);
+    expect(await sharedDb.sync_outbox.count()).toBe(0);
+  });
+
+  it.each([
+    ['first', '2026-06-10'],
+    ['last', '2026-06-19'],
+  ])('saves a session on the %s day of its tariff version at the price from the form', async (_day, date) => {
+    // Arrange: the price was edited after the form calculated 45 cents.
+    await seedSessionTariff({ valid_from: utc('2026-06-10'), valid_to: utc('2026-06-20'), dc_price_per_kwh: 99 });
+    const session = buildSessionFixture({ session_timestamp: utc(date) });
+
+    // Act
+    await saveSession({ session, mode: 'new' });
+
+    // Assert
+    expect(await sharedDb.sessions.get(session.id)).toMatchObject({
+      tariff_plan_id: 'tariff-1',
+      applied_price_per_kwh: 45,
+      total_cost: 1800,
+    });
+  });
+
+  it('keeps prices and selection when an edit without repricing follows the deletion of its tariff', async () => {
+    // Arrange
+    await seedSessionTariff({ deleted_at: utc('2026-06-20') });
+    const original = buildSessionFixture({
+      session_timestamp: utc('2026-06-15'),
+      plan_selection_id: 'selection-fixture',
+    });
+    await sharedDb.sessions.add(original);
+
+    // Act: correct only the energy and the notes.
+    await saveSession({ session: { ...original, kwh_billed: 20, notes: 'Corrected' }, mode: 'edit' });
+
+    // Assert
+    expect(await sharedDb.sessions.get(original.id)).toMatchObject({
+      tariff_plan_id: 'tariff-1',
+      plan_selection_id: 'selection-fixture',
+      price_snapshot: original.price_snapshot,
+      applied_price_per_kwh: 45,
+      total_cost: 900,
+      notes: 'Corrected',
+    });
+    expect(await sharedDb.provider_plan_selections.count()).toBe(0);
+  });
+
   it('starts a new selection at the stored time of day when an older session is repriced', async () => {
     // Arrange: older sessions can carry a time of day, and no selection covers this one.
+    await seedSessionTariff();
     const original = buildSessionFixture({
       id: 'session-time-of-day',
       session_timestamp: new Date('2026-06-01T14:37:12.000Z'),
@@ -1559,6 +1666,7 @@ describe('sessionService', () => {
 
   it('rolls back the session, selection, and outbox when the session outbox write fails', async () => {
     // Arrange: fail the session queue write after the selection mutation has been queued in the transaction.
+    await seedSessionTariff({ id: 'plan-1' });
     const session = buildSessionFixture({
       id: 'session-selection-outbox-rollback',
       provider_id: 'provider-1',
@@ -1602,6 +1710,7 @@ describe('sessionService', () => {
 
   it('allows a repricing edit to move providers for the stored owner', async () => {
     // Arrange: the stored session belongs to the current owner and a second owned provider is available.
+    await seedSessionTariff({ id: 'plan-2', provider_id: 'provider-2' });
     const existing = buildSessionFixture({
       id: 'session-provider-reprice',
       session_timestamp: utc('2026-06-15'),

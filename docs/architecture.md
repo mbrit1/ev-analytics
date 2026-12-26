@@ -254,8 +254,8 @@ the upload. A new request after acknowledgement can still return stale data.
 
 Covering-selection lookup uses half-open intervals and chooses across all plans
 by `valid_from DESC, id DESC` before checking plan compatibility. Session
-persistence rechecks the prepared selection inside its Dexie transaction,
-including requests that supplied a reusable ID without a selection change.
+persistence works out the selection inside its Dexie transaction, after
+rechecking that the tariff version still applies (see [Data Model](#data-model)).
 A compatible row is reused; otherwise captured session pricing supplies a
 provisional selection. The stored session and its queued payload use the same ID.
 
@@ -526,6 +526,21 @@ An existing ad-hoc session is grandfathered only when an edit keeps its
 normalized billing-provider text and timestamp unchanged; a change to either
 field rechecks the rule. UI guidance is attached to the billing-provider field,
 not the optional CPO field.
+
+`saveSession` refuses a new plan session, or an edit that changes the pricing,
+when the stored tariff version was deleted, does not apply at the session
+timestamp, or belongs to another user or provider. The check runs in the save
+transaction, so another tab cannot remove the version unnoticed, and a refusal
+writes no selection, session or outbox entry. Prices are not compared: if the
+version still applies, the price calculated by the form is kept. Edits that keep
+the original pricing skip the check, as do ad-hoc sessions.
+
+The form then stays open with its entries and shows the refusal on the Plan
+field. Focus moves to that field, or to the provider when the plan has nothing
+to choose. Until the user changes the provider, date or pricing source, the form
+does not select the provider's only remaining tariff by itself. It reacts the
+same way when its own check before saving finds no applicable version, but then
+drops the message once the tariff data covers the date.
 
 Money values, including session totals and per-kWh prices, are integer cents. Energy values are decimal kWh. Timestamps are stored as UTC-capable instants; charging-plan validity uses date values. Optional measurements remain absent when unknown rather than being converted to zero. Session pricing snapshots preserve historical display and calculation inputs even when plans later change or are deleted; see [ADR 006](./adr/006-tariff-snapshots.md).
 

@@ -15,6 +15,7 @@ import { sortSessionsNewestFirst } from '../model/types';
 import {
   applyPlanSelectionForSession,
   assertOwnedProviderReference,
+  resolveEffectivePlanForDate,
 } from '../../charging-plans';
 
 /** Fully priced session and whether saving it creates a session or edits a stored one. */
@@ -33,6 +34,19 @@ export class AdHocTariffConflictError extends Error {
   constructor() {
     super('A saved charging plan is active for this billing provider on the session date.');
     this.name = 'AdHocTariffConflictError';
+  }
+}
+
+/**
+ * Identifies a plan session whose tariff version was deleted or does not apply
+ * on the session date.
+ */
+export class TariffVersionUnavailableError extends Error {
+  readonly field = 'logical_tariff_key' as const;
+
+  constructor() {
+    super('No tariff version applies on the session date.');
+    this.name = 'TariffVersionUnavailableError';
   }
 }
 
@@ -81,6 +95,23 @@ async function assertAdHocSessionHasNoActiveSavedTariff(session: ChargingSession
 
   if (activeSavedTariff) {
     throw new AdHocTariffConflictError();
+  }
+}
+
+/**
+ * Rechecks the version that priced a session, because another tab can delete or
+ * end it after the form was filled in. Its prices are deliberately not compared.
+ */
+async function assertTariffVersionApplies(session: ChargingPlanSession): Promise<void> {
+  const version = await db.charging_plans.get(session.tariff_plan_id);
+
+  if (
+    !version
+    || version.user_id !== session.user_id
+    || version.provider_id !== session.provider_id
+    || !resolveEffectivePlanForDate([version], session.session_timestamp)
+  ) {
+    throw new TariffVersionUnavailableError();
   }
 }
 
@@ -448,9 +479,11 @@ function applyEditToStoredSession(existing: ChargingSession, session: ChargingSe
  * One local transaction covers the tariff selection, the session and the
  * outbox entries, so a failed save writes nothing. An edit that keeps its
  * pricing identity keeps its stored prices and selection. Otherwise the
- * selection is worked out here, because another tab can change it after the
- * form was filled in.
+ * tariff version is rechecked and the selection worked out here, because
+ * another tab can change both after the form was filled in.
  *
+ * @throws {TariffVersionUnavailableError} When a new or repriced plan session
+ * uses a tariff version that was deleted or does not apply on its date.
  * @throws {AdHocTariffConflictError} When a saved tariff covers an ad-hoc session.
  * @throws When an edited session is missing locally, belongs to another user or
  * changes its pricing source, or when the provider is unavailable.
@@ -476,6 +509,7 @@ export async function saveSession({ session: submitted, mode }: SaveSessionReque
         if (existing?.session_mode === 'plan' && !hasPlanPricingIdentityChanged(existing, session)) {
           session = preserveHistoricalPlanFacts(existing, session);
         } else {
+          await assertTariffVersionApplies(session);
           const selection = await applyPlanSelectionForSession({
             userId: session.user_id,
             providerId: session.provider_id,

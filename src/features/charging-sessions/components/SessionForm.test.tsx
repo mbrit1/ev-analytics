@@ -12,6 +12,7 @@ import { db, type AdHocPricingSnapshot, type ChargingPlan, type ChargingSession,
 import {
   AdHocTariffConflictError,
   saveSession,
+  TariffVersionUnavailableError,
   type SaveSessionRequest,
 } from '../services/sessionService';
 import { useAuth } from '../../auth';
@@ -960,9 +961,8 @@ describe('SessionForm', () => {
 
     // Assert: the form warns and does not submit a repriced session.
     expect(screen.getByText('No tariff version applies on the selected date')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(mockOnSubmit).not.toHaveBeenCalled();
-    });
+    await waitFor(() => expect(planSelect).toHaveFocus());
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('clears the gap warning after the user picks a date with an effective version', async () => {
@@ -998,6 +998,38 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(screen.queryByText('No tariff version applies on the selected date')).not.toBeInTheDocument();
     });
+  });
+
+  it('clears the gap message when the tariff data is extended over the selected date', async () => {
+    // Arrange: a refused save for a date that the chosen tariff does not cover yet.
+    const otherPlan = buildPlanFixture({ id: 'other', name: 'P1 Flex', valid_from: utc('2024-01-01'), valid_to: null });
+    const endingPlan = buildPlanFixture({
+      id: 'ending',
+      name: 'P1 Home',
+      valid_from: utc('2026-01-01'),
+      valid_to: utc('2026-08-10'),
+    });
+    setChargingPlansMock([otherPlan, endingPlan]);
+    const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
+    const planSelect = screen.getByLabelText(/^plan\s*\*?$/i);
+    fireEvent.change(planSelect, {
+      target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) },
+    });
+    pickDate(/date/i, '2026-08-12');
+    fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+    await waitFor(() => expect(planSelect).toHaveAttribute('aria-invalid', 'true'));
+
+    // Act: another tab removes the end date.
+    setChargingPlansMock([otherPlan, { ...endingPlan, valid_to: null }]);
+    rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+
+    // Assert
+    await waitFor(() => {
+      expect(screen.queryByText('No tariff version applies on the selected date')).not.toBeInTheDocument();
+    });
+    expect(planSelect).toHaveAttribute('aria-invalid', 'false');
   });
 
   it('reopens persisted roaming sessions with roaming pricing context', async () => {
@@ -1543,6 +1575,83 @@ describe('SessionForm', () => {
     expect(billingProvider).toHaveAttribute('aria-describedby', expect.stringContaining(guidanceId ?? ''));
     expect(billingProvider).toHaveFocus();
     expect(screen.queryByText(/saved charging plan is active/i)).not.toBeInTheDocument();
+  });
+
+  describe('when a save is refused while the form still shows the tariff', () => {
+    const message = 'No tariff version applies on the selected date';
+
+    /** Submits a session that the save refuses; the mocked tariff data never changes. */
+    async function submitRefusedSession() {
+      const planVersions = buildVersionedPlans();
+      setChargingPlansMock({ plans: buildCurrentPlansFromVersions(planVersions), planVersions });
+      mockOnSubmit.mockRejectedValueOnce(new TariffVersionUnavailableError());
+      const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      pickDate(/date/i, '2026-07-10');
+      fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
+      const plan = screen.getByLabelText(/^plan\s*\*?$/i);
+      fireEvent.change(plan, { target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) } });
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+      await screen.findByText(message);
+      return { plan, rerender };
+    }
+
+    it('keeps the message on the Plan field and leaves later focus changes alone', async () => {
+      // Arrange and act: the helper fills in and submits the session.
+      const { plan } = await submitRefusedSession();
+
+      // Assert: the Plan field carries the message and the focus, without a generic error.
+      const guidance = screen.getByText(message);
+      expect(plan).toHaveFocus();
+      expect(plan).toHaveAttribute('aria-invalid', 'true');
+      expect(plan).toHaveAttribute('aria-describedby', guidance.id);
+      expect(plan).toHaveValue(getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+      // Act: continue in another field.
+      const notes = screen.getByLabelText(/^notes$/i);
+      await userEvent.type(notes, 'Row 3');
+
+      // Assert
+      expect(notes).toHaveFocus();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.getByLabelText(/kwh billed/i)).toHaveValue('10');
+    });
+
+    it('removes the message when the account changes', async () => {
+      // Arrange
+      const { rerender } = await submitRefusedSession();
+
+      // Act
+      vi.mocked(useAuth).mockReturnValue({
+        user: authUser('user-2'), loading: false, session: null, signIn: vi.fn(), signOut: vi.fn(),
+      });
+      rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+
+      // Assert
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    });
+
+    it.each<[string, () => void]>([
+      ['plan', () => fireEvent.change(screen.getByLabelText(/^plan\s*\*?$/i), {
+        target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Flex' }) },
+      })],
+      ['provider', () => fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p2' } })],
+      ['date', () => pickDate(/date/i, '2026-07-11')],
+      ['pricing source', () => {
+        fireEvent.click(screen.getByRole('radio', { name: 'Ad-Hoc' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Charging Plan' }));
+      }],
+    ])('removes the message when the user changes the %s', async (_field, change) => {
+      // Arrange
+      await submitRefusedSession();
+
+      // Act
+      change();
+
+      // Assert
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    });
   });
 
   it('opens in ad-hoc mode and clears stale tariff_plan_id from legacy initial values', async () => {
@@ -2476,11 +2585,8 @@ describe('SessionForm', () => {
       />
     );
 
-    // Assert: A provider absent from the settled owner query cannot be submitted. The form clears
-    // its message at once because the plan rows remain, so wait for validation to settle instead.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    // Assert: A provider absent from the settled owner query cannot be submitted.
+    expect(await screen.findByText('No tariff version applies on the selected date')).toBeInTheDocument();
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
