@@ -74,6 +74,21 @@ describe('ChargingHistory', () => {
       created_at: new Date('2026-01-01T00:00:00.000Z'),
       updated_at: new Date('2026-01-01T00:00:00.000Z'),
     });
+    // Saving a plan session requires its tariff version.
+    await db.charging_plans.add({
+      id: 'plan-1',
+      user_id: 'user-1',
+      provider_id: 'provider-1',
+      name: 'Standard',
+      valid_from: new Date('2026-01-01T00:00:00.000Z'),
+      valid_to: null,
+      ac_price_per_kwh: 40,
+      dc_price_per_kwh: 40,
+      monthly_base_fee: 0,
+      session_fee: 0,
+      created_at: new Date('2026-01-01T00:00:00.000Z'),
+      updated_at: new Date('2026-01-01T00:00:00.000Z'),
+    });
     scrollIntoViewMock.mockReset();
     scrollToMock.mockReset();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {

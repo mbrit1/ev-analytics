@@ -2172,6 +2172,7 @@ describe('syncEngine', () => {
     vi.mocked(supabase.from).mockReturnValue({ upsert: mockUpsert } as unknown as ReturnType<typeof supabase.from>)
     const now = new Date('2026-05-21T12:00:00.000Z')
     await db.providers.add(buildProvider())
+    await db.charging_plans.add(buildChargingPlan({ valid_from: new Date('2026-05-01T00:00:00.000Z') }))
 
     const selection = await setActivePlanSelection({
       userId: 'user-1',

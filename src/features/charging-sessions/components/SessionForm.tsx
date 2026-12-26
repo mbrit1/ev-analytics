@@ -16,6 +16,7 @@ import {
   AdHocTariffConflictError,
   prepareSession,
   prepareSessionEdit,
+  TariffVersionUnavailableError,
   type SaveSessionRequest,
 } from '../services/sessionService';
 import { DatePicker, Slab } from '../../../shared/ui';
@@ -24,6 +25,10 @@ import { TactileMatrix } from '../../../shared/ui';
 import { formatCurrency } from '../../../shared/lib/utils';
 import { MAX_SESSION_CENTS, parseOptionalFee } from '../model/parseOptionalFee';
 import { AdHocIdentityFields } from './AdHocIdentityFields';
+
+const NO_TARIFF_VERSION_MESSAGE = 'No tariff version applies on the selected date';
+/** Tells a refused save from a missing plan, which is an error on the same field. */
+const SAVE_REFUSED_ERROR_TYPE = 'save_refused';
 
 /**
  * Browser form values are kept as strings so react-hook-form can preserve
@@ -368,6 +373,9 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const ownerId = user?.id ?? null;
   const previousOwnerIdRef = React.useRef(ownerId ?? initialValues?.user_id ?? null);
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
+  // Set by a refused save until the user changes the provider, date or pricing source. It
+  // outlasts the error message, which the next validation can replace.
+  const [refusedSave, setRefusedSave] = React.useState<{ formHadVersion: boolean } | null>(null);
   const hasUserChangedProviderRef = React.useRef(false);
   const hasUserChangedLogicalSelectionRef = React.useRef(false);
   const currentOwnerRef = React.useRef(ownerId);
@@ -396,6 +404,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     getValues,
     setError,
     clearErrors,
+    setFocus,
     formState: { errors, isSubmitting, submitCount },
   } = useForm<SessionFormValues, unknown, z.output<typeof sessionSchema>>({
     resolver: zodResolver(sessionSchema),
@@ -460,9 +469,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       previousOwnerIdRef.current = ownerId;
       setValue('provider_id', '', { shouldDirty: true });
       setValue('logical_tariff_key', '', { shouldDirty: true });
+      clearErrors('logical_tariff_key');
     }
     currentOwnerRef.current = ownerId;
-  }, [isAuthLoading, ownerId, setValue]);
+  }, [clearErrors, isAuthLoading, ownerId, setValue]);
 
   const closeActionLabel = isEditMode ? 'Close session editor' : 'Close new session form';
   const cancelActionLabel = isEditMode ? 'Discard changes' : 'Back to history';
@@ -555,8 +565,17 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     historicalLogicalTariffKey && selectedLogicalTariffKey === historicalLogicalTariffKey
   );
   const selectablePlanCount = logicalTariffsForProvider.length + (hasHistoricalPlanFallback ? 1 : 0);
-  const shouldDisablePlanSelect = selectedPricingSource === 'plan'
-    && selectablePlanCount <= 1;
+  const saveRefusal = errors.logical_tariff_key?.type === SAVE_REFUSED_ERROR_TYPE
+    ? errors.logical_tariff_key
+    : undefined;
+  // After a refusal the only remaining tariff is not selected automatically, so it must be
+  // selectable. It stays so once chosen, because disabling a focused field drops the focus.
+  const isOnlyPlanSelectable = refusedSave !== null
+    && selectablePlanCount === 1
+    && !isHistoricalLogicalSelection
+    && !(selectedLogicalTariffKey && saveRefusal);
+  const isPlanSelectDisabled = isPlanEligibilityLoading
+    || (isChargingPlanPricing && selectablePlanCount <= 1 && !isOnlyPlanSelectable);
   const selectedChargingRate = toChargingRateValue(selectedChargingType, selectedPricingMode);
   const planRateOptions = React.useMemo(
     () => buildChargingRateOptions(effectivePlan ?? undefined),
@@ -569,36 +588,67 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     && !isHistoricalLogicalSelection
     && !effectivePlan
   )
-    ? 'No tariff version applies on the selected date'
+    ? NO_TARIFF_VERSION_MESSAGE
     : undefined;
-  const hasGapSelectionError = errors.logical_tariff_key?.message === 'No tariff version applies on the selected date';
   const providerErrorId = errors.provider_id ? 'session-provider-error' : undefined;
   const planErrorId = errors.logical_tariff_key ? 'session-plan-error' : undefined;
+  // A refusal moves focus to the provider when the plan cannot take it.
+  const providerDescribedBy = [providerErrorId, saveRefusal && isPlanSelectDisabled ? planErrorId : undefined]
+    .filter(Boolean).join(' ') || undefined;
   const planGapMessageId = !errors.logical_tariff_key && logicalTariffGapMessage
     ? 'session-plan-gap-message'
     : undefined;
   const planDescribedBy = [planErrorId, planGapMessageId].filter(Boolean).join(' ') || undefined;
 
-  React.useEffect(() => {
-    if (
-      hasGapSelectionError
-      && (
-        selectedPricingSource !== 'plan'
-        || !selectedLogicalTariffKey
-        || isHistoricalLogicalSelection
-        || effectivePlan
-      )
-    ) {
+  /** Shows that no version applies, whether the form or the save itself found out. */
+  const refuseSave = () => {
+    setRefusedSave({ formHadVersion: effectivePlan !== null });
+    setError('logical_tariff_key', {
+      type: SAVE_REFUSED_ERROR_TYPE,
+      message: NO_TARIFF_VERSION_MESSAGE,
+    });
+  };
+
+  const clearRefusalMessage = () => {
+    if (saveRefusal) {
       clearErrors('logical_tariff_key');
     }
-  }, [
-    clearErrors,
-    effectivePlan,
-    hasGapSelectionError,
-    isHistoricalLogicalSelection,
-    selectedLogicalTariffKey,
-    selectedPricingSource,
-  ]);
+  };
+
+  /** Drops a refusal once the user changes what the available tariffs depend on. */
+  const resetRefusedSave = () => {
+    setRefusedSave(null);
+    clearRefusalMessage();
+  };
+
+  // Tariff data can close a gap that the form saw itself. If the form had a version when the
+  // save was refused, its data was outdated and must not clear the message.
+  const hasGapClosed = Boolean(saveRefusal && refusedSave && !refusedSave.formHadVersion && effectivePlan);
+  React.useEffect(() => {
+    if (hasGapClosed) {
+      clearErrors('logical_tariff_key');
+    }
+  }, [clearErrors, hasGapClosed]);
+
+  const focusedRefusalRef = React.useRef<typeof saveRefusal>(undefined);
+  React.useLayoutEffect(() => {
+    if (!saveRefusal) {
+      return;
+    }
+
+    // The live tariff data can disable the focused plan later. Focus follows then, but
+    // stays put if the user has already moved to another field.
+    const activeElement = document.activeElement;
+    const hasLostFocus = !activeElement
+      || activeElement === document.body
+      || activeElement.id === 'logical_tariff_key';
+    if (focusedRefusalRef.current === saveRefusal && !hasLostFocus) {
+      return;
+    }
+
+    focusedRefusalRef.current = saveRefusal;
+    setFocus(isPlanSelectDisabled ? 'provider_id' : 'logical_tariff_key');
+  }, [isPlanSelectDisabled, saveRefusal, setFocus]);
 
   // Layout effects select the tariff in the same step that enables Save. Later, a quick
   // save would be refused although the form already shows the tariff.
@@ -653,7 +703,9 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
-    if (logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
+    // A tariff that disappears around a save must not be replaced by another price unnoticed.
+    const canSelectOnlyTariff = !isSubmitting && !refusedSave;
+    if (canSelectOnlyTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
       setValue('logical_tariff_key', logicalTariffsForProvider[0].key, { shouldDirty: true });
       return;
     }
@@ -669,7 +721,9 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     getValues,
     isForeignSession,
     isOriginalSessionOwner,
+    isSubmitting,
     logicalTariffsForProvider,
+    refusedSave,
     selectedPricingSource,
     selectedProviderId,
     historicalLogicalTariffKey,
@@ -895,10 +949,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         ).find((logicalTariff) => logicalTariff.key === values.logical_tariff_key);
         const submittedEffectivePlan = submittedLogicalTariff?.currentVersion ?? null;
         if (!eligibleProviders.some((provider) => provider.id === providerId) || !submittedEffectivePlan) {
-          setError('logical_tariff_key', {
-            type: 'manual',
-            message: 'No tariff version applies on the selected date',
-          });
+          refuseSave();
           return;
         }
 
@@ -924,10 +975,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           || latestEligibility.sessionDate !== values.session_timestamp
           || !latestEligibility.effectivePlanIds.includes(submittedEffectivePlan.id)
         ) {
-          setError('logical_tariff_key', {
-            type: 'manual',
-            message: 'No tariff version applies on the selected date',
-          });
+          refuseSave();
           return;
         }
         const input = {
@@ -1003,6 +1051,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         return;
       }
 
+      if (error instanceof TariffVersionUnavailableError) {
+        refuseSave();
+        return;
+      }
+
       const message = error instanceof Error ? error.message : 'Unable to save session. Please try again.';
       setError('root.submit', {
         type: 'server',
@@ -1053,7 +1106,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               <DatePicker
                 label="Date"
                 value={field.value}
-                onChange={field.onChange}
+                onChange={(value) => {
+                  resetRefusedSave();
+                  field.onChange(value);
+                }}
                 required
                 requiredIndicator
                 error={errors.session_timestamp?.message}
@@ -1081,7 +1137,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 <TactileMatrix
                   label="Pricing Source"
                   value={field.value}
-                  onChange={field.onChange}
+                  onChange={(value) => {
+                    resetRefusedSave();
+                    field.onChange(value);
+                  }}
                   options={[
                     { label: 'Charging Plan', value: 'plan' },
                     { label: 'Ad-Hoc', value: 'ad_hoc' },
@@ -1116,12 +1175,13 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanEligibilityLoading}
                       onChange={(event) => {
                         hasUserChangedProviderRef.current = true;
+                        resetRefusedSave();
                         field.onChange(event);
                       }}
                       required
                       aria-required="true"
                       aria-invalid={errors.provider_id ? 'true' : 'false'}
-                      aria-describedby={providerErrorId}
+                      aria-describedby={providerDescribedBy}
                       className={`w-full px-0 py-2 border-b border-secondary/20 focus:border-accent outline-none bg-transparent text-xl font-medium min-h-[44px] transition-colors ${
                         selectedProviderId ? 'text-primary' : 'text-primary/70'
                       }`}
@@ -1161,9 +1221,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                     <select
                       id="logical_tariff_key"
                       {...field}
-                      disabled={isPlanEligibilityLoading || shouldDisablePlanSelect}
+                      disabled={isPlanSelectDisabled}
                       onChange={(event) => {
                         hasUserChangedLogicalSelectionRef.current = true;
+                        clearRefusalMessage();
                         field.onChange(event);
                       }}
                       required={isChargingPlanPricing}
