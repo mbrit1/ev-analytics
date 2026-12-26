@@ -417,9 +417,12 @@ function App() {
       : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
 
-  /** The review button leaves the banner once the conflict is resolved or the connection is lost. */
+  /**
+   * The review button leaves the banner once the conflict is resolved or the connection is lost.
+   * The opener is the body if nothing had focus, for example after recovery replaced a tariff dialog.
+   */
   const returnFocusFromRecovery = (opener: HTMLElement | null) => {
-    if (opener?.isConnected) return opener
+    if (opener?.isConnected && opener !== document.body) return opener
     const heading = mainRef.current?.querySelector<HTMLElement>('#upload-heading')
     if (heading) return heading
     // Focused here, because the page is taller than the screen and would scroll.

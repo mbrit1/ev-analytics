@@ -41,6 +41,7 @@ describe('upload recovery', () => {
     await db.sync_outbox.clear();
     await db.sessions.clear();
     await db.providers.clear();
+    await db.charging_plans.clear();
     vi.clearAllMocks();
     lock.mockImplementation((_name, _options, run) => run());
     Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: lock } });
@@ -58,6 +59,21 @@ describe('upload recovery', () => {
     if (locks) Object.defineProperty(navigator, 'locks', locks);
     else Reflect.deleteProperty(navigator, 'locks');
   });
+
+  /** Queues a provider conflict that the review can resolve. */
+  const stageResolvableConflict = async () => {
+    const staged = {
+      id: 'typed', name: 'Synthetic provider', user_id: owner, created_at: timestamp, updated_at: timestamp,
+    };
+    await db.providers.add(staged);
+    await db.sync_outbox.add(provider('typed', { payload: staged, failure_kind: 'provider-name-conflict' }));
+    api.from.mockImplementation((table: string) => {
+      const data = table === 'providers' ? [{ ...staged, id: 'canonical' }] : [];
+      const query = Object.assign(Promise.resolve({ data, error: null }), { eq: () => query, is: () => query });
+      return { select: () => query, upsert };
+    });
+    return staged;
+  };
 
   it('keeps the first failure quiet, skips early reconnect and enables one ordinary retry only after backoff', async () => {
     // Arrange
@@ -220,16 +236,7 @@ describe('upload recovery', () => {
     // Arrange: Open the review of a conflict that can be resolved.
     const user = userEvent.setup();
     const connection = online().mockReturnValue(true);
-    const staged = {
-      id: 'typed', name: 'Synthetic provider', user_id: owner, created_at: timestamp, updated_at: timestamp,
-    };
-    await db.providers.add(staged);
-    await db.sync_outbox.add(provider('typed', { payload: staged, failure_kind: 'provider-name-conflict' }));
-    api.from.mockImplementation((table: string) => {
-      const data = table === 'providers' ? [{ ...staged, id: 'canonical' }] : [];
-      const query = Object.assign(Promise.resolve({ data, error: null }), { eq: () => query, is: () => query });
-      return { select: () => query, upsert };
-    });
+    await stageResolvableConflict();
     render(<App />);
     const review = await screen.findByRole('button', { name: 'Review provider conflict' });
     await user.click(review);
@@ -267,6 +274,32 @@ describe('upload recovery', () => {
 
     // Assert
     expect(screen.getAllByRole('heading', { name: 'Some uploads failed' })).toHaveLength(1);
+  });
+
+  it('moves focus to the banner heading after a canceled review that replaced a tariff dialog', async () => {
+    // Arrange: A tariff confirmation is open while a conflict waits for review.
+    const user = userEvent.setup();
+    const staged = await stageResolvableConflict();
+    await db.charging_plans.add({
+      id: 'plan', user_id: owner, provider_id: staged.id, name: 'Flex', valid_from: timestamp, valid_to: null,
+      ac_price_per_kwh: 39, monthly_base_fee: 0, session_fee: 0, created_at: timestamp, updated_at: timestamp,
+    });
+    window.history.replaceState({}, '', '#tariffs');
+    render(<App />);
+    const review = await screen.findByRole('button', { name: 'Review provider conflict' });
+    await user.click(await screen.findByRole('button', { name: /^tariff actions for/i }));
+    await user.click(await screen.findByRole('button', { name: 'Delete tariff' }));
+    await screen.findByRole('dialog', { name: 'Delete tariff' });
+
+    // Act: The review takes over and is then canceled.
+    fireEvent.click(review);
+    await screen.findByRole('button', { name: 'Use existing provider' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+
+    // Assert
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
   });
 
   it('shows both useful actions for mixed failures and rechecks the owner before retry', async () => {
