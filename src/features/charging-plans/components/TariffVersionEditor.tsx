@@ -402,7 +402,7 @@ function PriceForm({
           logicalTariffLabel={tariffLabel}
           isDeleting={isRemovalPending}
           // The editor places focus itself, so that another dialog taking over keeps it.
-          suppressFocusRestore
+          returnFocus={() => null}
           onConfirm={() => saveRemoval({ kind: 'delete' })}
           onCancel={closeRemoval}
         />

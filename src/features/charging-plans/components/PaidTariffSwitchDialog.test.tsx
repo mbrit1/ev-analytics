@@ -9,116 +9,80 @@ const renderDialog = (overrides: Partial<React.ComponentProps<typeof PaidTariffS
     incumbentName="Current Tariff"
     candidateStart={new Date('2026-08-15T00:00:00.000Z')}
     isPending={false}
+    returnFocus={() => null}
     onCancel={vi.fn()}
     onConfirm={vi.fn()}
     {...overrides}
   />,
 );
 
-/** Verifies keyboard and focus behavior for the paid-tariff replacement dialog. */
+/**
+ * Test suite for the paid-tariff replacement dialog.
+ *
+ * Verifies its explanation, actions, protection while the switch runs, and
+ * failure. The keyboard and focus rules of all dialogs are covered by the
+ * ModalDialog suite.
+ */
 describe('PaidTariffSwitchDialog', () => {
-  it('focuses Cancel initially and links the explanatory copy', () => {
-    // Arrange: Render the dialog from a focused trigger.
-    const trigger = document.createElement('button');
-    document.body.appendChild(trigger);
-    trigger.focus();
-
-    // Act: Open the dialog.
-    renderDialog();
-
-    // Assert: Cancel receives focus and the description is linked.
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
-    expect(screen.getByRole('dialog')).toHaveAttribute('aria-describedby', 'paid-tariff-switch-description');
-    trigger.remove();
-  });
-
-  it('cancels on Escape only when not pending and restores the prior focus', async () => {
-    // Arrange: Render a cancelable dialog from a focused trigger.
-    const trigger = document.createElement('button');
-    document.body.appendChild(trigger);
-    trigger.focus();
+  it('names both tariffs and the start date, and confirms only through its action', async () => {
+    // Arrange: Open the idle dialog.
+    const onConfirm = vi.fn();
     const onCancel = vi.fn();
-    const { rerender, unmount } = renderDialog({ onCancel });
-
-    // Act: Escape while idle, then verify pending Escape is ignored.
-    await userEvent.setup().keyboard('{Escape}');
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    rerender(
-      <PaidTariffSwitchDialog
-        providerName="Ionity"
-        incumbentName="Current Tariff"
-        candidateStart={new Date('2026-08-15T00:00:00.000Z')}
-        isPending
-        onCancel={onCancel}
-        onConfirm={vi.fn()}
-      />,
-    );
-    await userEvent.setup().keyboard('{Escape}');
-
-    // Assert: Pending state blocks Escape, and unmount restores focus.
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    unmount();
-    expect(trigger).toHaveFocus();
-    trigger.remove();
-  });
-
-  it('contains Tab focus within enabled actions', async () => {
-    // Arrange: Render idle dialog with Cancel initially focused.
-    renderDialog();
     const user = userEvent.setup();
-    const cancel = screen.getByRole('button', { name: 'Cancel' });
-    const confirm = screen.getByRole('button', { name: /confirm switch/i });
+    renderDialog({ onConfirm, onCancel });
 
-    // Act: Cycle forwards and backwards at the action boundaries.
-    expect(cancel).toHaveFocus();
-    await user.tab();
-    expect(confirm).toHaveFocus();
-    await user.tab();
-    expect(cancel).toHaveFocus();
-    await user.tab({ shift: true });
+    // Assert: The consequence is announced on opening.
+    expect(screen.getByRole('dialog', { name: 'Replace active paid tariff?' }))
+      .toHaveAccessibleDescription('Ionity: replace current tariff Current Tariff with the new tariff effective on 2026-08-15?');
 
-    // Assert: Shift+Tab from first wraps to last.
-    expect(confirm).toHaveFocus();
+    // Act: Confirm the switch.
+    await user.click(screen.getByRole('button', { name: 'Confirm switch' }));
+
+    // Assert: Only the confirmation is reported.
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it('isolates the app from the modal and restores body state on unmount', () => {
-    // Arrange: Preserve pre-existing body state before opening the dialog.
-    const appRoot = document.createElement('main');
-    appRoot.setAttribute('inert', '');
-    document.body.appendChild(appRoot);
-    document.body.style.overflow = 'scroll';
+  it('opens on Cancel, and cancels with Escape and the Cancel action', async () => {
+    // Arrange: Open the idle dialog.
+    const onCancel = vi.fn();
+    const user = userEvent.setup();
+    renderDialog({ onCancel });
 
-    // Act: Mount then unmount the portalled dialog.
-    const { unmount } = renderDialog();
-    expect(appRoot).toHaveAttribute('inert', '');
-    expect(document.body.style.overflow).toBe('hidden');
-    unmount();
+    // Assert: Enter would not confirm anything.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
 
-    // Assert: Existing inert and overflow values are restored exactly.
-    expect(appRoot).toHaveAttribute('inert', '');
-    expect(document.body.style.overflow).toBe('scroll');
-    appRoot.remove();
+    // Act: Use both ways to cancel.
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert: Each one cancels.
+    expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps focus in the dialog when both actions are disabled while pending', async () => {
-    // Arrange: Start with the Cancel action focused, then enter pending state.
-    const { rerender } = renderDialog();
-    rerender(
-      <PaidTariffSwitchDialog
-        providerName="Ionity"
-        incumbentName="Current Tariff"
-        candidateStart={new Date('2026-08-15T00:00:00.000Z')}
-        isPending
-        onCancel={vi.fn()}
-        onConfirm={vi.fn()}
-      />,
-    );
-    const dialog = screen.getByRole('dialog');
+  it('blocks a second confirmation, Cancel and Escape while the switch runs', async () => {
+    // Arrange: The switch has started.
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const user = userEvent.setup();
+    renderDialog({ isPending: true, onConfirm, onCancel });
 
-    // Act: Tab while no action is focusable.
-    await userEvent.setup().tab();
+    // Act: Try to confirm again and to cancel.
+    await user.click(screen.getByRole('button', { name: 'Switching…' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.keyboard('{Escape}');
 
-    // Assert: Focus remains on the dialog surface instead of escaping to the page.
-    expect(dialog).toHaveFocus();
+    // Assert: Nothing is written twice, and the result cannot be hidden.
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open and announces a failure', () => {
+    // Arrange and Act: The switch was refused.
+    renderDialog({ error: 'The tariff changed. Please review it again.' });
+
+    // Assert: The driver can read the error and decide again.
+    expect(screen.getByRole('alert')).toHaveTextContent('The tariff changed. Please review it again.');
+    expect(screen.getByRole('button', { name: 'Confirm switch' })).toBeEnabled();
   });
 });

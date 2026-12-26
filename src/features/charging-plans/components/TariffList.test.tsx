@@ -674,6 +674,37 @@ describe('TariffList', () => {
     await waitFor(() => expect(triggers[1]).toHaveFocus());
   });
 
+  it('keeps focus in the deletion confirmation when the tariff list refreshes, also while deleting', async () => {
+    // Arrange: Choose the destructive action in an open confirmation. The deletion never finishes.
+    const changeTariff = vi.fn(() => new Promise<void>(() => undefined));
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
+    const user = userEvent.setup();
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('delete tariff');
+    const dialog = screen.getByRole('dialog', { name: 'Delete tariff' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete complete tariff' });
+    await user.tab();
+    expect(confirm).toHaveFocus();
+    const refresh = () => {
+      vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
+      rerender(tariffListElement());
+    };
+
+    // Act: A background sync delivers new tariff data.
+    refresh();
+
+    // Assert: The choice of the driver stands.
+    expect(confirm).toHaveFocus();
+
+    // Act: Start the deletion, during which the data refreshes again.
+    await user.keyboard('{Enter}');
+    expect(changeTariff).toHaveBeenCalledTimes(1);
+    refresh();
+
+    // Assert: Focus does not reach the page behind the dialog.
+    await waitFor(() => expect(dialog).toHaveFocus());
+  });
+
   it('renders the current tariff main anchor as an app-owned location and only intercepts ordinary activation', async () => {
     // Arrange: Supply the app-owned encoded destination and activation callback.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
@@ -1609,6 +1640,52 @@ describe('TariffList', () => {
     expect(changeTariff).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { name: 'Delete tariff', action: 'delete tariff' },
+    { name: 'Retire tariff', action: 'retire tariff' },
+    { name: 'Replace active paid tariff?', action: null },
+  ])('closes "$name" without moving focus on the page when conflict recovery takes over', async ({ name, action }) => {
+    // Arrange: Open the confirmation and watch the control that gets focus after an ordinary close.
+    const candidate = buildPlan({
+      id: 'created-plan', provider_id: 'p1', name: 'Created Tariff', valid_from: utc('2026-08-15'), monthly_base_fee: 499,
+    });
+    const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
+    mockedCreatePlanOverrides = candidate;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
+    }));
+    const props = { tariffFormState: { mode: action ? 'closed' as const : 'create' as const } };
+    const { rerender } = render(tariffListElement(props));
+    const origin = screen.getByRole('button', { name: action ? 'Tariff actions for Ionity Lidl' : 'Submit' });
+    if (action) {
+      await openMenuAndChoose(`^${action}$`);
+    } else {
+      await userEvent.setup().click(origin);
+    }
+    expect(await screen.findByRole('dialog', { name })).toBeInTheDocument();
+    const focus = vi.spyOn(origin, 'focus');
+
+    // Act: Conflict recovery needs the screen.
+    rerender(tariffListElement({ ...props, recoveryExclusion: true }));
+
+    // Assert: The confirmation is gone, and focus is left to the recovery dialog.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it('closes the promotion form when conflict recovery takes over', async () => {
+    // Arrange: Open the form from the tariff card.
+    const { rerender } = render(tariffListElement());
+    await openMenuAndChoose('run temporary promotion');
+    expect(screen.getByText('Temporary Promotion Form')).toBeInTheDocument();
+
+    // Act: Conflict recovery needs the screen.
+    rerender(tariffListElement({ recoveryExclusion: true }));
+
+    // Assert: The form is gone.
+    await waitFor(() => expect(screen.queryByText('Temporary Promotion Form')).not.toBeInTheDocument());
+  });
+
   it('confirms a paid-tariff switch through the hook before completing the save', async () => {
     // Arrange: Reject create, then resolve the explicit switch operation.
     const candidate = buildPlan({
@@ -1642,6 +1719,36 @@ describe('TariffList', () => {
       ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
+  });
+
+  it('leaves focus to the list after a successful paid-tariff switch', async () => {
+    // Arrange: The app closes the form when the switch is saved.
+    const candidate = buildPlan({
+      id: 'created-plan', provider_id: 'p1', name: 'Created Tariff', valid_from: utc('2026-08-15'), monthly_base_fee: 499,
+    });
+    const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
+    mockedCreatePlanOverrides = candidate;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      changeTariff: vi.fn().mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent])).mockResolvedValue(undefined),
+    }));
+    function App() {
+      const [mode, setMode] = useState<'create' | 'closed'>('create');
+      return tariffListElement({ tariffFormState: { mode }, onSaveComplete: () => setMode('closed') });
+    }
+    const user = userEvent.setup();
+    render(<App />);
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    await user.click(submit);
+    const confirm = await screen.findByRole('button', { name: 'Confirm switch' });
+    const focus = vi.spyOn(submit, 'focus');
+
+    // Act: Confirm the switch.
+    await user.click(confirm);
+
+    // Assert: The dialog and the form are gone, and the old submit button did not take focus.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(submit).not.toBeInTheDocument();
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it('keeps confirmation visible when the paid-tariff switch fails', async () => {
