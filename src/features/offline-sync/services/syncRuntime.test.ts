@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
-import { prepareSession, saveSession, updateSession, type ChargingSession } from '../../charging-sessions';
+import { prepareSession, saveSession, type ChargingSession } from '../../charging-sessions';
 import { supabase } from '../../../infra/supabase';
 import { useSyncStatus } from '../hooks/useSyncStatus';
 import { initialSync, processOutbox } from './syncEngine';
@@ -920,7 +920,7 @@ describe('syncRuntime', () => {
     beforeEach(async () => {
       await db.sessions.clear();
       await db.sync_outbox.clear();
-      await saveSession(receipt);
+      await saveSession({ session: receipt, mode: 'new' });
     });
 
     function realEngine(
@@ -944,7 +944,7 @@ describe('syncRuntime', () => {
       await db.sync_outbox.toCollection().modify({
         retry_count: 1, last_attempt_at: clock, next_attempt_at: retryAt, last_error: 'offline',
       });
-      await updateSession({ ...receipt, notes: 'corrected' });
+      await saveSession({ session: { ...receipt, notes: 'corrected' }, mode: 'edit' });
       const queue = await db.sync_outbox.toArray();
       const select = vi.fn(async () => ({ data: [{ ...receipt, notes: 'stale' }], error: null }));
       const uploaded: Array<string | undefined> = [];
@@ -1093,7 +1093,7 @@ describe('syncRuntime', () => {
     it('isolates session status while the next account waits on a disposing runtime', async () => {
       // Arrange: A has a missing receipt and an independent upload holds the shared lock.
       await db.sessions.delete(receipt.id);
-      await saveSession({ ...receipt, id: 'independent' });
+      await saveSession({ session: { ...receipt, id: 'independent' }, mode: 'new' });
       const held = createDeferred<void>();
       const upsert = vi.fn(async () => {
         await held.promise;

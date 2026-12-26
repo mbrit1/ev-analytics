@@ -2,12 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionForm } from './SessionForm';
 import {
-  saveSessionWithPlanSelection,
-  updateSessionWithPlanSelection,
-  type SessionPersistenceRequest,
+  saveSession,
+  type SaveSessionRequest,
 } from '../services/sessionService';
 import { db, type ChargingPlan, type ChargingSession } from '../../../infra/db';
 import { useAuth } from '../../auth';
+import { getActivePlanSelectionAt, setActivePlanSelection } from '../../charging-plans';
 
 vi.mock('../../auth', () => ({
   useAuth: vi.fn(),
@@ -53,6 +53,12 @@ const successor = buildVersion({
   session_fee: 35,
 });
 
+const otherTariff = buildVersion({
+  id: 'other-tariff',
+  name: 'Other Tariff',
+  dc_price_per_kwh: 55,
+});
+
 const rates = [
   { chargingType: 'AC', context: 'standard', field: 'ac_price_per_kwh' },
   { chargingType: 'DC', context: 'standard', field: 'dc_price_per_kwh' },
@@ -71,7 +77,8 @@ const dates = [
  *
  * Runs the form against the real local database and persistence services, so the
  * stored rate, total, and fee snapshot are verified independently of the tariff
- * card. The process runs east of UTC, where local and UTC days differ.
+ * card. The process runs east of UTC, where local and UTC days differ. Also covers
+ * saves whose tariff or selection another tab changes in the meantime.
  */
 describe('SessionForm tariff version boundary', () => {
   const originalTimeZone = process.env.TZ;
@@ -109,8 +116,8 @@ describe('SessionForm tariff version boundary', () => {
   });
 
   /** Submits the form once its live tariff data has loaded and returns the request. */
-  async function submit(initialValues: Partial<ChargingSession>): Promise<SessionPersistenceRequest> {
-    const onSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>();
+  async function submit(initialValues: Partial<ChargingSession>): Promise<SaveSessionRequest> {
+    const onSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>();
     onSubmit.mockResolvedValue(undefined);
     const view = render(
       <SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />,
@@ -147,7 +154,7 @@ describe('SessionForm tariff version boundary', () => {
 
       // Act: Submit the form and persist the prepared request locally.
       const request = await submit(values);
-      await saveSessionWithPlanSelection(request);
+      await saveSession(request);
 
       // Assert: The stored row carries that version's rate, total, and fees.
       const price = version[field] as number;
@@ -165,12 +172,12 @@ describe('SessionForm tariff version boundary', () => {
   it('keeps the old price when a stored session is edited after the successor took effect', async () => {
     // Arrange: Persist a session priced by the predecessor.
     const created = await submit(newSessionValues('2026-06-30', 'DC', 'standard'));
-    await saveSessionWithPlanSelection(created);
+    await saveSession(created);
     const stored = (await db.sessions.get(created.session.id))!;
 
     // Act: Edit only the billed energy, keeping the pricing identity.
     const request = await submit({ ...stored, kwh_billed: 20 });
-    await updateSessionWithPlanSelection(request);
+    await saveSession(request);
 
     // Assert: The historical reference and snapshot are not repriced.
     expect(await db.sessions.get(stored.id)).toMatchObject({
@@ -182,9 +189,231 @@ describe('SessionForm tariff version boundary', () => {
     });
   });
 
+  it.each(['new', 'edit'] as const)(
+    'stores and queues the current tariff selection when it changes during submission (%s)',
+    async (mode) => {
+      // Arrange: An earlier session leaves an open selection that the form can reuse.
+      const day = '2026-06-29';
+      await saveSession(await submit(newSessionValues('2026-06-01', 'DC', 'standard')));
+      let initialValues = newSessionValues(day, 'DC', 'standard');
+      if (mode === 'edit') {
+        const created = await submit(initialValues);
+        await saveSession(created);
+        initialValues = (await db.sessions.get(created.session.id))!;
+      }
+
+      // Another tab selects a different tariff from a date in between while this form submits.
+      // The starts differ because equal starts are ordered by random ID.
+      const onSubmit = vi.fn(async (request: SaveSessionRequest) => {
+        await db.charging_plans.add(otherTariff);
+        await setActivePlanSelection({
+          userId: 'user-1',
+          providerId: 'boundary-provider',
+          tariffPlanId: otherTariff.id,
+          validFrom: utc('2026-06-15'),
+          priceSnapshot: { label: 'Other Tariff', kWhPrice: 55, sessionFee: 0 },
+        });
+        await saveSession(request);
+      });
+      render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);
+      const save = screen.getByRole('button', { name: /save session/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      if (mode === 'edit') {
+        fireEvent.click(screen.getByRole('radio', { name: /roaming dc/i }));
+      }
+
+      // Act: Submit the form into the real save.
+      fireEvent.click(save);
+      await waitFor(() => expect(onSubmit).toHaveResolvedTimes(1));
+      await waitFor(() => expect(save).toBeEnabled());
+
+      // Assert: The session and its queued upload use the selection that now covers the date.
+      const { id } = onSubmit.mock.calls[0][0].session;
+      const current = await getActivePlanSelectionAt('boundary-provider', 'user-1', utc(day));
+      const session = await db.sessions.get(id);
+      expect(session?.tariff_plan_id).toBe('predecessor');
+      expect(session?.plan_selection_id).toBe(current?.id);
+      expect(current?.tariff_plan_id).toBe('predecessor');
+      const uploads = await db.sync_outbox
+        .filter((entry) => entry.table_name === 'sessions' && (entry.payload as ChargingSession).id === id)
+        .sortBy('id');
+      expect(uploads.at(-1)?.payload).toMatchObject({ plan_selection_id: current?.id });
+    },
+  );
+
+  describe('when another tab deletes the tariff during submission', () => {
+    const gapMessage = 'No tariff version applies on the selected date';
+
+    /** Fills in a session, then deletes its tariff between the submission and the real save. */
+    async function submitWhileTariffIsDeleted() {
+      const onSubmit = vi.fn(async (request: SaveSessionRequest) => {
+        await db.charging_plans.update('predecessor', { deleted_at: utc('2026-07-10') });
+        await saveSession(request);
+      });
+      const initialValues = { ...newSessionValues('2026-06-29', 'DC', 'standard'), notes: 'Row 3' };
+      render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);
+      const save = screen.getByRole('button', { name: /save session/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      const plan = screen.getByRole('combobox', { name: /plan/i });
+      if (!(plan as HTMLSelectElement).disabled) {
+        fireEvent.change(plan, { target: { value: 'boundary-provider::boundary tariff' } });
+      }
+
+      fireEvent.click(save);
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(save).toBeEnabled());
+      // The live tariff data drops the deleted version.
+      await waitFor(() => expect(screen.queryByRole('option', { name: 'Boundary Tariff' })).not.toBeInTheDocument());
+    }
+
+    async function expectRefusal() {
+      const message = screen.getByText(gapMessage);
+      const plan = screen.getByRole('combobox', { name: /plan/i });
+      expect(plan).toHaveAttribute('aria-invalid', 'true');
+      expect(plan).toHaveAttribute('aria-describedby', message.id);
+      expect(screen.getByLabelText(/kwh billed/i)).toHaveValue('10');
+      expect(screen.getByLabelText(/^notes$/i)).toHaveValue('Row 3');
+      expect(await db.sessions.count()).toBe(0);
+      expect(await db.provider_plan_selections.count()).toBe(0);
+      expect(await db.sync_outbox.count()).toBe(0);
+    }
+
+    it('keeps the message until the user chooses the only other tariff', async () => {
+      // Arrange: without the later version, the deletion removes the whole tariff.
+      await db.charging_plans.delete('successor');
+      await db.charging_plans.add(otherTariff);
+
+      // Act
+      await submitWhileTariffIsDeleted();
+
+      // Assert: the user has to choose the other tariff, which has a different price.
+      await expectRefusal();
+      const plan = screen.getByRole('combobox', { name: /plan/i });
+      expect(plan).toHaveValue('');
+      expect(plan).toBeEnabled();
+      expect(plan).toHaveFocus();
+
+      // Act: choose it and save again.
+      fireEvent.change(plan, { target: { value: 'boundary-provider::other tariff' } });
+      expect(screen.queryByText(gapMessage)).not.toBeInTheDocument();
+      // A field that is disabled while in use loses the keyboard focus.
+      expect(plan).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: /save session/i }));
+
+      // Assert
+      await waitFor(async () => expect(await db.sessions.toArray()).toEqual([
+        expect.objectContaining({ tariff_plan_id: 'other-tariff', applied_price_per_kwh: 55, notes: 'Row 3' }),
+      ]));
+    });
+
+    it('does not select the only other tariff when the user saves again without choosing', async () => {
+      // Arrange
+      await db.charging_plans.delete('successor');
+      await db.charging_plans.add(otherTariff);
+      await submitWhileTariffIsDeleted();
+
+      // Act: press Save twice more; the first press replaces the refusal with a required error.
+      const save = screen.getByRole('button', { name: /save session/i });
+      fireEvent.click(save);
+      await screen.findByText('Plan is required');
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
+      await waitFor(() => expect(save).toBeEnabled());
+
+      // Assert: the plan still waits for a choice and nothing was saved at another price.
+      const plan = screen.getByRole('combobox', { name: /plan/i });
+      expect(plan).toHaveValue('');
+      expect(plan).toBeEnabled();
+      expect(await db.sessions.count()).toBe(0);
+    });
+
+    it('focuses the Provider field when the provider has no other tariff to choose', async () => {
+      // Arrange and act: the provider has only one tariff on this date, so its Plan field is disabled.
+      await submitWhileTariffIsDeleted();
+
+      // Assert
+      await expectRefusal();
+      expect(screen.getByRole('combobox', { name: /plan/i })).toBeDisabled();
+      const provider = screen.getByRole('combobox', { name: /provider/i });
+      expect(provider).toHaveFocus();
+      expect(provider).toHaveAttribute('aria-describedby', screen.getByText(gapMessage).id);
+    });
+
+    it.each(['before', 'during'] as const)(
+      'keeps the message on every attempt to reprice a session whose tariff was deleted %s the save',
+      async (moment) => {
+        // Arrange: change the rate of a stored session. Without the later version, the
+        // deletion removes the whole tariff. Two others remain, so none is selected instead.
+        await db.charging_plans.delete('successor');
+        const created = await submit(newSessionValues('2026-06-29', 'DC', 'standard'));
+        await saveSession(created);
+        await db.charging_plans.bulkAdd([
+          otherTariff,
+          buildVersion({ id: 'third-tariff', name: 'Third Tariff', dc_price_per_kwh: 65 }),
+        ]);
+        const stored = (await db.sessions.get(created.session.id))!;
+        const deleteTariff = () => db.charging_plans.update('predecessor', { deleted_at: utc('2026-07-10') });
+        const onSubmit = vi.fn(async (request: SaveSessionRequest) => {
+          await deleteTariff();
+          await saveSession(request);
+        });
+        render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={stored} />);
+        const save = screen.getByRole('button', { name: /save session/i });
+        await waitFor(() => expect(save).toBeEnabled());
+        fireEvent.click(screen.getByRole('radio', { name: /roaming dc/i }));
+        const plan = screen.getByRole('combobox', { name: /plan/i });
+        if (moment === 'before') {
+          await deleteTariff();
+          await waitFor(() => expect(plan).toHaveValue('historical::predecessor'));
+        }
+
+        for (let attempt = 1; attempt <= 2; attempt += 1) {
+          // Act
+          save.focus();
+          fireEvent.click(save);
+          await waitFor(() => expect(plan).toHaveFocus());
+          await waitFor(() => expect(save).toBeEnabled());
+          await waitFor(() => expect(plan).toHaveValue('historical::predecessor'));
+
+          // Assert
+          expect(screen.getByText(gapMessage)).toBeInTheDocument();
+          expect(await db.sessions.toArray()).toEqual([stored]);
+        }
+      },
+    );
+
+    it('refuses a repricing edit without switching it to the only other tariff', async () => {
+      // Arrange: a stored session whose tariff another tab deletes while its rate is changed.
+      await db.charging_plans.delete('successor');
+      const created = await submit(newSessionValues('2026-06-29', 'DC', 'standard'));
+      await saveSession(created);
+      await db.charging_plans.add(otherTariff);
+      const stored = (await db.sessions.get(created.session.id))!;
+      const queued = await db.sync_outbox.count();
+      const onSubmit = vi.fn(async (request: SaveSessionRequest) => {
+        await db.charging_plans.update('predecessor', { deleted_at: utc('2026-07-10') });
+        await saveSession(request);
+      });
+      render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={stored} />);
+      const save = screen.getByRole('button', { name: /save session/i });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(screen.getByRole('radio', { name: /roaming dc/i }));
+
+      // Act
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.getByRole('combobox', { name: /plan/i })).toHaveValue('historical::predecessor'));
+
+      // Assert: the session keeps its stored tariff in the form and in the database.
+      expect(await screen.findByText(gapMessage)).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: /plan/i })).toHaveFocus();
+      expect(await db.sessions.toArray()).toEqual([stored]);
+      expect(await db.sync_outbox.count()).toBe(queued);
+    });
+  });
+
   it.each(['new', 'stored'])('can save a %s session as soon as Save is enabled', async (kind) => {
     // Arrange: Open the form while its tariffs are still loading.
-    const onSubmit = vi.fn<(request: SessionPersistenceRequest) => Promise<void>>().mockResolvedValue(undefined);
+    const onSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>().mockResolvedValue(undefined);
     const newValues = newSessionValues('2026-06-30', 'DC', 'standard');
     const initialValues = kind === 'new' ? newValues : (await submit(newValues)).session;
     render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={initialValues} />);
