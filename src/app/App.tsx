@@ -81,6 +81,7 @@ function App() {
   const [tariffModalState, setTariffModalState] = useState<TariffModalState>({ isOpen: false, isPending: false })
   const isSessionFormOpen = sessionFormState.mode !== 'closed'
   const historyScrollSnapshotRef = useRef(0)
+  const mainRef = useRef<HTMLElement>(null)
   const addSessionButtonRef = useRef<HTMLButtonElement>(null)
   const shouldRestoreCreateFocusRef = useRef(false)
   const tariffScrollSnapshotRef = useRef(0)
@@ -416,6 +417,16 @@ function App() {
       : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
   }
 
+  /** The review button leaves the banner once the conflict is resolved or the connection is lost. */
+  const returnFocusFromRecovery = (opener: HTMLElement | null) => {
+    if (opener?.isConnected) return opener
+    const heading = mainRef.current?.querySelector<HTMLElement>('#upload-heading')
+    if (heading) return heading
+    // Focused here, because the page is taller than the screen and would scroll.
+    mainRef.current?.focus({ preventScroll: true })
+    return null
+  }
+
   const mobileMainPaddingClass = 'pb-[var(--mobile-content-clearance-dock-only)]'
 
   if (loading) {
@@ -491,6 +502,7 @@ function App() {
 
           {/* Main Content */}
           <main
+            ref={mainRef}
             tabIndex={-1}
             className={`flex-1 w-full p-4 md:p-8 ${mobileMainPaddingClass} md:pb-8`}
           >
@@ -577,6 +589,7 @@ function App() {
             <ProviderConflictRecoveryDialog
               state={providerConflictRecovery.state}
               isPending={providerConflictRecovery.isPending}
+              returnFocus={returnFocusFromRecovery}
               onCancel={providerConflictRecovery.cancel}
               onConfirm={() => void providerConflictRecovery.confirm()}
               onAcknowledge={providerConflictRecovery.acknowledge}

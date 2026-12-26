@@ -17,11 +17,12 @@ export interface ModalDialogProps {
    * the page is reachable again. Return `null` to place focus yourself. Without
    * this function, or if its element has left the page, focus returns to the
    * element that had it on opening. Pass it if that element can disappear.
+   * It receives that element, which may have left the page by then.
    *
    * The function of the last render with the dialog open is used. Read a ref for
    * anything that changes in the update that closes the dialog.
    */
-  returnFocus?: () => HTMLElement | null;
+  returnFocus?: (opener: HTMLElement | null) => HTMLElement | null;
   /** `bottom-sheet` sits above the mobile dock and is centered on wide screens. */
   placement?: keyof typeof PLACEMENTS;
   /** Width and surface of the panel. */
@@ -70,18 +71,18 @@ export function ModalDialog({
     if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus(focusOptions);
   });
 
-  const focusAfterClosing = useEffectEvent((opener: Element | null) => {
-    const target = returnFocus ? returnFocus() : opener;
+  const focusAfterClosing = useEffectEvent((opener: HTMLElement | null) => {
+    const target = returnFocus ? returnFocus(opener) : opener;
     if (!target) return;
     const destination = target.isConnected ? target : opener;
-    if (destination instanceof HTMLElement) destination.focus(focusOptions);
+    destination?.focus(focusOptions);
   });
 
   // Not a layout effect: closing must wait until the page is up to date, because the
   // same update may enable the control that gets focus. When one dialog replaces
   // another, React still runs all cleanups before the new one opens.
   useEffect(() => {
-    const opener = document.activeElement;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.appendChild(portalElement);
     const restoreBackground = isolateDialogBackground(portalElement);
     focusFirst();

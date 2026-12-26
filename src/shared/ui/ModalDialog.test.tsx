@@ -158,6 +158,22 @@ describe('ModalDialog', () => {
     expect(pageWasInert).toEqual([false]);
   });
 
+  it('tells the caller which element opened it, also after that element has left the page', () => {
+    // Arrange: The caller names another element once the opener is gone.
+    const fallback = document.createElement('button');
+    page.append(fallback);
+    const returnFocus = vi.fn((element: HTMLElement | null) => (element?.isConnected ? element : fallback));
+    const { unmount } = render(<Confirmation returnFocus={returnFocus} />);
+    opener.remove();
+
+    // Act: Close the dialog.
+    unmount();
+
+    // Assert: The caller could decide.
+    expect(returnFocus).toHaveBeenCalledExactlyOnceWith(opener);
+    expect(fallback).toHaveFocus();
+  });
+
   it('leaves focus to the caller when the caller returns null', () => {
     // Arrange: Watch whether focus passes through the opener on its way.
     const onOpenerFocus = vi.fn();

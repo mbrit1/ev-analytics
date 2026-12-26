@@ -30,6 +30,8 @@ type ProviderConflictRecoveryDialogState =
 interface ProviderConflictRecoveryDialogProps {
   state: ProviderConflictRecoveryDialogState;
   isPending: boolean;
+  /** Names the element that gets focus after closing. It receives the one that had it on opening. */
+  returnFocus: (opener: HTMLElement | null) => HTMLElement | null;
   onCancel: () => void;
   onConfirm: () => void;
   onAcknowledge: () => void;
@@ -39,6 +41,7 @@ interface ProviderConflictRecoveryDialogProps {
 export function ProviderConflictRecoveryDialog({
   state,
   isPending,
+  returnFocus,
   onCancel,
   onConfirm,
   onAcknowledge,
@@ -161,6 +164,7 @@ export function ProviderConflictRecoveryDialog({
       initialFocusRef={safeActionRef}
       // Success stays until it is acknowledged, so that the result is not missed.
       onDismiss={isPending || state.kind === 'success' ? undefined : onCancel}
+      returnFocus={returnFocus}
       panelClassName="max-w-lg"
     >
       <Slab className="w-full space-y-4 p-6">

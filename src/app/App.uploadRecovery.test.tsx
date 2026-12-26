@@ -212,6 +212,47 @@ describe('upload recovery', () => {
     expect(upsert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { how: 'success', target: 'the page', connected: true },
+    { how: 'a lost connection', target: 'the banner heading', connected: false },
+  ])('moves focus to $target when $how has removed the review button', async ({ connected }) => {
+    // Arrange: Open the review of a conflict that can be resolved.
+    const user = userEvent.setup();
+    const connection = online().mockReturnValue(true);
+    const staged = {
+      id: 'typed', name: 'Synthetic provider', user_id: owner, created_at: timestamp, updated_at: timestamp,
+    };
+    await db.providers.add(staged);
+    await db.sync_outbox.add(provider('typed', { payload: staged, failure_kind: 'provider-name-conflict' }));
+    api.from.mockImplementation((table: string) => {
+      const data = table === 'providers' ? [{ ...staged, id: 'canonical' }] : [];
+      const query = Object.assign(Promise.resolve({ data, error: null }), { eq: () => query, is: () => query });
+      return { select: () => query, upsert };
+    });
+    render(<App />);
+    const review = await screen.findByRole('button', { name: 'Review provider conflict' });
+    await user.click(review);
+    const confirm = await screen.findByRole('button', { name: 'Use existing provider' });
+
+    // Act: The button disappears behind the dialog, and then the dialog closes.
+    if (connected) {
+      await user.click(confirm);
+      await screen.findByText('Provider conflict resolved');
+    } else {
+      connection.mockReturnValue(false);
+      act(() => { window.dispatchEvent(new Event('offline')); });
+    }
+    await waitFor(() => expect(review).not.toBeInTheDocument());
+    const focusMain = vi.spyOn(screen.getByRole('main', { hidden: true }), 'focus');
+    await user.click(screen.getByRole('button', { name: connected ? 'Done' : 'Cancel' }));
+
+    // Assert: The driver continues where the button was.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(connected ? screen.getByRole('main') : screen.getByRole('heading', { name: 'Some uploads failed' })).toHaveFocus();
+    // jsdom cannot scroll. The page is taller than the screen, so focusing it would lose the driver's place.
+    expect(focusMain.mock.calls).toEqual(connected ? [[{ preventScroll: true }]] : []);
+  });
+
   it('shows both useful actions for mixed failures and rechecks the owner before retry', async () => {
     // Arrange
     const independentId = await db.sync_outbox.bulkAdd([

@@ -22,6 +22,7 @@ const renderDialog = (overrides: Partial<DialogProps> = {}) => {
   const props: DialogProps = {
     state: readyState,
     isPending: false,
+    returnFocus: () => null,
     onCancel: vi.fn(),
     onConfirm: vi.fn(),
     onAcknowledge: vi.fn(),
@@ -251,6 +252,7 @@ describe('ProviderConflictRecoveryDialog', () => {
       <ProviderConflictRecoveryDialog
         state={readyState}
         isPending
+        returnFocus={() => null}
         onCancel={onCancel}
         onConfirm={vi.fn()}
         onAcknowledge={vi.fn()}
@@ -261,6 +263,7 @@ describe('ProviderConflictRecoveryDialog', () => {
       <ProviderConflictRecoveryDialog
         state={{ kind: 'success' }}
         isPending={false}
+        returnFocus={() => null}
         onCancel={onCancel}
         onConfirm={vi.fn()}
         onAcknowledge={vi.fn()}
