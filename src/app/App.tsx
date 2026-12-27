@@ -92,6 +92,22 @@ function App() {
   const isTariffListVisibleRef = useRef(false)
   const tariffListEntryIdRef = useRef<string | null>(null)
   const userId = user?.id
+  const [sessionStateOwnerId, setSessionStateOwnerId] = useState(userId)
+
+  // App stays mounted behind the login form, so session state must not outlive its account.
+  // Resetting during render keeps the form from rendering for the next account.
+  if (sessionStateOwnerId !== userId) {
+    setSessionStateOwnerId(userId)
+    setSessionFormState({ mode: 'closed' })
+    setHistoryRestoreRequest(null)
+  }
+
+  // Runs before the effect that moves focus to Add Session.
+  useLayoutEffect(() => {
+    shouldRestoreCreateFocusRef.current = false
+    historyScrollSnapshotRef.current = 0
+  }, [userId])
+
   const visibleTariffModalState = activeTab === 'tariffs'
     ? tariffModalState
     : { isOpen: false, isPending: false }
@@ -339,6 +355,8 @@ function App() {
     // Session writes persist locally and queue remote sync, so the form can
     // close immediately after the local transaction succeeds.
     await saveSession(request)
+    // A save can commit just before the account changes and report back afterwards.
+    if (request.signal?.aborted) return
     shouldRestoreCreateFocusRef.current = false
     setSessionFormState({ mode: 'closed' })
     setHistoryRestoreRequest({ type: 'session', sessionId: request.session.id })
