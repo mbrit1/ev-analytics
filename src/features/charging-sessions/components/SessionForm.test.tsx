@@ -393,6 +393,66 @@ describe('SessionForm', () => {
     }
   });
 
+  it.each([
+    ['pressing Enter in the field', async (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Enter}')],
+    ['tapping Save straight from the field', async (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(screen.getByRole('button', { name: 'Save Session' }))],
+  ] as const)('holds the first save for an unseen odometer warning when %s', async (_gesture, save) => {
+    // Arrange: a dropped digit, typed and saved without leaving the field first.
+    const earlier = buildSessionFixture({
+      id: 'held-odometer', session_timestamp: utc('2026-08-09'), odometer_km: 41250,
+    });
+    await db.sessions.add(earlier);
+    const user = userEvent.setup();
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(screen.getByLabelText(/^provider/i), { target: { value: 'p1' } });
+      fireEvent.change(screen.getByLabelText(/^plan/i), {
+        target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) },
+      });
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '12' } });
+      await screen.findByText('Previous reading: 41.250 km on 9 Aug 2026');
+      const odometer = screen.getByRole('textbox', { name: 'Odometer' });
+      await user.type(odometer, '4125');
+
+      // Act
+      await save(user);
+
+      // Assert: the warning is shown and nothing is saved yet.
+      await waitFor(() => expect(screen.getByRole('status', { name: 'Odometer warning' }))
+        .toHaveTextContent('Lower than 41.250 km on 9 Aug 2026.'));
+      await waitFor(() => expect(odometer).toHaveFocus());
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+
+      expect(screen.getByRole('status', { name: 'Odometer warning' }))
+        .toHaveTextContent('Not saved yet. Save again to keep this value.');
+
+      // Act: a held Enter key and the second tap of a double tap do not confirm.
+      fireEvent.keyDown(odometer, { key: 'Enter', repeat: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Session' }), { detail: 2 });
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+
+      // Act: a changed value, still in the field, is held again.
+      await user.clear(odometer);
+      await user.type(odometer, '4126{Enter}');
+      await waitFor(() => expect(screen.getByRole('status', { name: 'Odometer warning' }))
+        .toHaveTextContent('Not saved yet.'));
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+
+      // Act: saving again keeps the value.
+      fireEvent.click(screen.getByRole('button', { name: 'Save Session' }));
+
+      // Assert
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        session: expect.objectContaining({ odometer_km: 4126 }),
+      })));
+    } finally {
+      cleanup();
+      await db.sessions.delete(earlier.id);
+    }
+  });
+
   it('reveals and focuses a hidden kWh Added error on save', async () => {
     // Arrange: make a valid session except for an optional field in More details.
     render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);

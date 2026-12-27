@@ -42,7 +42,9 @@ export function getSessionOdometerGuidance(
     if (!Number.isFinite(daysFromSession)) continue;
 
     const reading = { km, date, daysFromSession };
-    if (daysFromSession < 0 && (!previous || daysFromSession > previous.daysFromSession)) {
+    // An odometer only rises, so a day's highest reading is its latest one.
+    if (daysFromSession < 0 && (!previous || daysFromSession > previous.daysFromSession
+      || (daysFromSession === previous.daysFromSession && km > previous.km))) {
       previous = reading;
     }
 

@@ -321,6 +321,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const [detailsOpen, setDetailsOpen] = React.useState(
     () => initialValues?.kwh_added != null || Boolean(initialValues?.notes),
   );
+  // The value and date whose first save was held back to show their warning.
+  const [heldOdometerSave, setHeldOdometerSave] = React.useState<{ value: string; date: string } | null>(null);
   const detailsId = React.useId();
   const detailsLabelId = `${detailsId}-label`;
   const detailsDescriptionId = `${detailsId}-description`;
@@ -449,6 +451,9 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     odometerGuidance.warning ? odometerWarningId : undefined,
   ].filter(Boolean).join(' ') || undefined;
   const odometerRegistration = register('odometer_km');
+  const isOdometerSaveHeld = heldOdometerSave !== null
+    && heldOdometerSave.value === odometerInput
+    && heldOdometerSave.date === resolvedSelectedSessionDate;
   const eligibleProviders = React.useMemo(() => ownerProviders.filter((provider) => (
     buildLogicalTariffs(
       ownerPlanVersions.filter((plan) => plan.provider_id === provider.id),
@@ -1088,13 +1093,38 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
   };
 
+  /**
+   * Holds a save once when its odometer warning was not on screen yet, as after pressing
+   * Enter or tapping Save straight from the field. Saving again keeps the value.
+   */
+  const holdForUnseenWarning = (values: z.output<typeof sessionSchema>, shownWarning: string | undefined) => {
+    const value = values.odometer_km ?? '';
+    const warning = mayShowHistory
+      ? getSessionOdometerGuidance(sessions, parseUtcDateInput(values.session_timestamp), value, editId).warning
+      : undefined;
+    if (!warning || warning === shownWarning) return false;
+
+    // Render the warning before focus moves to the field that it describes.
+    flushSync(() => {
+      setCommittedOdometer(value);
+      setHeldOdometerSave({ value, date: values.session_timestamp });
+    });
+    setFocus('odometer_km');
+    document.activeElement?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return true;
+  };
+
   const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const signal = ownerSignal ?? authGenerationRef.current?.signal;
     if (!signal) return;
+    // Read now: validation is asynchronous and can render in between.
+    const shownWarning = odometerGuidance.warning;
 
     void handleSubmit(
-      values => handleFormSubmit(values, signal),
+      async values => {
+        if (!holdForUnseenWarning(values, shownWarning)) await handleFormSubmit(values, signal);
+      },
       invalid => {
         if (invalid.kwh_added && !detailsOpen) {
           // Reveal the input before the form library focuses the first invalid field.
@@ -1452,6 +1482,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               inputMode="numeric"
               className="min-h-[44px]"
               {...odometerRegistration}
+              onKeyDown={event => {
+                // A held Enter key must not confirm a warning as soon as it appears.
+                if (event.key === 'Enter' && event.repeat) event.preventDefault();
+              }}
               onBlur={event => {
                 setCommittedOdometer(event.currentTarget.value);
                 void odometerRegistration.onBlur(event);
@@ -1475,6 +1509,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               className={odometerGuidance.warning ? 'mt-1.5 text-sm text-(--feedback-warning-foreground)' : 'sr-only'}
             >
               {odometerGuidance.warning}
+              {odometerGuidance.warning && isOdometerSaveHeld && ' Not saved yet. Save again to keep this value.'}
             </p>
           </div>
 
@@ -1550,6 +1585,14 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           <button
             type="submit"
             disabled={isSubmitting || isAuthLoading || (isChargingPlanPricing && isPlanEligibilityLoading)}
+            onMouseDown={event => {
+              // Leaving the odometer here would show its warning and move this button mid-tap.
+              if (document.activeElement?.getAttribute('name') === 'odometer_km') event.preventDefault();
+            }}
+            onClick={event => {
+              // The second tap of a double tap has not seen the warning yet.
+              if (isOdometerSaveHeld && event.detail > 1) event.preventDefault();
+            }}
             className="flex-1 flex items-center justify-center py-4 px-6 bg-accent text-white font-bold rounded-xl hover:opacity-90 transition-all disabled:opacity-50 min-h-[56px] shadow-lg shadow-accent/20"
           >
             {isSubmitting ? (

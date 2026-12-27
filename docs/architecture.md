@@ -127,6 +127,16 @@ unrelated field preserves the original itemization, including zero-total items.
 Changing the Other fees amount replaces the items with a single amount, and
 clearing it removes them. Per-kWh input follows its own precision rules.
 
+## Session entry assistance
+
+Session entry derives its help from the signed-in user's local sessions, so it
+works offline. Up to four [recent providers](../src/features/charging-sessions/model/recentProviders.ts)
+with a tariff on the selected date can restore the last tariff and charging rate.
+[Odometer guidance](../src/features/charging-sessions/model/sessionOdometerGuidance.ts)
+compares a reading with other readings by UTC day: against their order, and
+against a distance of 1.500 km per day. The warning is advisory. A save whose
+warning has not been shown is held once, and saving again stores the value.
+
 ## Session provider and tariff eligibility
 
 Plan-mode session entry offers same-owner providers that have an active tariff

@@ -257,7 +257,11 @@ changing the date.
 Keep kWh Billed, Odometer, Start SoC, and End SoC in the main field order. Place a
 previous reading and any polite, non-blocking warning directly below Odometer.
 Use the slab secondary foreground for history and the warning foreground for
-advice, with the comparison reading and date in the warning text.
+advice, with the comparison reading and date in the warning text. When a save
+would store a value whose warning has not been shown yet, hold that save once:
+keep the form open, focus Odometer, and say that saving again keeps the value.
+The next save stores it. This one-time hold is part of the Sessions local
+exception.
 
 More details is a full-width inline disclosure before Save Session. Its label
 identifies kWh Added and Notes. Start closed for empty drafts and open when
