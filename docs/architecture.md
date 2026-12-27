@@ -90,7 +90,9 @@ and post-form focus requests. The Sessions list uses the shared
 `PageActionSlab` for one responsive, in-flow Add Session action. Cancelling
 creation restores focus only after that live action re-renders; edit completion
 or cancellation restores the relevant session context without a stale-node,
-document-body, or arbitrary-control fallback.
+document-body, or arbitrary-control fallback. This state belongs to the
+signed-in account: signing out or changing the account closes the form and
+clears pending scroll and focus requests, while a token refresh keeps it.
 
 Sessions intentionally retains chronological month groups and native whole-card
 buttons inside `Slab`. It does not adopt Tariffs hashes, `EntitySlab`, overflow
