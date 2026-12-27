@@ -94,7 +94,7 @@ Data-entry workflows must remain practical one-handed and in poor connectivity. 
 3. Use Conventional Commits, for example `feat(sync): implement offline outbox queue`.
 4. Include a commit body that explains the motivation and meaningful trade-offs rather than repeating the diff.
 
-Do not commit directly to `main`. Automated coding agents must not commit, push, open pull requests, or merge without explicit human authorization.
+Do not commit directly to `main`. Automated coding agents may create local commits under the [authorization rules in AGENTS.md](AGENTS.md#working-rules). Agents still need explicit human authorization to push, open a pull request, merge, rewrite existing commit history, or deploy.
 
 Dependabot automation may approve and enable squash auto-merge only for non-draft grouped npm development patch pull requests targeting `main` that change existing root `package.json` or `package-lock.json` files. GitHub's configured merge requirements, including signed-commit checks, still apply. This exception does not authorize agents to publish or merge their own changes.
 
@@ -185,7 +185,7 @@ Pull requests should include:
 - canonical documentation or ADR updates, or why none were needed, plus known risks, follow-up work, operational steps, and intentional design deviations; and
 - moved paths and boundary impact for structural changes.
 
-When handing work to another contributor, summarize changed files, exact validation commands and results, omitted checks and gaps, relevant change and breaking type, conditional UI or domain evidence, remaining risks, and a suggested Conventional Commit message. A maintainer's local review counts as human review; it does not require updating a pull request checkbox or adding a mandatory review comment.
+When handing work to another contributor, summarize changed files, exact validation commands and results, omitted checks and gaps, relevant change and breaking type, conditional UI or domain evidence, and remaining risks. Report the hash and message of each commit created, or suggest a Conventional Commit message for uncommitted changes. A maintainer's local review counts as human review and does not require updating a pull request checkbox or adding a mandatory review comment.
 
 ## Security and Infrastructure
 
