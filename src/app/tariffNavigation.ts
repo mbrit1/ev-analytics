@@ -139,9 +139,11 @@ export function createTariffLocation() {
     if (address.kind === 'edit') {
       if (marker?.tab !== 'tariffs') {
         replace(newTariffMarker('tariffs', { tariffListPredecessorId: null, tariffListScrollY: 0 }))
-        listId = null
+        reset()
       } else {
-        if (showingList() && marker.tariffListScrollY !== scrollY) {
+        if (!showingList()) {
+          scrollY = marker.tariffListScrollY ?? 0
+        } else if (marker.tariffListScrollY !== scrollY) {
           replace({ ...marker, tariffListScrollY: scrollY })
         }
         if (marker.tariffListPredecessorId == null) listId = null
@@ -156,7 +158,7 @@ export function createTariffLocation() {
       if (list !== marker) replace(list)
       scrollY = list.tariffListScrollY ?? 0
       listId = list.entryId
-      show('tariffs', { mode: 'closed' }, focusKey == null ? null : { type: 'position', scrollY, focusTariffKey: focusKey })
+      show('tariffs', { mode: 'closed' }, focusKey == null && scrollY === 0 ? null : { scrollY, focusTariffKey: focusKey })
       return
     }
     reset()
@@ -232,7 +234,7 @@ export function createTariffLocation() {
   }
 
   function replaceWithList() {
-    const list = newTariffMarker('tariffs', { tariffListPredecessorId: null })
+    const list = newTariffMarker('tariffs', { tariffListScrollY: scrollY })
     replace(list, '#tariffs')
     listId = list.entryId
   }
@@ -248,17 +250,20 @@ export function createTariffLocation() {
       }
     }
     show('tariffs', { mode: 'closed' }, {
-      type: 'position', scrollY, focusTariffKey,
+      scrollY, focusTariffKey,
       ...(intent === 'create-cancel' ? { focusAction: 'add-tariff' } : {}),
     })
   }
 
-  function saved(logicalTariffKey: string | null) {
-    if (snapshot.form.mode === 'edit') replaceWithList()
+  function saved(logicalTariffKey: string | null, form: TariffFormState) {
+    // A local write can finish after navigation or a change of account.
+    if (form !== snapshot.form || form.mode === 'closed') return
+    if (logicalTariffKey == null) scrollY = 0
+    if (form.mode === 'edit') replaceWithList()
     focusKey = logicalTariffKey
     show('tariffs', { mode: 'closed' }, focusKey == null
-      ? { type: 'position', scrollY: 0, focusAction: 'add-tariff' }
-      : { type: 'position', scrollY, focusTariffKey: focusKey })
+      ? { scrollY: 0, focusAction: 'add-tariff' }
+      : { scrollY, focusTariffKey: focusKey })
   }
 
   function restored(request: Snapshot['restoreRequest']) {

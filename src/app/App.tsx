@@ -70,7 +70,7 @@ function App() {
   const shouldRestoreCreateFocusRef = useRef(false)
   const userId = user?.id
   const { controller, activeTab, form: tariffFormState, restoreRequest: tariffRestoreRequest } =
-    useTariffLocation(loading, userId)
+    useTariffLocation(loading, userId, ownerSignal)
   const [sessionStateOwner, setSessionStateOwner] = useState(ownerSignal)
 
   // App stays mounted behind the login form, so session state must not outlive its account.
@@ -332,7 +332,7 @@ function App() {
                     onRetry: retryActiveSyncRuntime,
                   }}
                   onCloseForm={controller.close}
-                  onSaveComplete={controller.saved}
+                  onSaveComplete={key => controller.saved(key, tariffFormState)}
                   onRestorationComplete={() => controller.restored(tariffRestoreRequest)}
                   recoveryExclusion={recoveryExclusion}
                   onModalStateChange={setTariffModalState}

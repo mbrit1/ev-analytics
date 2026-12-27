@@ -1215,7 +1215,7 @@ describe('TariffList', () => {
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
     const onRestorationComplete = vi.fn();
     renderTariffList({
-      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::lidl' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::lidl' },
       onRestorationComplete,
     });
 
@@ -1248,7 +1248,7 @@ describe('TariffList', () => {
 
     // Act: Request restoration to the now disconnected Add action.
     rerender(tariffListElement({
-      restorationRequest: { type: 'position', scrollY: 0, focusAction: 'add-tariff' },
+      restorationRequest: { scrollY: 0, focusAction: 'add-tariff' },
       onRestorationComplete,
     }));
 
@@ -1286,7 +1286,7 @@ describe('TariffList', () => {
       upcomingVisibility: { kind: 'none' },
     });
     const { rerender } = render(tariffListElement({
-      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 
@@ -1294,7 +1294,7 @@ describe('TariffList', () => {
     expect(onRestorationComplete).not.toHaveBeenCalled();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [restoredTariff] }));
     rerender(tariffListElement({
-      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 

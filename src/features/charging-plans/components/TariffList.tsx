@@ -32,7 +32,7 @@ export type TariffFormState =
   | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget };
 
 /** List position and optional focus destination after returning from a form. */
-export type TariffRestoreRequest = { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
+export type TariffRestoreRequest = { scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
 
 type TariffSurface =
   | { kind: 'none' }
@@ -436,7 +436,7 @@ export function TariffList({
   }, [isShellOwnedFormVisible, retiredCloneRestoreFocusKey]);
 
   useEffect(() => {
-    if (!restorationRequest) return;
+    if (!restorationRequest || isLoading) return;
 
     // Until the list has reloaded, the tariff can still have the card that removing its prices replaces.
     const removedVersionId = removedVersionIdRef.current;
@@ -476,11 +476,12 @@ export function TariffList({
     const editButton = editButtonElementsRef.current[focusKey];
     if (!editButton) return;
     removedVersionIdRef.current = null;
-    window.setTimeout(() => {
-      editButtonElementsRef.current[focusKey]?.focus();
+    const restoreTask = window.setTimeout(() => {
+      editButtonElementsRef.current[focusKey]?.focus({ preventScroll: true });
       onRestorationComplete();
     }, 0);
-  }, [isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
+    return () => window.clearTimeout(restoreTask);
+  }, [isLoading, isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
 
   const handleCreateSubmit = async (submission: TariffFormSubmit) => {
     const authenticatedUserId = user?.id;

@@ -54,17 +54,27 @@ describe('Tariffs location', () => {
     ['upcoming prices', { kind: 'upcoming', versionId: 'version/2' }, '#tariffs/edit/provider%2F1%3A%3Alidl/scheduled/version%2F2'],
     ['new prices', { kind: 'new' }, '#tariffs/edit/provider%2F1%3A%3Alidl/new'],
   ] as const)('round-trips the location of %s', (_label, target, href) => {
-    // Act and Assert: Identifiers that need encoding survive both ways.
-    expect(tariffEditHref('provider/1::lidl', target)).toBe(href)
-    start(href)
+    // Arrange
+    const key = 'provider/1::lidl'
+
+    // Act
+    start(tariffEditHref(key, target))
+
+    // Assert
+    expect(location.hash).toBe(href)
     expect(controller.getSnapshot().form).toEqual({ mode: 'edit', logicalTariffKey: 'provider/1::lidl', target })
   })
 
   it.each(['key/scheduled', 'key/scheduled/', 'key/scheduled/id/extra', 'key/other/id', 'key/other', 'key/new/', 'key/new/id', '/new'])(
     'rejects the malformed editor location %s',
     (suffix) => {
-      // Act and Assert: Only the exact suffixes are recognized.
-      start(`#tariffs/edit/${suffix}`)
+      // Arrange
+      const hash = `#tariffs/edit/${suffix}`
+
+      // Act
+      start(hash)
+
+      // Assert
       expect(location.hash).toBe('#tariffs')
     },
   )
@@ -121,14 +131,14 @@ describe('Tariffs location', () => {
     controller.openCreate()
     vi.stubGlobal('scrollY', 0)
     window.dispatchEvent(new Event('scroll'))
-    if (action === 'save') controller.saved('two')
+    if (action === 'save') controller.saved('two', controller.getSnapshot().form)
     else controller.close(action === 'cancel' ? 'create-cancel' : undefined)
 
     // Assert
     expect(history.state).toEqual(list)
     expect(history.length).toBe(length)
     expect(controller.getSnapshot().restoreRequest).toEqual({
-      type: 'position', scrollY: 410, focusTariffKey: action === 'save' ? 'two' : null,
+      scrollY: 410, focusTariffKey: action === 'save' ? 'two' : null,
       ...(action === 'cancel' ? { focusAction: 'add-tariff' } : {}),
     })
     await traverse(() => history.forward())
@@ -237,7 +247,7 @@ describe('Tariffs location', () => {
     controller.openEditor('one')
 
     // Act
-    controller.saved('renamed')
+    controller.saved('renamed', controller.getSnapshot().form)
 
     // Assert
     expect(location.hash).toBe('#tariffs')
@@ -278,5 +288,51 @@ describe('Tariffs location', () => {
     expect(location.hash).toBe('')
     expect(history.state).toEqual({ host: true })
     expect(controller.getSnapshot()).toEqual({ activeTab: 'sessions', form: { mode: 'closed' }, restoreRequest: null })
+  })
+
+  it('ignores a create save that finishes after Forward opens another form', async () => {
+    // Arrange
+    start()
+    controller.openEditor('one')
+    await traverse(() => history.back())
+    controller.openCreate()
+    const creating = controller.getSnapshot().form
+    await traverse(() => history.forward())
+    const editor = controller.getSnapshot()
+
+    // Act
+    controller.saved('two', creating)
+
+    // Assert
+    expect(controller.getSnapshot()).toBe(editor)
+    expect(location.hash).toBe('#tariffs/edit/one')
+  })
+
+  it('restores a scrolled list on Back from another tab without a focus target', async () => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 300)
+    window.dispatchEvent(new Event('scroll'))
+    controller.selectTab('analytics')
+
+    // Act
+    await traverse(() => history.back())
+
+    // Assert
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(300)
+  })
+
+  it('uses the editor snapshot after reload without trusting its predecessor', () => {
+    // Arrange
+    start('#tariffs/edit/one', {
+      evAnalytics: { tab: 'tariffs', entryId: 'old', tariffListPredecessorId: 'list', tariffListScrollY: 640 },
+    })
+
+    // Act
+    controller.close()
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(640)
   })
 })
