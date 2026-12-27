@@ -134,4 +134,19 @@ describe('Tariffs location', () => {
     await traverse(controller.close)
     expect(history.state).toEqual(list)
   })
+
+  it('marks each new history entry with a distinct random UUID', () => {
+    // Arrange
+    start()
+    const listId = history.state.evAnalytics.entryId
+
+    // Act
+    controller.openEditor('one')
+
+    // Assert
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    expect(listId).toMatch(uuid)
+    expect(history.state.evAnalytics.entryId).toMatch(uuid)
+    expect(history.state.evAnalytics.entryId).not.toBe(listId)
+  })
 })

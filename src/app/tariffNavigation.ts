@@ -16,8 +16,6 @@ interface TariffHistoryMarker {
   tariffListPredecessorId?: string | null;
 }
 
-let entrySequence = 0;
-
 /** Reads what follows the tariff key; undefined means that the address is not one of ours. */
 function parseEditTarget(segments: readonly string[]): TariffEditTarget | undefined {
   const [kind, rawVersionId] = segments;
@@ -60,8 +58,7 @@ export function tariffEditHref(logicalTariffKey: string, target: TariffEditTarge
 
 /** Creates a unique history marker, optionally with Tariffs-specific state. */
 function newTariffMarker(tab: NavigationTab, overrides: Partial<TariffHistoryMarker> = {}): TariffHistoryMarker {
-  entrySequence += 1;
-  return { tab, entryId: `tariff-${entrySequence}`, ...overrides };
+  return { tab, entryId: crypto.randomUUID(), ...overrides };
 }
 
 /** Preserves foreign history state while replacing the app-owned marker. */
