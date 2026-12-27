@@ -105,4 +105,33 @@ describe('Tariffs location', () => {
     expect(controller.getSnapshot().restoreRequest).toMatchObject({ scrollY: 777, focusTariffKey: 'one' })
     expect(history.state.evAnalytics.tariffListScrollY).toBe(777)
   })
+
+  it.each(['cancel', 'save', 'cancel copy'])('keeps the original list entry and Forward history on create %s', async (action) => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 410)
+    controller.openEditor('one')
+    await traverse(() => history.back())
+    const list = history.state
+    const length = history.length
+
+    // Act
+    controller.openCreate()
+    vi.stubGlobal('scrollY', 0)
+    window.dispatchEvent(new Event('scroll'))
+    if (action === 'save') controller.saved('two')
+    else controller.close(action === 'cancel' ? 'create-cancel' : undefined)
+
+    // Assert
+    expect(history.state).toEqual(list)
+    expect(history.length).toBe(length)
+    expect(controller.getSnapshot().restoreRequest).toEqual({
+      type: 'position', scrollY: 410, focusTariffKey: action === 'save' ? 'two' : null,
+      ...(action === 'cancel' ? { focusAction: 'add-tariff' } : {}),
+    })
+    await traverse(() => history.forward())
+    expect(location.hash).toBe('#tariffs/edit/one')
+    await traverse(controller.close)
+    expect(history.state).toEqual(list)
+  })
 })

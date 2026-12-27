@@ -242,11 +242,13 @@ export function createTariffLocation() {
 
   function close(intent?: 'create-cancel') {
     const focusTariffKey = snapshot.form.mode === 'edit' ? snapshot.form.logicalTariffKey : null
-    const marker = readTariffHistoryMarker(history.state)
-    if (marker?.tariffListPredecessorId != null && marker.tariffListPredecessorId === listId) {
-      history.back()
-    } else {
-      replaceWithList()
+    if (snapshot.form.mode === 'edit') {
+      const marker = readTariffHistoryMarker(history.state)
+      if (listId != null && marker?.tariffListPredecessorId === listId) {
+        history.back()
+      } else {
+        replaceWithList()
+      }
     }
     show('tariffs', { mode: 'closed' }, {
       type: 'position', scrollY, focusTariffKey,
@@ -255,7 +257,7 @@ export function createTariffLocation() {
   }
 
   function saved(logicalTariffKey: string | null) {
-    replaceWithList()
+    if (snapshot.form.mode === 'edit') replaceWithList()
     focusKey = logicalTariffKey
     show('tariffs', { mode: 'closed' }, focusKey == null
       ? { type: 'position', scrollY: 0, focusAction: 'add-tariff' }
