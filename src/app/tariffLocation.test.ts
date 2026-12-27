@@ -4,8 +4,8 @@ import { createTariffLocation, tariffEditHref } from './tariffNavigation'
 let controller: ReturnType<typeof createTariffLocation>
 let unsubscribe: () => void
 
-function start(hash = '#tariffs') {
-  history.replaceState({ host: true }, '', '/app?q=1' + hash)
+function start(hash = '#tariffs', state: unknown = { host: true }) {
+  history.replaceState(state, '', '/app?q=1' + hash)
   controller.principalChanged('driver')
 }
 
@@ -41,6 +41,8 @@ describe('Tariffs location', () => {
     // Assert
     expect(location.hash).toBe('#tariffs/edit/one%2Ftwo/new')
     expect(history.state).toEqual(editor)
+    expect(editor.host).toBe(true)
+    expect(editor.evAnalytics.tab).toBe('tariffs')
     expect(editor.evAnalytics.tariffListPredecessorId).toBe(list.evAnalytics.entryId)
     await traverse(controller.close)
     expect(history.state).toEqual(list)
@@ -148,5 +150,133 @@ describe('Tariffs location', () => {
     expect(listId).toMatch(uuid)
     expect(history.state.evAnalytics.entryId).toMatch(uuid)
     expect(history.state.evAnalytics.entryId).not.toBe(listId)
+  })
+
+  it.each(['#tariffs', '#tariffs/edit/one', '#tariffs/edit/', '#tariffs/edit/%E0%A4%A'])(
+    'adopts or repairs %s in place while preserving the host state and URL',
+    hash => {
+      // Arrange
+      const length = history.length
+
+      // Act
+      start(hash, { host: true, evAnalytics: { tab: 'analytics', entryId: 'stale', tariffListScrollY: 640 } })
+
+      // Assert
+      expect(history.length).toBe(length)
+      expect(location.pathname + location.search).toBe('/app?q=1')
+      expect(location.hash).toBe(hash === '#tariffs/edit/one' ? hash : '#tariffs')
+      expect(controller.getSnapshot().activeTab).toBe('tariffs')
+      expect(history.state).toMatchObject({ host: true, evAnalytics: { tab: 'tariffs', tariffListScrollY: 0 } })
+      expect(history.state.evAnalytics.entryId).not.toBe('stale')
+      expect(history.state.evAnalytics.tariffListPredecessorId ?? null).toBeNull()
+    },
+  )
+
+  it('decodes key data exactly once and replaces a direct editor on Cancel', () => {
+    // Arrange
+    start('#tariffs/edit/a%2Fb%23c%3Fd%2525')
+    expect(controller.getSnapshot().form).toMatchObject({ logicalTariffKey: 'a/b#c?d%25' })
+    const length = history.length
+
+    // Act
+    controller.close()
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    expect(history.length).toBe(length)
+    expect(history.state.host).toBe(true)
+  })
+
+  it('leaves a foreign address alone even with a stale Tariffs marker', () => {
+    // Arrange
+    const state = { evAnalytics: { tab: 'tariffs', entryId: 'old' } }
+
+    // Act
+    start('#external/view', state)
+
+    // Assert
+    expect(controller.getSnapshot().activeTab).toBe('sessions')
+    expect(location.hash).toBe('#external/view')
+    expect(history.state).toEqual(state)
+  })
+
+  it('traverses marked hashless tabs without extra steps from reselecting a tab', async () => {
+    // Arrange
+    start('')
+    controller.selectTab('analytics')
+    controller.selectTab('sessions')
+    controller.selectTab('sessions')
+
+    // Act
+    await traverse(() => history.back())
+
+    // Assert
+    expect(controller.getSnapshot().activeTab).toBe('analytics')
+    await traverse(() => history.forward())
+    expect(controller.getSnapshot().activeTab).toBe('sessions')
+  })
+
+  it('replaces an editor whose predecessor differs from the observed list', async () => {
+    // Arrange
+    start()
+    history.pushState({ evAnalytics: { tab: 'tariffs', entryId: 'edit', tariffListPredecessorId: 'other' } }, '', '#tariffs/edit/one')
+    await traverse(() => history.back())
+    await traverse(() => history.forward())
+
+    // Act
+    controller.close()
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    expect(history.state.evAnalytics.entryId).not.toBe('edit')
+  })
+
+  it('replaces the edit address on save and focuses the new key even on Back', async () => {
+    // Arrange
+    start()
+    controller.openEditor('one')
+
+    // Act
+    controller.saved('renamed')
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    await traverse(() => history.back())
+    expect(controller.getSnapshot().restoreRequest?.focusTariffKey).toBe('renamed')
+    await traverse(() => history.forward())
+    expect(location.hash).toBe('#tariffs')
+  })
+
+  it('keeps a form across token refresh and forgets the previous list when the user changes', () => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 640)
+    controller.openEditor('one')
+    const editor = controller.getSnapshot()
+    controller.principalChanged('driver')
+    expect(controller.getSnapshot()).toBe(editor)
+
+    // Act
+    controller.principalChanged('another')
+
+    // Assert
+    expect(controller.getSnapshot().form).toMatchObject({ mode: 'edit', logicalTariffKey: 'one' })
+    expect(history.state.evAnalytics).toMatchObject({ tariffListPredecessorId: null, tariffListScrollY: 0 })
+    controller.close()
+    expect(location.hash).toBe('#tariffs')
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(0)
+  })
+
+  it('clears the address, form and restoration on sign-out', () => {
+    // Arrange
+    start('#tariffs/edit/one')
+
+    // Act
+    controller.principalChanged(null)
+
+    // Assert
+    expect(location.hash).toBe('')
+    expect(history.state).toEqual({ host: true })
+    expect(controller.getSnapshot()).toEqual({ activeTab: 'sessions', form: { mode: 'closed' }, restoreRequest: null })
   })
 })
