@@ -512,13 +512,14 @@ function matchesOutboxAttemptSnapshot(item: SyncOutbox, snapshot: OutboxAttemptS
 }
 
 // Keep cancellation wired until IndexedDB settles, including while a write is pending.
-async function writeSessionState<T>(
+async function writeWithOutbox<T>(
+  table: 'sessions' | 'charging_plans',
   signal: AbortSignal | undefined,
   apply: () => Promise<T>,
 ): Promise<T | undefined> {
   let abort: (() => void) | undefined;
   try {
-    return await db.transaction('rw', db.sessions, db.sync_outbox, (transaction) => {
+    return await db.transaction('rw', db[table], db.sync_outbox, (transaction) => {
       signal?.throwIfAborted();
       abort = () => transaction.abort();
       signal?.addEventListener('abort', abort, { once: true });
@@ -582,7 +583,7 @@ async function applySyncResult(
   };
 
   return snapshot.tableName === 'sessions'
-    ? writeSessionState(options.signal, apply)
+    ? writeWithOutbox('sessions', options.signal, apply)
     : db.transaction('rw', db.sync_outbox, apply);
 }
 
@@ -842,13 +843,35 @@ function normalizeRemoteChargingSession(value: unknown): ChargingSession {
   return normalized as ChargingSession;
 }
 
-// Read both stores in the caller's transaction. Eligibility and replay order
-// never determine whether a receipt needs protection or recovery.
-async function readSessionState(userId: string, sessions: ChargingSession[] = []) {
-  const queued = await db.sync_outbox.where('table_name').equals('sessions').toArray();
-  const protectedIds = new Set(queued
+// Read in the application transaction. Even delayed or rejected changes
+// protect the latest local version until acknowledgement or explicit recovery.
+async function pendingIds(table: 'charging_plans' | 'sessions', userId: string) {
+  const queued = await db.sync_outbox.where('table_name').equals(table).toArray();
+  return new Set(queued
     .filter(item => item.payload.user_id === userId)
     .map(item => item.payload.id));
+}
+
+async function applyRemoteChargingPlans(
+  rows: RemoteChargingPlan[],
+  { userId, signal }: InitialSyncOptions,
+): Promise<InitialSyncResult['charging_plans']> {
+  const plans = rows.filter(row => row.user_id === userId).map(normalizeRemoteChargingPlan);
+  if (!plans.length) return { status: 'ready' };
+  const applied = await writeWithOutbox('charging_plans', signal, async () => {
+    const pending = await pendingIds('charging_plans', userId);
+    const candidates = plans.filter(plan => !pending.has(plan.id));
+    // The local primary key is the version ID alone. Never replace another owner's row.
+    const local = await db.charging_plans.bulkGet(candidates.map(plan => plan.id));
+    const eligible = candidates.filter((_, index) => !local[index] || local[index].user_id === userId);
+    if (eligible.length) await db.charging_plans.bulkPut(eligible);
+    return true;
+  });
+  return { status: applied ? 'ready' : 'aborted' };
+}
+
+async function readSessionState(userId: string, sessions: ChargingSession[] = []) {
+  const protectedIds = await pendingIds('sessions', userId);
 
   // Include pending IDs absent from the response, even on an empty pull.
   // Dexie keys by ID alone, so a foreign local row must also block a write.
@@ -868,7 +891,7 @@ async function applyRemoteSessions(
 ): Promise<InitialSyncResult['sessions']> {
   // Validate the entire response before opening a local transaction.
   const sessions = rows.map(normalizeRemoteChargingSession).filter(row => row.user_id === userId);
-  const missing = await writeSessionState(signal, async () => {
+  const missing = await writeWithOutbox('sessions', signal, async () => {
     const { protectedIds, owners, missing } = await readSessionState(userId, sessions);
     const eligible = sessions.filter(row => !protectedIds.has(row.id)
       && (!owners.has(row.id) || owners.get(row.id) === userId));
@@ -1370,13 +1393,12 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
           result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
           continue;
         }
+        if (tableName === 'charging_plans') {
+          result.charging_plans = await applyRemoteChargingPlans((data ?? []) as RemoteChargingPlan[], options);
+          continue;
+        }
         if (data && data.length > 0) {
-          if (tableName === 'providers') {
-            await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
-          }
-          if (tableName === 'charging_plans') {
-            await db.charging_plans.bulkPut((data as RemoteChargingPlan[]).map(normalizeRemoteChargingPlan));
-          }
+          await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
         }
       } catch (err) {
         // A malformed or unwritable table response must not block the other
