@@ -31,7 +31,10 @@ These instructions apply to the entire repository. Human contributors should sta
 
 - Inspect the worktree before editing. Preserve existing user changes and avoid unrelated cleanup.
 - Work on a semantic feature branch such as `feat/...`, `fix/...`, or `docs/...`. Never commit on `main`; if work starts there, branch before editing.
-- Do not commit, push, open a pull request, or merge without explicit human authorization.
+- The primary coding agent may create local commits for explicitly requested implementation tasks without additional human confirmation. Honor any instruction to leave changes uncommitted.
+- Before committing, review the complete diff and run all applicable validation checks. Commit only task-related changes and preserve unrelated work, including changes already staged.
+- Use Conventional Commits and keep each commit small and logically coherent. Review fixes may be committed separately.
+- Do not push, open a pull request, merge, rewrite existing commit history, or deploy without explicit human authorization.
 - Before every GitHub text write, run `npm run --silent github:check` on the exact prepared title/body/comment files or stdin. Before pushing, scan every outgoing commit message with `--commits BASE..HEAD`, using the verified publication base. Chain validation and publication with `&&`; a nonzero result blocks the write. Revalidate any edited text, including corrective writes. Do not bypass the gate with a connector or raw `gh` call. After publication, read back the remote text, validate it and compare it with the prepared content before reporting success. See [GitHub publication privacy](CONTRIBUTING.md#github-publication-privacy) for usage and limits.
 - Keep changes small and scoped. For structural refactors, move first without changing behavior, then make behavioral changes separately with targeted tests.
 - Follow the current design baseline in `docs/design/design-system-baseline.html` and the checklist in `docs/design/governance-checklist.md` for UI work.
@@ -104,6 +107,6 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 ## Handoff
 
-Summarize changed files, verification performed, remaining risks, and a suggested Conventional Commit message. Note UI design deviations as either `local exception` or `promote to master`.
+Summarize changed files, verification performed, and remaining risks. Report the hash and message of each commit created, or suggest a Conventional Commit message for uncommitted changes. Note UI design deviations as either `local exception` or `promote to master`.
 
 See `CONTRIBUTING.md` for the full human workflow, `docs/architecture.md` for implemented behavior, and `docs/adr/` for the decisions behind these constraints.
