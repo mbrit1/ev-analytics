@@ -48,6 +48,11 @@ describe('SessionForm', () => {
   const utc = (date: string): Date => new Date(`${date}T00:00:00.000Z`);
   const authUser = (id: string): NonNullable<ReturnType<typeof useAuth>['user']> => ({ id } as NonNullable<ReturnType<typeof useAuth>['user']>);
 
+  function openMoreDetails(): void {
+    const details = screen.getByRole('button', { name: 'More details' });
+    if (details.getAttribute('aria-expanded') === 'false') fireEvent.click(details);
+  }
+
   function getPickerMonth(): string {
     const monthHeading = screen.getByTestId('date-picker-month');
     const month = monthHeading.getAttribute('data-month');
@@ -280,6 +285,318 @@ describe('SessionForm', () => {
     });
   });
 
+  it('uses a recent provider offline and saves the applicable tariff version and remembered rate', async () => {
+    // Arrange: the remembered tariff has a different price on the chosen date.
+    const recent = buildSessionFixture({
+      id: 'recent-provider',
+      tariff_plan_id: 'baseline',
+      charging_type: 'DC',
+      pricing_context: 'roaming',
+    });
+    const plans = buildVersionedPlans();
+    const [provider] = vi.mocked(useProviders)().providers;
+    setChargingPlansMock(plans);
+    mockOnSubmit.mockImplementationOnce(saveSession);
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    await db.providers.add(provider);
+    await db.charging_plans.bulkAdd(plans);
+    await db.sessions.add(recent);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      expect(screen.getByLabelText(/^provider/i)).toHaveValue('');
+
+      // Act: use the shortcut by keyboard, then type billed energy and save.
+      const user = userEvent.setup();
+      const shortcut = await screen.findByRole('button', { name: 'ChargePoint' });
+      shortcut.focus();
+      await user.keyboard('{Enter}');
+      expect(shortcut).toHaveFocus();
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '12' } });
+      await user.click(screen.getByRole('button', { name: 'Save Session' }));
+
+      // Assert: the visible pricing and save request agree on the dated rate.
+      expect(screen.getByLabelText(/^provider/i)).toHaveValue('p1');
+      expect(screen.getByLabelText(/^plan/i)).toHaveValue(getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }));
+      expect(screen.getByRole('radio', { name: /roaming dc/i })).toBeChecked();
+      expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(/P1 Home.*Roaming DC.*0,65/);
+      expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        mode: 'new',
+        session: expect.objectContaining({
+          provider_id: 'p1',
+          tariff_plan_id: 'promo',
+          pricing_context: 'roaming',
+          charging_type: 'DC',
+          price_snapshot: expect.objectContaining({ kWhPrice: 65 }),
+        }),
+      }));
+
+      // The form's normal persistence callback commits both the snapshot and upload intent locally.
+      await mockOnSubmit.mock.results[0].value;
+      const savedId = mockOnSubmit.mock.calls[0][0].session.id;
+      expect(await db.sessions.get(savedId)).toMatchObject({
+        tariff_plan_id: 'promo', price_snapshot: { kWhPrice: 65 }, total_cost: 780,
+      });
+      expect(await db.sync_outbox.where('table_name').equals('sessions').toArray()).toContainEqual(
+        expect.objectContaining({ action: 'INSERT', payload: expect.objectContaining({ id: savedId }) }),
+      );
+    } finally {
+      cleanup();
+      const sessionId = mockOnSubmit.mock.calls[0]?.[0].session.id;
+      const selections = db.provider_plan_selections.where('provider_id').equals(provider.id);
+      const selectionIds = await selections.primaryKeys();
+      const createdIds = new Set([sessionId, ...selectionIds]);
+      await db.sync_outbox.filter(item => createdIds.has(item.payload.id)).delete();
+      await selections.delete();
+      await db.sessions.bulkDelete(sessionId ? [recent.id, sessionId] : [recent.id]);
+      await db.charging_plans.bulkDelete(plans.map(plan => plan.id));
+      await db.providers.delete(provider.id);
+    }
+  });
+
+  it('announces an odometer warning without blocking a new session save', async () => {
+    // Arrange: the useful comparison is the latest earlier reading, regardless of provider.
+    const earlier = buildSessionFixture({
+      id: 'previous-odometer',
+      session_timestamp: utc('2026-08-09'),
+      odometer_km: 41250,
+    });
+    await db.sessions.add(earlier);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(screen.getByLabelText(/^provider/i), { target: { value: 'p1' } });
+      fireEvent.change(screen.getByLabelText(/^plan/i), {
+        target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) },
+      });
+      fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '12' } });
+      const odometer = screen.getByRole('textbox', { name: 'Odometer' });
+      await screen.findByText('Previous reading: 41.250 km on 9 Aug 2026');
+
+      // Act: commit a reading below the earlier session.
+      fireEvent.change(odometer, { target: { value: '41000' } });
+      const warning = screen.getByRole('status', { name: 'Odometer warning' });
+      expect(warning).toBeEmptyDOMElement();
+      fireEvent.blur(odometer);
+
+      // Assert: the comparison is accessible and the advisory value is saved.
+      expect(warning).toHaveTextContent('Lower than 41.250 km on 9 Aug 2026');
+      expect(odometer).toHaveAccessibleDescription(/Previous reading:.*Lower than/);
+      expect(odometer).not.toHaveAttribute('aria-invalid', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save Session' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        session: expect.objectContaining({ odometer_km: 41000 }),
+      })));
+    } finally {
+      cleanup();
+      await db.sessions.delete(earlier.id);
+    }
+  });
+
+  it('reveals and focuses a hidden kWh Added error on save', async () => {
+    // Arrange: make a valid session except for an optional field in More details.
+    render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    fireEvent.change(screen.getByLabelText(/^provider/i), { target: { value: 'p2' } });
+    fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '12' } });
+    const details = screen.getByRole('button', { name: /more details/i });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    expect(details).toHaveAccessibleDescription('kWh Added and Notes');
+    expect(screen.queryByRole('textbox', { name: 'kWh Added' })).not.toBeInTheDocument();
+
+    // Act: open by keyboard, enter an invalid value, collapse, and save.
+    const user = userEvent.setup();
+    details.focus();
+    await user.keyboard(' ');
+    const added = screen.getByRole('textbox', { name: 'kWh Added' });
+    fireEvent.change(added, { target: { value: '-1' } });
+    await user.click(details);
+    await user.click(screen.getByRole('button', { name: 'Save Session' }));
+
+    // Assert: the invalid value is preserved and its labelled field takes focus.
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(added).toBeVisible();
+    expect(added).toHaveValue('-1');
+    expect(added).toHaveFocus();
+    expect(added).toHaveAccessibleDescription('Invalid kWh format');
+    expect(mockOnSubmit).not.toHaveBeenCalled();
+  });
+
+  it('uses a retired tariff on its historical date and asks for a plan when it no longer applies', async () => {
+    // Arrange: today only Flex applies, but the retired Home tariff still covers yesterday.
+    const retired = buildPlanFixture({ id: 'retired', valid_to: utc('2026-08-10') });
+    const replacement = buildPlanFixture({ id: 'replacement', name: 'P1 Flex' });
+    setChargingPlansMock([retired, replacement]);
+    const recent = buildSessionFixture({ id: 'recent-retired', tariff_plan_id: retired.id });
+    await db.sessions.add(recent);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const shortcut = await screen.findByRole('button', { name: 'ChargePoint' });
+      const plan = screen.getByRole('combobox', { name: /^plan/i });
+      const status = screen.getByRole('status', { name: 'Pricing selection' });
+
+      // Act and assert: the same shortcut uses the retired tariff on a covered day.
+      pickDate(/^date/i, '2026-08-09');
+      fireEvent.click(shortcut);
+      expect(plan).toHaveValue(getLogicalTariffKey(retired));
+      expect(status).toHaveTextContent(/Selected ChargePoint, P1 Home/);
+
+      // Move back to today and explicitly request the shortcut again.
+      pickDate(/^date/i, '2026-08-10');
+      expect(status).toHaveTextContent('Choose a plan for ChargePoint that applies on this date.');
+      fireEvent.click(shortcut);
+      expect(screen.getByRole('combobox', { name: /^provider/i })).toHaveValue('p1');
+      expect(plan).toHaveValue('');
+      expect(plan).toBeEnabled();
+      expect(status).toHaveTextContent('The last tariff does not apply on this date. Choose a plan for ChargePoint.');
+      expect(screen.queryByRole('radiogroup', { name: 'Charging Rate' })).not.toBeInTheDocument();
+
+      fireEvent.change(plan, { target: { value: getLogicalTariffKey(replacement) } });
+      expect(plan).toHaveValue(getLogicalTariffKey(replacement));
+      expect(status).toBeEmptyDOMElement();
+    } finally {
+      cleanup();
+      await db.sessions.delete(recent.id);
+    }
+  });
+
+  it('uses the existing default when the remembered rate is unpriced and keeps manual changes on a new date', async () => {
+    // Arrange: roaming DC is absent, but the current Domestic AC default is free.
+    const versions = buildVersionedPlans().map(plan => plan.id === 'promo'
+      ? { ...plan, ac_price_per_kwh: 0, roaming_dc_price_per_kwh: undefined }
+      : plan);
+    setChargingPlansMock(versions);
+    const recent = buildSessionFixture({
+      id: 'recent-unpriced-rate',
+      tariff_plan_id: 'baseline',
+      charging_type: 'DC',
+      pricing_context: 'roaming',
+    });
+    await db.sessions.add(recent);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+
+      // Act and assert: a missing remembered rate uses the priced default, including zero.
+      fireEvent.click(await screen.findByRole('button', { name: 'ChargePoint' }));
+      expect(screen.getByRole('radio', { name: /domestic ac/i })).toBeChecked();
+      expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(/last charging rate.*0,00/);
+
+      fireEvent.click(screen.getByRole('radio', { name: /domestic dc/i }));
+      pickDate(/^date/i, '2026-08-09');
+      expect(screen.getByRole('radio', { name: /domestic dc/i })).toBeChecked();
+      expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(/Pricing for this date.*Domestic DC.*0,60/);
+    } finally {
+      cleanup();
+      await db.sessions.delete(recent.id);
+    }
+  });
+
+  it('shows up to four distinct recent providers and refreshes eligibility when the date changes', async () => {
+    // Arrange: local records include duplicates, an ineligible provider, and deleted and foreign sessions.
+    const providers = Array.from({ length: 6 }, (_, index) => ({
+      id: `recent-provider-${index + 1}`, user_id: 'user-1', name: `Provider ${index + 1}`,
+    }) as Provider);
+    vi.mocked(useProviders).mockReturnValue({ providers, isLoading: false });
+    setChargingPlansMock(providers.map((provider, index) => buildPlanFixture({
+      id: `tariff-${index + 1}`, provider_id: provider.id,
+      valid_from: utc(index === 5 ? '2026-08-11' : '2024-01-01'),
+    })));
+    const from = (provider: number, date: string, suffix = '') => buildSessionFixture({
+      id: `recent-session-${provider}${suffix}`,
+      provider_id: providers[provider - 1].id,
+      tariff_plan_id: `tariff-${provider}`,
+      session_timestamp: utc(date),
+    });
+    const rows = [
+      from(1, '2026-08-08'), from(1, '2026-08-07', '-duplicate'),
+      from(2, '2026-08-06'), from(3, '2026-08-05'),
+      from(4, '2026-08-04'), from(5, '2026-08-03'), from(6, '2026-08-12'),
+      { ...from(5, '2026-08-10', '-deleted'), deleted_at: utc('2026-08-10') },
+      { ...from(4, '2026-08-10', '-foreign'), user_id: 'user-2' },
+    ];
+    await db.sessions.bulkAdd(rows);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+
+      // Act and assert: eligibility is relative to the selected date, and mode gates visibility.
+      const list = await screen.findByRole('group', { name: 'Recent providers' });
+      const labels = () => within(list).getAllByRole('button').map(button => button.textContent);
+      expect(labels()).toEqual(['Provider 1', 'Provider 2', 'Provider 3', 'Provider 4']);
+      pickDate(/^date/i, '2026-08-11');
+      expect(labels()).toEqual(['Provider 6', 'Provider 1', 'Provider 2', 'Provider 3']);
+      fireEvent.click(within(list).getByRole('button', { name: 'Provider 6' }));
+      pickDate(/^date/i, '2026-08-10');
+      expect(screen.getByRole('combobox', { name: /^provider/i })).toHaveValue('');
+      expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent('Provider 6 has no tariff for this date.');
+      expect(labels()).toEqual(['Provider 1', 'Provider 2', 'Provider 3', 'Provider 4']);
+      fireEvent.click(screen.getByRole('radio', { name: 'Ad-Hoc' }));
+      expect(screen.queryByRole('group', { name: 'Recent providers' })).not.toBeInTheDocument();
+
+      cleanup();
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} initialValues={rows[0]} />);
+      expect(screen.queryByRole('group', { name: 'Recent providers' })).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+      await db.sessions.bulkDelete(rows.map(row => row.id));
+    }
+  });
+
+  describe.each(['new', 'edited'] as const)('odometer guidance for %s sessions', mode => {
+    it.each([
+      { day: '2026-08-09', recorded: 41250, entered: '41000', expected: 'Lower than 41.250 km on 9 Aug 2026.' },
+      { day: '2026-08-11', recorded: 41900, entered: '42100', expected: 'Higher than 41.900 km on 11 Aug 2026.' },
+      { day: '2026-08-07', recorded: 41250, entered: '47250', expected: '6.000 km more than 41.250 km on 7 Aug 2026.' },
+      { day: '2026-08-10', recorded: 41250, entered: '39750', expected: '' },
+      { day: '2026-08-10', recorded: 41250, entered: '39749', expected: '1.501 km less than 41.250 km on 10 Aug 2026.' },
+      { day: '2026-08-09', recorded: 41250, entered: '', expected: '' },
+    ])('compares $entered with $recorded on $day', async ({ day, recorded, entered, expected }) => {
+      // Arrange: the stored record being edited and a deleted row would both produce false warnings.
+      const initial = buildSessionFixture({
+        id: 'odometer-edit', session_timestamp: utc('2026-08-12'), odometer_km: 1,
+      });
+      const rows = [
+        buildSessionFixture({ id: 'odometer-comparison', session_timestamp: utc(day), odometer_km: recorded }),
+        buildSessionFixture({ id: 'odometer-reference', session_timestamp: utc('2026-07-01'), odometer_km: 39000 }),
+        buildSessionFixture({
+          id: 'odometer-deleted', session_timestamp: utc('2026-08-09'), odometer_km: 100000, deleted_at: utc('2026-08-10'),
+        }),
+        ...(mode === 'edited' ? [initial] : []),
+      ];
+      await db.sessions.bulkAdd(rows);
+
+      try {
+        render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel}
+          initialValues={mode === 'edited' ? initial : undefined} />);
+        const odometer = screen.getByRole('textbox', { name: 'Odometer' });
+        const status = screen.getByRole('status', { name: 'Odometer warning' });
+
+        // Act: backdate the edit, then commit the input.
+        if (mode === 'edited') {
+          await screen.findByText(new RegExp(`Previous reading: ${recorded.toLocaleString('de-DE').replace('.', '\\.')}`));
+          pickDate(/^date/i, '2026-08-10');
+        }
+        fireEvent.change(odometer, { target: { value: entered } });
+        fireEvent.blur(odometer);
+
+        // Assert: the exact comparison or settled absence, including the same-day boundary.
+        if (expected) {
+          await waitFor(() => expect(status).toHaveTextContent(expected));
+        } else {
+          const previous = day < '2026-08-10'
+            ? 'Previous reading: 41.250 km on 9 Aug 2026'
+            : 'Previous reading: 39.000 km on 1 Jul 2026';
+          expect(await screen.findByText(previous)).toBeVisible();
+          expect(status).toBeEmptyDOMElement();
+        }
+      } finally {
+        cleanup();
+        await db.sessions.bulkDelete(rows.map(row => row.id));
+      }
+    });
+  });
+
   it('renders correctly with required fields', () => {
     // Arrange: Render the form with mocked providers, tariffs, and auth state.
     render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
@@ -435,7 +752,8 @@ describe('SessionForm', () => {
     expect(within(group).getByRole('radio', { name: type })).toHaveAttribute('aria-checked', 'true');
 
     // Act: make an unrelated edit and save.
-    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: 'Updated note' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Updated note' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
 
     // Assert: the active ad-hoc selection reaches the persisted session payload.
@@ -798,6 +1116,16 @@ describe('SessionForm', () => {
     // Assert: User-facing decimal values follow European formatting.
     expect(screen.getByLabelText(/kwh billed/i)).toHaveValue('45,2');
     expect(screen.getByLabelText(/kwh added/i)).toHaveValue('42,75');
+  });
+
+  it('opens More details for a recorded zero kWh Added value', () => {
+    // Arrange and act: open an edit with a recorded optional zero.
+    render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel}
+      initialValues={buildSessionFixture({ kwh_added: 0 })} />);
+
+    // Assert: the value is present and discoverable without another action.
+    expect(screen.getByRole('button', { name: 'More details' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('textbox', { name: 'kWh Added' })).toHaveValue('0');
   });
 
   it('prefills plan selector from legacy tariff_id when tariff_plan_id is absent', () => {
@@ -1246,7 +1574,8 @@ describe('SessionForm', () => {
     render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} initialValues={initialValues} />);
     expect(screen.getByLabelText(/provider/i)).toHaveValue(initialValues.provider_id);
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toHaveValue(`historical::${deletedPlan.id}`);
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Receipt note added later' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Receipt note added later' } });
 
     // Act: Save an unrelated note edit without selecting a newly eligible tariff.
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
@@ -1285,7 +1614,8 @@ describe('SessionForm', () => {
     render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} initialValues={initialValues} />);
     expect(screen.getByLabelText(/provider/i)).toHaveValue(initialValues.provider_id);
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toHaveValue(`historical::${initialValues.tariff_plan_id}`);
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Saved with original pricing' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Saved with original pricing' } });
 
     // Act: Save a note-only edit while no active provider or plan can be selected.
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
@@ -1609,7 +1939,8 @@ describe('SessionForm', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
       // Act: continue in another field.
-      const notes = screen.getByLabelText(/^notes$/i);
+      openMoreDetails();
+      const notes = screen.getByRole('textbox', { name: 'Notes' });
       await userEvent.type(notes, 'Row 3');
 
       // Assert
@@ -1724,7 +2055,8 @@ describe('SessionForm', () => {
     expect(screen.getByLabelText(/^charging-station operator \(cpo\)$/i)).toHaveValue('FastNet');
     fireEvent.change(screen.getByLabelText(/^billing provider/i), { target: { value: '  Cariqa  ' } });
     fireEvent.change(screen.getByLabelText(/^charging-station operator \(cpo\)$/i), { target: { value: '  TEAG  ' } });
-    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: 'Updated note' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Updated note' } });
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
 
     // Assert: edit submission preserves the billing-provider snapshot without restoring a provider link.
@@ -1947,7 +2279,7 @@ describe('SessionForm', () => {
       const save = screen.getByRole('button', { name: /save session/i });
 
       // Act
-      fireEvent.change(screen.getByLabelText(/odometer/i), { target: { value: '28000' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Odometer' }), { target: { value: '28000' } });
       fireEvent.click(save);
 
       // Assert
@@ -2015,7 +2347,8 @@ describe('SessionForm', () => {
       },
     });
     render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} initialValues={initialValues} />);
-    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: 'Updated note' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Updated note' } });
 
     // Act: submit without changing the aggregate other-fees value.
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
@@ -2102,7 +2435,8 @@ describe('SessionForm', () => {
     fireEvent.change(screen.getByLabelText(/price per kwh/i), { target: { value: '0,59' } });
     fireEvent.change(screen.getByLabelText(/session fee/i), { target: { value: '1,50' } });
     fireEvent.change(screen.getByLabelText(/receipt url/i), { target: { value: 'https://example.com/receipt' } });
-    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: 'Night charge' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Night charge' } });
     fireEvent.change(screen.getByLabelText(/other fees/i), { target: { value: '2,00' } });
 
     // Act: Submit.
@@ -2322,7 +2656,8 @@ describe('SessionForm', () => {
     );
     fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Keep this receipt note' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Keep this receipt note' } });
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toHaveValue(getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }));
 
     // Act: Move onto the tariff's exclusive end boundary.
@@ -2332,7 +2667,7 @@ describe('SessionForm', () => {
     expect(screen.getByLabelText(/provider/i)).toHaveValue('');
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toHaveValue('');
     expect(screen.getByLabelText(/kwh billed/i)).toHaveValue('10');
-    expect(screen.getByLabelText(/notes/i)).toHaveValue('Keep this receipt note');
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Keep this receipt note');
   });
 
   it('retains a selected draft while provider and plan queries are still loading empty', () => {
@@ -2349,7 +2684,7 @@ describe('SessionForm', () => {
     rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
 
     // Assert: A transient empty result does not erase the in-progress provider/plan draft.
-    expect(screen.getByRole('status')).toHaveTextContent('Loading providers and tariffs');
+    expect(screen.getByText(/^Loading providers and tariffs/)).toHaveAttribute('role', 'status');
     expect(screen.getByLabelText(/provider/i)).toBeDisabled();
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toBeDisabled();
     expect(screen.getByRole('button', { name: /save session/i })).toBeDisabled();
@@ -2362,7 +2697,8 @@ describe('SessionForm', () => {
     const { rerender } = render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
     fireEvent.change(screen.getByLabelText(/provider/i), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Keep this note' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Keep this note' } });
 
     // Act: The completed local queries have no active provider or plan.
     vi.mocked(useProviders).mockReturnValue({ providers: [], isLoading: false });
@@ -2370,11 +2706,11 @@ describe('SessionForm', () => {
     rerender(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
 
     // Assert: Provider and plan are cleared while the rest of the form draft survives.
-    expect(screen.getByRole('status')).toHaveTextContent('No providers have a tariff for this date');
+    expect(screen.getByText('No providers have a tariff for this date.')).toHaveAttribute('role', 'status');
     expect(screen.getByLabelText(/provider/i)).toHaveValue('');
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toHaveValue('');
     expect(screen.getByLabelText(/kwh billed/i)).toHaveValue('10');
-    expect(screen.getByLabelText(/notes/i)).toHaveValue('Keep this note');
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Keep this note');
   });
 
   it('restores the same provider option when a local plan becomes eligible again', () => {
@@ -2692,7 +3028,7 @@ describe('SessionForm', () => {
     // Assert: the ineligible provider is hidden and no plan can be selected.
     expect(Array.from(screen.getByLabelText(/provider/i).querySelectorAll('option')).map((option) => option.value))
       .not.toContain('p3');
-    expect(screen.getByRole('status')).toHaveTextContent('No providers have a tariff for this date');
+    expect(screen.getByText('No providers have a tariff for this date.')).toHaveAttribute('role', 'status');
     expect(screen.getByLabelText(/^plan\s*\*?$/i)).toBeDisabled();
   });
 
@@ -2739,7 +3075,8 @@ describe('SessionForm', () => {
       target: { value: getLogicalTariffKey({ provider_id: 'p1', name: 'P1 Home' }) },
     });
     fireEvent.change(screen.getByLabelText(/kwh billed/i), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText(/kwh added/i), { target: { value: '-1' } });
+    openMoreDetails();
+    fireEvent.change(screen.getByRole('textbox', { name: 'kWh Added' }), { target: { value: '-1' } });
 
     // Act
     fireEvent.click(screen.getByRole('button', { name: /save session/i }));
