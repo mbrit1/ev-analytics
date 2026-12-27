@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { useAuth } from '../features/auth'
 import { useSyncStatus } from '../features/offline-sync'
-import { parseTariffLocation, tariffEditHref } from './tariffNavigation'
 
 vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
@@ -230,22 +229,4 @@ describe('app-owned tariff navigation', () => {
     // Assert: Forward restores the marked Analytics destination without a new click.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Analytics' })).toBeInTheDocument())
   })
-
-  it.each([
-    ['the default editor', { kind: 'default' }, '#tariffs/edit/provider%2F1%3A%3Alidl'],
-    ['upcoming prices', { kind: 'upcoming', versionId: 'version/2' }, '#tariffs/edit/provider%2F1%3A%3Alidl/scheduled/version%2F2'],
-    ['new prices', { kind: 'new' }, '#tariffs/edit/provider%2F1%3A%3Alidl/new'],
-  ] as const)('round-trips the location of %s', (_label, target, href) => {
-    // Act and Assert: Identifiers that need encoding survive both ways.
-    expect(tariffEditHref('provider/1::lidl', target)).toBe(href)
-    expect(parseTariffLocation(href)).toEqual({ kind: 'edit', logicalTariffKey: 'provider/1::lidl', target })
-  })
-
-  it.each(['key/scheduled', 'key/scheduled/', 'key/scheduled/id/extra', 'key/other/id', 'key/other', 'key/new/', 'key/new/id', '/new'])(
-    'rejects the malformed editor location %s',
-    (suffix) => {
-      // Act and Assert: Only the exact suffixes are recognized.
-      expect(parseTariffLocation(`#tariffs/edit/${suffix}`)).toEqual({ kind: 'malformed' })
-    },
-  )
 })

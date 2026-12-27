@@ -25,13 +25,14 @@ import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
 import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 
-type TariffFormState =
+/** Form displayed in place of the tariff list. */
+export type TariffFormState =
   | { mode: 'closed' }
   | { mode: 'create' }
   | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget };
 
-type TariffRestoreRequest =
-  { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
+/** List position and optional focus destination after returning from a form. */
+export type TariffRestoreRequest = { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
 
 type TariffSurface =
   | { kind: 'none' }

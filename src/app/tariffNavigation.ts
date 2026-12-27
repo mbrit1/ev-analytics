@@ -1,15 +1,15 @@
 import type { NavigationTab } from '../shared/ui/Navigation/types';
-import type { TariffEditTarget } from '../features/charging-plans';
+import type { TariffEditTarget, TariffFormState, TariffRestoreRequest } from '../features/charging-plans';
 
 /** Parsed browser location for the app-owned Tariffs namespace. */
-export type TariffLocation =
+type TariffLocation =
   | { kind: 'unknown' }
   | { kind: 'list' }
   | { kind: 'edit'; logicalTariffKey: string; target: TariffEditTarget }
   | { kind: 'malformed' };
 
 /** Namespaced state stored on browser history entries owned by Tariffs. */
-export interface TariffHistoryMarker {
+interface TariffHistoryMarker {
   tab: NavigationTab;
   entryId: string;
   tariffListScrollY?: number;
@@ -30,7 +30,7 @@ function parseEditTarget(segments: readonly string[]): TariffEditTarget | undefi
 }
 
 /** Parses a Tariffs hash without claiming unrelated browser locations. */
-export function parseTariffLocation(hash: string): TariffLocation {
+function parseTariffLocation(hash: string): TariffLocation {
   if (hash === '#tariffs') return { kind: 'list' };
   const prefix = '#tariffs/edit/';
   if (!hash.startsWith(prefix)) return { kind: 'unknown' };
@@ -59,19 +59,19 @@ export function tariffEditHref(logicalTariffKey: string, target: TariffEditTarge
 }
 
 /** Creates a unique history marker, optionally with Tariffs-specific state. */
-export function newTariffMarker(tab: NavigationTab, overrides: Partial<TariffHistoryMarker> = {}): TariffHistoryMarker {
+function newTariffMarker(tab: NavigationTab, overrides: Partial<TariffHistoryMarker> = {}): TariffHistoryMarker {
   entrySequence += 1;
   return { tab, entryId: `tariff-${entrySequence}`, ...overrides };
 }
 
 /** Preserves foreign history state while replacing the app-owned marker. */
-export function withTariffHistoryMarker(state: unknown, marker: TariffHistoryMarker): Record<string, unknown> {
+function withTariffHistoryMarker(state: unknown, marker: TariffHistoryMarker): Record<string, unknown> {
   const base = state != null && typeof state === 'object' ? state as Record<string, unknown> : {};
   return { ...base, evAnalytics: marker };
 }
 
 /** Reads a structurally valid app-owned marker from arbitrary history state. */
-export function readTariffHistoryMarker(state: unknown): TariffHistoryMarker | null {
+function readTariffHistoryMarker(state: unknown): TariffHistoryMarker | null {
   if (state == null || typeof state !== 'object') return null;
   const marker = (state as { evAnalytics?: unknown }).evAnalytics;
   if (marker == null || typeof marker !== 'object') return null;
@@ -83,9 +83,201 @@ export function readTariffHistoryMarker(state: unknown): TariffHistoryMarker | n
 }
 
 /** Removes only the app-owned marker while retaining unrelated history state. */
-export function withoutTariffHistoryMarker(state: unknown): Record<string, unknown> {
+function withoutTariffHistoryMarker(state: unknown): Record<string, unknown> {
   const base = state != null && typeof state === 'object' ? state as Record<string, unknown> : {};
   return Object.fromEntries(
     Object.entries(base).filter(([key]) => key !== 'evAnalytics'),
   );
+}
+
+interface Snapshot {
+  activeTab: NavigationTab
+  form: TariffFormState
+  restoreRequest: TariffRestoreRequest | null
+}
+
+function replace(marker: TariffHistoryMarker, url = window.location.href) {
+  history.replaceState(withTariffHistoryMarker(history.state, marker), '', url)
+}
+
+function push(marker: TariffHistoryMarker, url: string) {
+  history.pushState(withTariffHistoryMarker(history.state, marker), '', url)
+}
+
+function hashlessUrl() {
+  return location.pathname + location.search
+}
+
+/** Owns tab history and the Tariffs form for one mounted application shell. */
+export function createTariffLocation() {
+  let snapshot: Snapshot = { activeTab: 'sessions', form: { mode: 'closed' }, restoreRequest: null }
+  let principal: string | null | undefined
+  let listId: string | null = null
+  let focusKey: string | null = null
+  let scrollY = 0
+  let listVisible = false
+  let captureScroll = false
+  const listeners = new Set<() => void>()
+
+  function show(activeTab: NavigationTab, form: TariffFormState = { mode: 'closed' }, restoreRequest: Snapshot['restoreRequest'] = null) {
+    if (activeTab !== snapshot.activeTab || form.mode !== snapshot.form.mode) {
+      captureScroll = activeTab === 'tariffs' && form.mode === 'closed' && location.hash === '#tariffs'
+    }
+    snapshot = { activeTab, form, restoreRequest }
+    listeners.forEach(listener => listener())
+  }
+
+  function applyLocation() {
+    const address = parseTariffLocation(location.hash)
+    const marker = readTariffHistoryMarker(history.state)
+    if (address.kind === 'malformed') {
+      const list = newTariffMarker('tariffs', { tariffListScrollY: 0 })
+      replace(list, '#tariffs')
+      focusKey = null
+      listId = list.entryId
+      show('tariffs')
+      return
+    }
+    if (address.kind === 'edit') {
+      if (marker?.tab !== 'tariffs') {
+        replace(newTariffMarker('tariffs', { tariffListPredecessorId: null, tariffListScrollY: 0 }))
+        listId = null
+      } else {
+        if (listVisible && marker.tariffListScrollY !== scrollY) {
+          replace({ ...marker, tariffListScrollY: scrollY })
+        }
+        if (marker.tariffListPredecessorId == null) listId = null
+      }
+      listVisible = false
+      focusKey = address.logicalTariffKey
+      show('tariffs', { mode: 'edit', logicalTariffKey: focusKey, target: address.target })
+      return
+    }
+    if (address.kind === 'list') {
+      const list = marker?.tab === 'tariffs' && marker.tariffListPredecessorId == null
+        ? marker : newTariffMarker('tariffs', { tariffListScrollY: 0 })
+      if (list !== marker) replace(list)
+      scrollY = list.tariffListScrollY ?? 0
+      listId = list.entryId
+      listVisible = true
+      show('tariffs', { mode: 'closed' }, focusKey == null ? null : { type: 'position', scrollY, focusTariffKey: focusKey })
+      return
+    }
+    focusKey = null
+    listId = null
+    listVisible = false
+    show(location.hash === '' ? marker?.tab ?? 'sessions' : 'sessions')
+  }
+
+  function persistScroll() {
+    if (!captureScroll) return
+    const marker = readTariffHistoryMarker(history.state)
+    if (marker?.tab !== 'tariffs' || marker.tariffListScrollY === window.scrollY) return
+    scrollY = window.scrollY
+    replace({ ...marker, tariffListScrollY: scrollY })
+  }
+
+  function subscribe(listener: () => void) {
+    listeners.add(listener)
+    window.addEventListener('popstate', applyLocation)
+    window.addEventListener('scroll', persistScroll)
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size) return
+      window.removeEventListener('popstate', applyLocation)
+      window.removeEventListener('scroll', persistScroll)
+    }
+  }
+
+  function principalChanged(user: string | null) {
+    if (principal === user) return
+    if (principal) {
+      history.replaceState(withoutTariffHistoryMarker(history.state), '', user ? location.href : hashlessUrl())
+      focusKey = null
+      listId = null
+      listVisible = false
+      scrollY = 0
+    }
+    principal = user
+    applyLocation()
+  }
+
+  function selectTab(tab: NavigationTab) {
+    if (tab === snapshot.activeTab) return
+    const marker = newTariffMarker(tab, { tariffListScrollY: tab === 'tariffs' ? 0 : undefined })
+    push(marker, tab === 'tariffs' ? '#tariffs' : hashlessUrl())
+    listId = tab === 'tariffs' ? marker.entryId : null
+    if (tab !== 'tariffs') {
+      focusKey = null
+      listVisible = false
+    }
+    show(tab)
+  }
+
+  function openCreate() {
+    scrollY = window.scrollY
+    show('tariffs', { mode: 'create' })
+  }
+
+  function openEditor(logicalTariffKey: string) {
+    scrollY = window.scrollY
+    const marker = readTariffHistoryMarker(history.state)
+    const list = marker?.tab === 'tariffs' ? marker : newTariffMarker('tariffs')
+    replace({ ...list, tariffListScrollY: scrollY }, '#tariffs')
+    push(newTariffMarker('tariffs', {
+      tariffListPredecessorId: list.entryId,
+      tariffListScrollY: scrollY,
+    }), tariffEditHref(logicalTariffKey))
+    focusKey = logicalTariffKey
+    listId = list.entryId
+    listVisible = false
+    show('tariffs', { mode: 'edit', logicalTariffKey, target: { kind: 'default' } })
+  }
+
+  function switchPrices(logicalTariffKey: string, target: TariffEditTarget) {
+    history.replaceState(history.state, '', tariffEditHref(logicalTariffKey, target))
+    show('tariffs', { mode: 'edit', logicalTariffKey, target })
+  }
+
+  function replaceWithList() {
+    const list = newTariffMarker('tariffs', { tariffListPredecessorId: null })
+    replace(list, '#tariffs')
+    listId = list.entryId
+  }
+
+  function close(intent?: 'create-cancel') {
+    const focusTariffKey = snapshot.form.mode === 'edit' ? snapshot.form.logicalTariffKey : null
+    const marker = readTariffHistoryMarker(history.state)
+    if (marker?.tariffListPredecessorId != null && marker.tariffListPredecessorId === listId) {
+      history.back()
+    } else {
+      replaceWithList()
+    }
+    show('tariffs', { mode: 'closed' }, {
+      type: 'position', scrollY, focusTariffKey,
+      ...(intent === 'create-cancel' ? { focusAction: 'add-tariff' } : {}),
+    })
+  }
+
+  function saved(logicalTariffKey: string | null) {
+    replaceWithList()
+    focusKey = logicalTariffKey
+    show('tariffs', { mode: 'closed' }, focusKey == null
+      ? { type: 'position', scrollY: 0, focusAction: 'add-tariff' }
+      : { type: 'position', scrollY, focusTariffKey: focusKey })
+  }
+
+  function restored() {
+    show(snapshot.activeTab, snapshot.form)
+  }
+
+  function signedOut() {
+    focusKey = null
+    show(snapshot.activeTab)
+  }
+
+  return {
+    subscribe, getSnapshot: () => snapshot,
+    principalChanged, selectTab, openCreate, openEditor, switchPrices, close, saved, restored, signedOut,
+  }
 }

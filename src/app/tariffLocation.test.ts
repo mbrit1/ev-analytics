@@ -1,0 +1,69 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTariffLocation, tariffEditHref } from './tariffNavigation'
+
+let controller: ReturnType<typeof createTariffLocation>
+let unsubscribe: () => void
+
+function start(hash = '#tariffs') {
+  history.replaceState({ host: true }, '', '/app?q=1' + hash)
+  controller.principalChanged('driver')
+}
+
+function traverse(action: () => void) {
+  return new Promise<void>(resolve => {
+    window.addEventListener('popstate', () => resolve(), { once: true })
+    action()
+  })
+}
+
+/** Exercises the app's public location snapshot and actual browser history entries. */
+describe('Tariffs location', () => {
+  beforeEach(() => {
+    controller = createTariffLocation()
+    unsubscribe = controller.subscribe(() => {})
+  })
+
+  afterEach(() => {
+    unsubscribe()
+    vi.unstubAllGlobals()
+  })
+
+  it('returns from switched prices to the exact list entry in one step', async () => {
+    // Arrange
+    start()
+    const list = history.state
+    controller.openEditor('one/two')
+    const editor = history.state
+
+    // Act
+    controller.switchPrices('one/two', { kind: 'new' })
+
+    // Assert
+    expect(location.hash).toBe('#tariffs/edit/one%2Ftwo/new')
+    expect(history.state).toEqual(editor)
+    expect(editor.evAnalytics.tariffListPredecessorId).toBe(list.evAnalytics.entryId)
+    await traverse(controller.close)
+    expect(history.state).toEqual(list)
+    expect(controller.getSnapshot().restoreRequest?.focusTariffKey).toBe('one/two')
+  })
+
+  it.each([
+    ['the default editor', { kind: 'default' }, '#tariffs/edit/provider%2F1%3A%3Alidl'],
+    ['upcoming prices', { kind: 'upcoming', versionId: 'version/2' }, '#tariffs/edit/provider%2F1%3A%3Alidl/scheduled/version%2F2'],
+    ['new prices', { kind: 'new' }, '#tariffs/edit/provider%2F1%3A%3Alidl/new'],
+  ] as const)('round-trips the location of %s', (_label, target, href) => {
+    // Act and Assert: Identifiers that need encoding survive both ways.
+    expect(tariffEditHref('provider/1::lidl', target)).toBe(href)
+    start(href)
+    expect(controller.getSnapshot().form).toEqual({ mode: 'edit', logicalTariffKey: 'provider/1::lidl', target })
+  })
+
+  it.each(['key/scheduled', 'key/scheduled/', 'key/scheduled/id/extra', 'key/other/id', 'key/other', 'key/new/', 'key/new/id', '/new'])(
+    'rejects the malformed editor location %s',
+    (suffix) => {
+      // Act and Assert: Only the exact suffixes are recognized.
+      start(`#tariffs/edit/${suffix}`)
+      expect(location.hash).toBe('#tariffs')
+    },
+  )
+})
