@@ -703,29 +703,30 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       sessionDate
     ).find(tariff => tariff.key === getLogicalTariffKey(rememberedVersion));
     const applicableVersion = rememberedTariff?.currentVersion;
-    const rememberedMode = session.pricing_context ?? 'standard';
-    const hasRememberedRate = applicableVersion
-      && hasPlanPriceForMode(applicableVersion, rememberedMode, session.charging_type);
 
     resetRefusedSave();
     clearErrors(['provider_id', 'logical_tariff_key']);
     hasUserChangedProviderRef.current = true;
     setValue('provider_id', session.provider_id, { shouldDirty: true });
 
-    if (rememberedTariff && applicableVersion) {
-      setValue('logical_tariff_key', rememberedTariff.key, { shouldDirty: true });
-      if (hasRememberedRate) {
-        setValue('charging_type', session.charging_type, { shouldDirty: true });
-        setValue('pricing_mode', rememberedMode, { shouldDirty: true });
-      }
-    } else if (selectedProviderId !== session.provider_id || !effectivePlan) {
+    if (!rememberedTariff || !applicableVersion) {
       setValue('logical_tariff_key', '', { shouldDirty: true });
+      setPricingFeedback({ kind: 'recent', fallback: 'tariff' });
+      return;
     }
 
-    setPricingFeedback({
-      kind: 'recent',
-      fallback: applicableVersion ? (hasRememberedRate ? null : 'rate') : 'tariff',
-    });
+    const rememberedRate = parseChargingRateValue(
+      toChargingRateValue(session.charging_type, session.pricing_context ?? 'standard')
+    );
+    const hasRememberedRate = rememberedRate.getPrice(applicableVersion) != null;
+    const rate = hasRememberedRate ? rememberedRate : chargingRateOptions.find(option => option.getPrice(applicableVersion) != null);
+
+    setValue('logical_tariff_key', rememberedTariff.key, { shouldDirty: true });
+    if (rate) {
+      setValue('charging_type', rate.chargingType, { shouldDirty: true });
+      setValue('pricing_mode', rate.pricingMode, { shouldDirty: true });
+    }
+    setPricingFeedback({ kind: 'recent', fallback: hasRememberedRate ? null : 'rate' });
   };
 
   // Tariff data can close a gap that the form saw itself. If the form had a version when the
@@ -831,6 +832,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     isSubmitting,
     logicalTariffsForProvider,
     refusedSave,
+    selectedLogicalTariffKey,
     selectedPricingSource,
     selectedProviderId,
     historicalLogicalTariffKey,

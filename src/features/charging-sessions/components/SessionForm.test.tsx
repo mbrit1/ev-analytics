@@ -454,6 +454,36 @@ describe('SessionForm', () => {
       fireEvent.change(plan, { target: { value: getLogicalTariffKey(replacement) } });
       expect(plan).toHaveValue(getLogicalTariffKey(replacement));
       expect(status).toBeEmptyDOMElement();
+
+      fireEvent.click(shortcut);
+      expect(plan).toHaveValue('');
+      expect(status).toHaveTextContent('Choose a plan for ChargePoint.');
+    } finally {
+      cleanup();
+      await db.sessions.delete(recent.id);
+    }
+  });
+
+  it('still selects a sole plan through the existing fallback when the remembered tariff was deleted', async () => {
+    // Arrange: today the provider has one selectable tariff, and history refers to a deleted one.
+    const replacement = buildPlanFixture({ id: 'sole-fallback', name: 'P1 Flex' });
+    setChargingPlansMock([replacement]);
+    const recent = buildSessionFixture({ id: 'recent-deleted-tariff', tariff_plan_id: 'deleted-tariff' });
+    await db.sessions.add(recent);
+
+    try {
+      render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const shortcut = await screen.findByRole('button', { name: 'ChargePoint' });
+
+      // Act: use the shortcut on a form where the sole plan is already selected.
+      fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'p1' } });
+      fireEvent.click(shortcut);
+
+      // Assert: the provider-only fallback reselects the sole available plan.
+      expect(screen.getByRole('combobox', { name: 'Plan' })).toHaveValue(getLogicalTariffKey(replacement));
+      expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(
+        /last tariff does not apply.*Selected ChargePoint, P1 Flex/,
+      );
     } finally {
       cleanup();
       await db.sessions.delete(recent.id);
@@ -478,11 +508,17 @@ describe('SessionForm', () => {
       render(<SessionForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
 
       // Act and assert: a missing remembered rate uses the priced default, including zero.
-      fireEvent.click(await screen.findByRole('button', { name: 'ChargePoint' }));
+      const shortcut = await screen.findByRole('button', { name: 'ChargePoint' });
+      fireEvent.click(shortcut);
       expect(screen.getByRole('radio', { name: /domestic ac/i })).toBeChecked();
       expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(/last charging rate.*0,00/);
 
-      fireEvent.click(screen.getByRole('radio', { name: /domestic dc/i }));
+      const domesticDc = screen.getByRole('radio', { name: /domestic dc/i });
+      fireEvent.click(domesticDc);
+      fireEvent.click(shortcut);
+      expect(screen.getByRole('radio', { name: /domestic ac/i })).toBeChecked();
+
+      fireEvent.click(domesticDc);
       pickDate(/^date/i, '2026-08-09');
       expect(screen.getByRole('radio', { name: /domestic dc/i })).toBeChecked();
       expect(screen.getByRole('status', { name: 'Pricing selection' })).toHaveTextContent(/Pricing for this date.*Domestic DC.*0,60/);
