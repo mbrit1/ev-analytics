@@ -1,8 +1,9 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { useForm, Controller, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Save, X, FileText } from 'lucide-react';
+import { ChevronDown, Save, X } from 'lucide-react';
 import {
   buildLogicalTariffs,
   getLogicalTariffKey,
@@ -22,9 +23,22 @@ import {
 import { DatePicker, Slab } from '../../../shared/ui';
 import { ThinInput } from '../../../shared/ui';
 import { TactileMatrix } from '../../../shared/ui';
-import { formatCurrency } from '../../../shared/lib/utils';
 import { MAX_SESSION_CENTS, parseOptionalFee } from '../model/parseOptionalFee';
 import { AdHocIdentityFields } from './AdHocIdentityFields';
+import { useSessions } from '../hooks/useSessions';
+import { getSessionOdometerGuidance } from '../model/sessionOdometerGuidance';
+import {
+  buildChargingRateOptions,
+  findFirstPricedRate,
+  parseChargingRateValue,
+  toChargingRateValue,
+  type ChargingRate,
+} from '../model/chargingRates';
+import { describePricingFeedback, type PricingFeedback } from '../model/pricingFeedback';
+import { getRecentProviders, type PlanSession } from '../model/recentProviders';
+
+// Let the existing rate and pricing choices stack when the labels need more room.
+const SESSION_MATRIX_REFLOW = '@container @max-[11rem]:[&>.grid]:grid-cols-1';
 
 const NO_TARIFF_VERSION_MESSAGE = 'No tariff version applies on the selected date';
 /** Tells a refused save from a missing plan, which is an error on the same field. */
@@ -160,59 +174,6 @@ type LegacySessionInitialValues = Partial<ChargingSession> & {
   pricing_context?: ChargingSession['pricing_context'];
 };
 
-type ChargingRateValue = 'AC_standard' | 'DC_standard' | 'AC_roaming' | 'DC_roaming';
-
-const chargingRateOptions: Array<{
-  label: string;
-  value: ChargingRateValue;
-  chargingType: SessionFormValues['charging_type'];
-  pricingMode: SessionFormValues['pricing_mode'];
-  getPrice: (plan: ChargingPlan) => number | null | undefined;
-}> = [
-  { label: 'Domestic AC', value: 'AC_standard', chargingType: 'AC', pricingMode: 'standard', getPrice: (plan) => plan.ac_price_per_kwh },
-  { label: 'Roaming AC', value: 'AC_roaming', chargingType: 'AC', pricingMode: 'roaming', getPrice: (plan) => plan.roaming_ac_price_per_kwh },
-  { label: 'Domestic DC', value: 'DC_standard', chargingType: 'DC', pricingMode: 'standard', getPrice: (plan) => plan.dc_price_per_kwh },
-  { label: 'Roaming DC', value: 'DC_roaming', chargingType: 'DC', pricingMode: 'roaming', getPrice: (plan) => plan.roaming_dc_price_per_kwh },
-];
-
-function toChargingRateValue(
-  chargingType: SessionFormValues['charging_type'],
-  pricingMode: SessionFormValues['pricing_mode']
-): ChargingRateValue {
-  return `${chargingType}_${pricingMode}` as ChargingRateValue;
-}
-
-function parseChargingRateValue(value: string): typeof chargingRateOptions[number] {
-  const option = chargingRateOptions.find((candidate) => candidate.value === value);
-  if (!option) {
-    return chargingRateOptions[0];
-  }
-  return option;
-}
-
-function buildChargingRateOptions(plan?: ChargingPlan): Array<{
-  label: string;
-  secondaryLabel: string;
-  value: ChargingRateValue;
-}> {
-  if (!plan) {
-    return [];
-  }
-
-  return chargingRateOptions.flatMap((option) => {
-    const price = option.getPrice(plan);
-    if (price == null) {
-      return [];
-    }
-
-    return [{
-      label: option.label,
-      secondaryLabel: `${formatCurrency(price)}/kWh`,
-      value: option.value,
-    }];
-  });
-}
-
 /** Today's calendar day where the user is, used to prefill a new session. */
 function formatLocalToday(): string {
   const date = new Date();
@@ -332,22 +293,6 @@ function buildTariffPriceSnapshot(
   };
 }
 
-function hasPlanPriceForMode(
-  plan: ChargingPlan,
-  pricingMode: SessionFormValues['pricing_mode'],
-  chargingType: SessionFormValues['charging_type']
-): boolean {
-  if (pricingMode === 'roaming') {
-    return chargingType === 'AC'
-      ? plan.roaming_ac_price_per_kwh != null
-      : plan.roaming_dc_price_per_kwh != null;
-  }
-
-  return chargingType === 'AC'
-    ? plan.ac_price_per_kwh != null
-    : plan.dc_price_per_kwh != null;
-}
-
 interface SessionFormProps {
   /** Persists the prepared session as a new session or as an edit. */
   onSubmit: (request: SaveSessionRequest) => Promise<void>;
@@ -370,6 +315,19 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const { user, loading: isAuthLoading, ownerSignal } = useAuth();
   const { planVersions, isLoading: arePlansLoading } = useChargingPlans();
   const { providers, isLoading: areProvidersLoading } = useProviders();
+  const { sessions, error: sessionHistoryError } = useSessions();
+  const [pricingFeedback, setPricingFeedback] = React.useState<PricingFeedback | null>(null);
+  const [committedOdometer, setCommittedOdometer] = React.useState(initialValues?.odometer_km?.toString() ?? '');
+  const [detailsOpen, setDetailsOpen] = React.useState(
+    () => initialValues?.kwh_added != null || Boolean(initialValues?.notes),
+  );
+  // The value and date whose first save was held back to show their warning.
+  const [heldOdometerSave, setHeldOdometerSave] = React.useState<{ value: string; date: string } | null>(null);
+  const detailsId = React.useId();
+  const detailsLabelId = `${detailsId}-label`;
+  const detailsDescriptionId = `${detailsId}-description`;
+  const previousReadingId = React.useId();
+  const odometerWarningId = React.useId();
   const ownerId = user?.id ?? null;
   const previousOwnerIdRef = React.useRef(ownerId ?? initialValues?.user_id ?? null);
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
@@ -448,6 +406,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const selectedChargingType = useWatch({ control, name: 'charging_type' });
   const selectedPricingMode = useWatch({ control, name: 'pricing_mode' });
   const selectedSessionDate = useWatch({ control, name: 'session_timestamp' });
+  const odometerInput = useWatch({ control, name: 'odometer_km' });
   const isEditMode = Boolean(initialValues?.id);
   const existingSession = isEditMode ? initialValues as ChargingSession : undefined;
   React.useLayoutEffect(() => {
@@ -465,6 +424,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
 
     if (previousOwnerIdRef.current !== ownerId) {
       previousOwnerIdRef.current = ownerId;
+      setPricingFeedback(null);
       setValue('provider_id', '', { shouldDirty: true });
       setValue('logical_tariff_key', '', { shouldDirty: true });
       clearErrors('logical_tariff_key');
@@ -478,13 +438,34 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const isChargingPlanPricing = selectedPricingSource === 'plan';
   const isPlanEligibilityLoading = areProvidersLoading || arePlansLoading;
   const resolvedSelectedSessionDate = selectedSessionDate || formatLocalToday();
-  const sessionDate = parseUtcDateInput(resolvedSelectedSessionDate);
+  const sessionDate = React.useMemo(() => parseUtcDateInput(resolvedSelectedSessionDate), [resolvedSelectedSessionDate]);
+  const mayShowHistory = !isAuthLoading && ownerId !== null && (!existingSession || existingSession.user_id === ownerId);
+  const odometerForGuidance = odometerInput === committedOdometer ? committedOdometer : '';
+  const editId = existingSession?.id;
+  const odometerGuidance = React.useMemo(
+    () => mayShowHistory ? getSessionOdometerGuidance(sessions, sessionDate, odometerForGuidance, editId) : {},
+    [mayShowHistory, sessions, sessionDate, odometerForGuidance, editId],
+  );
+  const odometerWarnings = odometerGuidance.warnings;
+  const odometerDescribedBy = [
+    odometerGuidance.previous ? previousReadingId : undefined,
+    odometerWarnings ? odometerWarningId : undefined,
+  ].filter(Boolean).join(' ') || undefined;
+  const odometerRegistration = register('odometer_km');
+  const isOdometerSaveHeld = heldOdometerSave !== null
+    && heldOdometerSave.value === odometerInput
+    && heldOdometerSave.date === resolvedSelectedSessionDate;
   const eligibleProviders = React.useMemo(() => ownerProviders.filter((provider) => (
     buildLogicalTariffs(
       ownerPlanVersions.filter((plan) => plan.provider_id === provider.id),
       sessionDate
     ).some((logicalTariff) => Boolean(logicalTariff.currentVersion))
   )), [ownerPlanVersions, ownerProviders, sessionDate]);
+  const recentProviders = React.useMemo(() => {
+    if (isEditMode || !isChargingPlanPricing || isPlanEligibilityLoading || isAuthLoading) return [];
+
+    return getRecentProviders(sessions, eligibleProviders);
+  }, [eligibleProviders, isAuthLoading, isChargingPlanPricing, isEditMode, isPlanEligibilityLoading, sessions]);
   const currentPlanEligibilityRef = React.useRef<{
     ownerId: string | null;
     providerId: string;
@@ -579,6 +560,19 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     () => buildChargingRateOptions(effectivePlan ?? undefined),
     [effectivePlan]
   );
+  const selectedProviderName = eligibleProviders.find(provider => provider.id === selectedProviderId)?.name;
+  const appliedRate = planRateOptions.find(option => option.value === selectedChargingRate) ?? planRateOptions[0];
+  const appliedPricing = effectivePlan && appliedRate && selectedProviderName
+    ? `${selectedProviderName}, ${effectivePlan.name}, ${appliedRate.label}, ${appliedRate.secondaryLabel}.`
+    : '';
+  const pricingMessage = pricingFeedback && !isPlanEligibilityLoading
+    ? describePricingFeedback(pricingFeedback, {
+      providerName: selectedProviderName,
+      planId: effectivePlan?.id,
+      appliedPricing,
+      noEligibleProvider,
+    })
+    : '';
   const logicalTariffGapMessage = (
     isChargingPlanPricing
     && Boolean(selectedLogicalTariffKey)
@@ -613,10 +607,50 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
   };
 
-  /** Drops a refusal once the user changes what the available tariffs depend on. */
-  const resetRefusedSave = () => {
-    setRefusedSave(null);
-    clearRefusalMessage();
+  /**
+   * Every control that changes pricing reports here, so no announcement outlives its input.
+   * A refusal is dropped when the available tariffs change, hidden when only the choice does.
+   */
+  const changePricingInput = (refusal: 'drop' | 'hide' | 'keep', feedback: PricingFeedback | null = null) => {
+    setPricingFeedback(feedback);
+    if (refusal === 'drop') setRefusedSave(null);
+    if (refusal !== 'keep') clearRefusalMessage();
+  };
+
+  const applyRate = React.useCallback((rate: ChargingRate) => {
+    setValue('charging_type', rate.chargingType, { shouldDirty: true });
+    setValue('pricing_mode', rate.pricingMode, { shouldDirty: true });
+  }, [setValue]);
+
+  const selectRecentProvider = (session: PlanSession) => {
+    const rememberedVersion = ownerPlanVersions.find(plan =>
+      plan.id === session.tariff_plan_id && plan.provider_id === session.provider_id && !plan.deleted_at
+    );
+    const rememberedTariff = rememberedVersion && buildLogicalTariffs(
+      ownerPlanVersions.filter(plan => plan.provider_id === session.provider_id),
+      sessionDate
+    ).find(tariff => tariff.key === getLogicalTariffKey(rememberedVersion));
+    const applicableVersion = rememberedTariff?.currentVersion;
+
+    clearErrors(['provider_id', 'logical_tariff_key']);
+    hasUserChangedProviderRef.current = true;
+    setValue('provider_id', session.provider_id, { shouldDirty: true });
+
+    if (!rememberedTariff || !applicableVersion) {
+      setValue('logical_tariff_key', '', { shouldDirty: true });
+      changePricingInput('drop', { kind: 'recent', fallback: 'tariff' });
+      return;
+    }
+
+    const rememberedRate = parseChargingRateValue(
+      toChargingRateValue(session.charging_type, session.pricing_context ?? 'standard')
+    );
+    const hasRememberedRate = rememberedRate.getPrice(applicableVersion) != null;
+    const rate = hasRememberedRate ? rememberedRate : findFirstPricedRate(applicableVersion);
+
+    setValue('logical_tariff_key', rememberedTariff.key, { shouldDirty: true });
+    if (rate) applyRate(rate);
+    changePricingInput('drop', { kind: 'recent', fallback: hasRememberedRate ? null : 'rate' });
   };
 
   // Tariff data can close a gap that the form saw itself. If the form had a version when the
@@ -722,6 +756,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     isSubmitting,
     logicalTariffsForProvider,
     refusedSave,
+    selectedLogicalTariffKey,
     selectedPricingSource,
     selectedProviderId,
     historicalLogicalTariffKey,
@@ -767,7 +802,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     setValue,
   ]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (selectedPricingSource !== 'plan') {
       return;
     }
@@ -776,28 +811,16 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
-    const currentChargingType = getValues('charging_type');
-    const currentPricingMode = getValues('pricing_mode');
-    const currentOption = parseChargingRateValue(toChargingRateValue(currentChargingType, currentPricingMode));
-    if (hasPlanPriceForMode(effectivePlan, currentOption.pricingMode, currentOption.chargingType)) {
+    const currentOption = parseChargingRateValue(
+      toChargingRateValue(getValues('charging_type'), getValues('pricing_mode'))
+    );
+    if (currentOption.getPrice(effectivePlan) != null) {
       return;
     }
 
-    const nextOption = chargingRateOptions.find((option) => (
-      hasPlanPriceForMode(effectivePlan, option.pricingMode, option.chargingType)
-    ));
-
-    if (!nextOption) {
-      return;
-    }
-
-    if (nextOption.chargingType !== currentChargingType) {
-      setValue('charging_type', nextOption.chargingType, { shouldDirty: true });
-    }
-    if (nextOption.pricingMode !== currentPricingMode) {
-      setValue('pricing_mode', nextOption.pricingMode, { shouldDirty: true });
-    }
-  }, [effectivePlan, getValues, selectedPricingSource, setValue]);
+    const nextRate = findFirstPricedRate(effectivePlan);
+    if (nextRate) applyRate(nextRate);
+  }, [applyRate, effectivePlan, getValues, selectedPricingSource]);
 
   React.useLayoutEffect(() => {
     const heading = headingRef.current;
@@ -809,12 +832,12 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     heading.focus({ preventScroll: true });
   }, []);
 
-  // Native focus scrolling can leave the fee and its label behind the sticky header.
+  // Native focus scrolling can leave a newly revealed field or fee behind the header.
   React.useEffect(() => {
     if (!submitCount) return;
     const field = document.activeElement;
     if (field instanceof HTMLInputElement
-      && (field.name === 'ad_hoc_session_fee' || field.name === 'ad_hoc_other_fees')
+      && (field.name === 'ad_hoc_session_fee' || field.name === 'ad_hoc_other_fees' || field.name === 'kwh_added')
       && field.getAttribute('aria-invalid') === 'true'
     ) {
       field.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -1071,14 +1094,49 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
   };
 
+  /**
+   * Holds a save once when its odometer warning was not on screen yet, as after pressing
+   * Enter or tapping Save straight from the field. Saving again keeps the value.
+   */
+  const holdForUnseenWarning = (values: z.output<typeof sessionSchema>, shownWarnings: string) => {
+    const value = values.odometer_km ?? '';
+    const warnings = mayShowHistory
+      ? getSessionOdometerGuidance(sessions, parseUtcDateInput(values.session_timestamp), value, editId).warnings
+      : undefined;
+    if (!warnings || warnings.join() === shownWarnings) return false;
+
+    // Render the warning before focus moves to the field that it describes.
+    flushSync(() => {
+      setCommittedOdometer(value);
+      setHeldOdometerSave({ value, date: values.session_timestamp });
+    });
+    setFocus('odometer_km');
+    document.activeElement?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return true;
+  };
+
   const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const signal = ownerSignal ?? authGenerationRef.current?.signal;
-    if (signal) void handleSubmit((values) => handleFormSubmit(values, signal))(event);
+    if (!signal) return;
+    // Read now: validation is asynchronous and can render in between.
+    const shownWarnings = odometerWarnings?.join() ?? '';
+
+    void handleSubmit(
+      async values => {
+        if (!holdForUnseenWarning(values, shownWarnings)) await handleFormSubmit(values, signal);
+      },
+      invalid => {
+        if (invalid.kwh_added && !detailsOpen) {
+          // Reveal the input before the form library focuses the first invalid field.
+          flushSync(() => setDetailsOpen(true));
+        }
+      },
+    )(event);
   };
 
   return (
-    <Slab>
+    <Slab padding="none" className="p-[clamp(16px,5vw,32px)]">
       <div className="flex items-center justify-between mb-8">
         <div className="flex flex-col">
           <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-primary">
@@ -1115,7 +1173,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 value={field.value}
                 onChange={(value) => {
                   if (value === field.value) return;
-                  resetRefusedSave();
+                  changePricingInput('drop', !isEditMode && isChargingPlanPricing && selectedProviderName ? {
+                    kind: 'date',
+                    providerName: selectedProviderName,
+                    previousPlanId: effectivePlan?.id,
+                  } : null);
                   field.onChange(value);
                 }}
                 required
@@ -1144,10 +1206,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               render={({ field }) => (
                 <TactileMatrix
                   label="Pricing Source"
+                  className={SESSION_MATRIX_REFLOW}
                   value={field.value}
                   onChange={(value) => {
                     if (value === field.value) return;
-                    resetRefusedSave();
+                    changePricingInput('drop');
                     field.onChange(value);
                   }}
                   options={[
@@ -1163,6 +1226,25 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {selectedPricingSource === 'plan' ? (
             <>
+              {recentProviders.length > 0 && (
+                <div role="group" aria-labelledby="session-recent-providers" className="-mb-4 min-w-0 lg:col-span-2">
+                  <p id="session-recent-providers" className="mb-2 text-sm font-medium uppercase tracking-wide text-slab-secondary">
+                    Recent providers
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {recentProviders.map(({ provider, session }) => (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        onClick={() => selectRecentProvider(session)}
+                        className="min-h-[44px] min-w-[44px] basis-[max(8em,calc(50%-0.25rem))] grow rounded-xl border border-slab-border bg-secondary/10 px-3 py-2 text-start text-sm font-medium text-primary [overflow-wrap:anywhere] active:bg-secondary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:grow-0 lg:basis-[9em]"
+                      >
+                        {provider.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {/* Provider */}
               <div className="flex flex-col">
                 <label htmlFor="provider_id" className="text-[13px] font-medium text-secondary uppercase tracking-wider mb-1">
@@ -1171,7 +1253,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 {isPlanEligibilityLoading && (
                   <p role="status" className="mb-1 text-sm text-secondary">Loading providers and tariffs…</p>
                 )}
-                {noEligibleProvider && (
+                {noEligibleProvider && pricingFeedback?.kind !== 'date' && (
                   <p role="status" className="mb-1 text-sm text-secondary">No providers have a tariff for this date.</p>
                 )}
                 <Controller
@@ -1184,7 +1266,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanEligibilityLoading}
                       onChange={(event) => {
                         hasUserChangedProviderRef.current = true;
-                        resetRefusedSave();
+                        changePricingInput('drop');
                         field.onChange(event);
                       }}
                       required
@@ -1233,15 +1315,15 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanSelectDisabled}
                       onChange={(event) => {
                         hasUserChangedLogicalSelectionRef.current = true;
-                        clearRefusalMessage();
+                        changePricingInput('hide');
                         field.onChange(event);
                       }}
                       required={isChargingPlanPricing}
                       aria-required={isChargingPlanPricing ? 'true' : 'false'}
                       aria-invalid={errors.logical_tariff_key ? 'true' : 'false'}
                       aria-describedby={planDescribedBy}
-                      className={`w-full px-0 py-2 border-b border-secondary/20 focus:border-accent outline-none bg-transparent text-xl font-medium min-h-[44px] transition-colors disabled:text-secondary/55 disabled:cursor-not-allowed ${
-                        selectedLogicalTariffKey ? 'text-primary' : 'text-primary/70'
+                      className={`w-full px-0 py-2 border-b border-secondary/20 focus:border-accent outline-none bg-transparent text-xl font-medium min-h-[44px] transition-colors disabled:cursor-not-allowed ${
+                        selectedLogicalTariffKey ? 'text-primary' : 'text-primary/70 disabled:text-slab-secondary'
                       }`}
                     >
                       <option
@@ -1282,15 +1364,24 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               {planRateOptions.length > 0 && (
                 <TactileMatrix
                   label="Charging Rate"
-                  className="lg:col-span-2"
+                  className={`lg:col-span-2 ${SESSION_MATRIX_REFLOW}`}
                   value={selectedChargingRate}
                   onChange={(value) => {
-                    const nextRate = parseChargingRateValue(value);
-                    setValue('charging_type', nextRate.chargingType, { shouldDirty: true });
-                    setValue('pricing_mode', nextRate.pricingMode, { shouldDirty: true });
+                    changePricingInput('keep');
+                    applyRate(parseChargingRateValue(value));
                   }}
                   options={planRateOptions}
                 />
+              )}
+              {!isEditMode && (
+                <p
+                  role="status"
+                  aria-label="Pricing selection"
+                  aria-atomic="true"
+                  className={pricingMessage ? '-mt-4 text-sm text-slab-secondary [overflow-wrap:anywhere] lg:col-span-2' : 'sr-only'}
+                >
+                  {pricingMessage}
+                </p>
               )}
             </>
           ) : (
@@ -1306,7 +1397,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 render={({ field }) => (
                   <TactileMatrix
                     label="Charging Type"
-                    className="lg:col-span-2"
+                    className={`lg:col-span-2 ${SESSION_MATRIX_REFLOW}`}
                     value={field.value}
                     onChange={field.onChange}
                     required
@@ -1379,31 +1470,49 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
             type="text"
             inputMode="decimal"
             placeholder="0,00"
+            className="min-h-[44px]"
             {...register('kwh_billed')}
             error={errors.kwh_billed?.message}
           />
 
-          {/* kWh Added */}
-          <ThinInput
-            label="kWh Added"
-            unit="kWh"
-            type="text"
-            inputMode="decimal"
-            placeholder="0,00"
-            {...register('kwh_added')}
-            error={errors.kwh_added?.message}
-          />
-
-          {/* Odometer */}
-          <ThinInput
-            label="Odometer"
-            unit="km"
-            type="text"
-            inputMode="numeric"
-            placeholder="0"
-            {...register('odometer_km')}
-            error={errors.odometer_km?.message}
-          />
+          <div className="min-w-0">
+            <ThinInput
+              label="Odometer"
+              unit="km"
+              type="text"
+              inputMode="numeric"
+              className="min-h-[44px]"
+              {...odometerRegistration}
+              onKeyDown={event => {
+                // A held Enter key must not confirm a warning as soon as it appears.
+                if (event.key === 'Enter' && event.repeat) event.preventDefault();
+              }}
+              onBlur={event => {
+                setCommittedOdometer(event.currentTarget.value);
+                void odometerRegistration.onBlur(event);
+              }}
+              aria-describedby={odometerDescribedBy}
+              error={errors.odometer_km?.message}
+            />
+            {odometerGuidance.previous && (
+              <p id={previousReadingId} className="mt-1.5 text-sm text-slab-secondary">
+                Previous reading: {odometerGuidance.previous}
+              </p>
+            )}
+            {mayShowHistory && sessionHistoryError !== null && (
+              <p className="mt-1.5 text-sm text-slab-secondary">Session history is unavailable.</p>
+            )}
+            <p
+              id={odometerWarningId}
+              role="status"
+              aria-label="Odometer warning"
+              aria-atomic="true"
+              className={odometerWarnings ? 'mt-1.5 text-sm text-(--feedback-warning-foreground)' : 'sr-only'}
+            >
+              {odometerWarnings?.map(warning => <span key={warning} className="block">{warning} </span>)}
+              {odometerWarnings && isOdometerSaveHeld && <span className="block">Not saved yet. Save again to keep this value.</span>}
+            </p>
+          </div>
 
           {/* Start SoC */}
           <ThinInput
@@ -1412,6 +1521,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
             type="text"
             inputMode="numeric"
             placeholder="20"
+            className="min-h-[44px]"
             {...register('start_soc_percentage')}
             error={errors.start_soc_percentage?.message}
           />
@@ -1423,30 +1533,67 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
             type="text"
             inputMode="numeric"
             placeholder="80"
+            className="min-h-[44px]"
             {...register('end_soc_percentage')}
             error={errors.end_soc_percentage?.message}
           />
         </div>
 
-        {/* Notes */}
-        <div className="flex flex-col">
-          <label htmlFor="notes" className="text-[13px] font-medium text-secondary uppercase tracking-wider mb-1 flex items-center">
-            <FileText className="w-4 h-4 mr-1 text-secondary/40" />
-            Notes
-          </label>
-          <textarea
-            id="notes"
-            {...register('notes')}
-            rows={2}
-            className="w-full px-0 py-2 border-b border-secondary/20 focus:border-accent outline-none bg-transparent text-lg transition-colors resize-none"
-            placeholder="Optional notes..."
-          />
+        <div className="min-w-0">
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            aria-labelledby={detailsLabelId}
+            aria-describedby={detailsDescriptionId}
+            onClick={() => setDetailsOpen(open => !open)}
+            className="flex min-h-[44px] w-full items-center justify-between gap-[12px] rounded-xl border border-slab-border bg-secondary/10 px-[12px] py-2 text-start active:bg-secondary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <span id={detailsLabelId} className="block font-medium text-primary">More details</span>
+              <span id={detailsDescriptionId} className="block text-sm text-slab-secondary">kWh Added and Notes</span>
+            </span>
+            <ChevronDown aria-hidden="true" className={`size-[20px] shrink-0 text-slab-secondary ${detailsOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          <div id={detailsId} hidden={!detailsOpen} className="mt-6 space-y-6">
+            <ThinInput
+              label="kWh Added"
+              unit="kWh"
+              type="text"
+              inputMode="decimal"
+              placeholder="0,00"
+              className="min-h-[44px]"
+              {...register('kwh_added')}
+              error={errors.kwh_added?.message}
+            />
+            <div className="flex flex-col">
+              <label htmlFor="notes" className="mb-1 text-[13px] font-medium uppercase tracking-wider text-secondary">
+                Notes
+              </label>
+              <textarea
+                id="notes"
+                {...register('notes')}
+                rows={2}
+                className="min-h-[44px] w-full resize-none border-b border-secondary/20 bg-transparent px-0 py-2 text-lg outline-none focus:border-accent"
+                placeholder="Optional notes..."
+              />
+            </div>
+          </div>
         </div>
 
         <div className="pt-6 flex flex-col sm:flex-row gap-4">
           <button
             type="submit"
             disabled={isSubmitting || isAuthLoading || (isChargingPlanPricing && isPlanEligibilityLoading)}
+            onMouseDown={event => {
+              // Leaving the odometer here would show its warning and move this button mid-tap.
+              if (document.activeElement?.getAttribute('name') === 'odometer_km') event.preventDefault();
+            }}
+            onClick={event => {
+              // The second tap of a double tap has not seen the warning yet.
+              if (isOdometerSaveHeld && event.detail > 1) event.preventDefault();
+            }}
             className="flex-1 flex items-center justify-center py-4 px-6 bg-accent text-white font-bold rounded-xl hover:opacity-90 transition-all disabled:opacity-50 min-h-[56px] shadow-lg shadow-accent/20"
           >
             {isSubmitting ? (

@@ -243,6 +243,36 @@ the row and name the provider and the reason beside the other data warnings, so
 that a reason for a member of Others is visible without opening it. List the fee
 amounts in the information text, not in the rows.
 
+### Charging session entry
+
+Issue #408 keeps the native Provider and Plan fields visible on the Sessions
+form. New Charging Plan sessions show up to four Recent providers buttons
+directly above Provider when local history and the selected date support them.
+Use secondary buttons with a 44px minimum target and visible keyboard focus.
+Wrap long provider names and move the buttons onto fewer columns when their
+labels need more room. Keep focus on the activating control and announce the
+applied tariff, priced rate, or choice still needed after applying a shortcut or
+changing the date.
+
+Keep kWh Billed, Odometer, Start SoC, and End SoC in the main field order. Place a
+previous reading and any polite, non-blocking warning directly below Odometer.
+Use the slab secondary foreground for history and the warning foreground for
+advice, with the comparison reading and date in the warning text. Show order and
+distance warnings together, one line each, and name a reading only once. When a save
+would store a value whose warning has not been shown yet, hold that save once:
+keep the form open, focus Odometer, and say that saving again keeps the value.
+The next save stores it. This one-time hold is part of the Sessions local
+exception.
+
+More details is a full-width inline disclosure before Save Session. Its label
+identifies kWh Added and Notes. Start closed for empty drafts and open when
+either field already has a value. Keep drafts when the section closes. Reveal
+a hidden invalid field before normal validation focus and scroll it clear of
+the header and mobile dock. Check the shortcuts and disclosure in both themes
+at 200% text and preserve 44px targets for the affected inputs. Session entry
+is a local exception that caps slab padding as text grows and stacks the
+pricing matrices when their own width falls below 11rem.
+
 ### Lifetime Overall Price on mobile
 
 Issue #310 is an Analytics-local exception. In bottom-dock mode, a ready
