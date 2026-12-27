@@ -50,8 +50,7 @@ type TariffFormState =
   | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget }
 
 type TariffRestoreRequest =
-  | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
-  | { type: 'tariff'; tariffKey: string }
+  { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
 
 type TariffModalState = {
   isOpen: boolean;

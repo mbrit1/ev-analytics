@@ -202,7 +202,6 @@ const renderTariffList = (
     onCloseForm={props.onCloseForm ?? vi.fn()}
     onSaveComplete={props.onSaveComplete ?? vi.fn()}
     onRestorationComplete={props.onRestorationComplete ?? vi.fn()}
-    onFormOpenChange={props.onFormOpenChange}
     recoveryExclusion={props.recoveryExclusion}
     onModalStateChange={props.onModalStateChange}
   />,
@@ -224,7 +223,6 @@ const tariffListElement = (
     onCloseForm={props.onCloseForm ?? vi.fn()}
     onSaveComplete={props.onSaveComplete ?? vi.fn()}
     onRestorationComplete={props.onRestorationComplete ?? vi.fn()}
-    onFormOpenChange={props.onFormOpenChange}
     recoveryExclusion={props.recoveryExclusion}
     onModalStateChange={props.onModalStateChange}
   />
@@ -1288,7 +1286,7 @@ describe('TariffList', () => {
       upcomingVisibility: { kind: 'none' },
     });
     const { rerender } = render(tariffListElement({
-      restorationRequest: { type: 'tariff', tariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 
@@ -1296,7 +1294,7 @@ describe('TariffList', () => {
     expect(onRestorationComplete).not.toHaveBeenCalled();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [restoredTariff] }));
     rerender(tariffListElement({
-      restorationRequest: { type: 'tariff', tariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 

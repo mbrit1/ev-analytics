@@ -31,8 +31,7 @@ type TariffFormState =
   | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget };
 
 type TariffRestoreRequest =
-  | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
-  | { type: 'tariff'; tariffKey: string };
+  { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
 
 type TariffSurface =
   | { kind: 'none' }
@@ -81,7 +80,6 @@ interface TariffListProps {
   /** Receives the saved tariff, or null when it was deleted and has no card to return to. */
   onSaveComplete: (logicalTariffKey: string | null) => void;
   onRestorationComplete: () => void;
-  onFormOpenChange?: (isOpen: boolean) => void;
   recoveryExclusion?: boolean;
   onModalStateChange?: (state: { isOpen: boolean; isPending: boolean }) => void;
 }
@@ -251,7 +249,6 @@ export function TariffList({
   onCloseForm,
   onSaveComplete,
   onRestorationComplete,
-  onFormOpenChange,
   recoveryExclusion = false,
   onModalStateChange,
 }: TariffListProps) {
@@ -418,10 +415,6 @@ export function TariffList({
   };
 
   useEffect(() => {
-    onFormOpenChange?.(isShellOwnedFormVisible);
-  }, [isShellOwnedFormVisible, onFormOpenChange]);
-
-  useEffect(() => {
     onModalStateChange?.({
       isOpen: isTariffActionOverlayOpen || isTariffConfirmationOpen,
       isPending: isTariffModalPending,
@@ -448,56 +441,44 @@ export function TariffList({
     const removedVersionId = removedVersionIdRef.current;
     if (logicalTariffs.some(({ versions }) => versions.some(({ id }) => id === removedVersionId))) return;
 
-    if (restorationRequest.type === 'position') {
-      window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
-      const focusKey = restorationRequest.focusTariffKey;
-      if (restorationRequest.focusAction === 'add-tariff') {
-        const restoreTask = window.setTimeout(() => {
-          const liveAction = addTariffActionRef.current;
-          if (liveAction?.isConnected && !liveAction.disabled) {
-            liveAction.focus({ preventScroll: true });
-          } else {
-            tariffListFallbackRef.current?.focus({ preventScroll: true });
-          }
-          onRestorationComplete();
-        }, 0);
-        return () => window.clearTimeout(restoreTask);
-      }
-      if (!focusKey) {
-        onRestorationComplete();
-        return;
-      }
-      // Only a removal retires a tariff here. One that was added again still looks retired until the list reloads.
-      if (removedVersionId != null && logicalTariffsByKey.get(focusKey)?.lifecycle.kind === 'retired') {
-        const heading = retiredHeadingElementsRef.current[focusKey];
-        if (!heading) {
-          setIsRetiredTariffsOpen(true);
-          return;
+    window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
+    const focusKey = restorationRequest.focusTariffKey;
+    if (restorationRequest.focusAction === 'add-tariff') {
+      const restoreTask = window.setTimeout(() => {
+        const liveAction = addTariffActionRef.current;
+        if (liveAction?.isConnected && !liveAction.disabled) {
+          liveAction.focus({ preventScroll: true });
+        } else {
+          tariffListFallbackRef.current?.focus({ preventScroll: true });
         }
-        heading.focus({ preventScroll: true });
-        heading.scrollIntoView?.({ block: 'center' });
-        removedVersionIdRef.current = null;
-        onRestorationComplete();
-        return;
-      }
-      const editButton = editButtonElementsRef.current[focusKey];
-      if (!editButton) return;
-      removedVersionIdRef.current = null;
-      window.setTimeout(() => {
-        editButtonElementsRef.current[focusKey]?.focus();
         onRestorationComplete();
       }, 0);
+      return () => window.clearTimeout(restoreTask);
+    }
+    if (!focusKey) {
+      onRestorationComplete();
       return;
     }
-
-    if (restorationRequest.type === 'tariff') {
-      const editButton = editButtonElementsRef.current[restorationRequest.tariffKey];
-      if (!editButton) return;
-      window.setTimeout(() => {
-        editButtonElementsRef.current[restorationRequest.tariffKey]?.focus();
-        onRestorationComplete();
-      }, 0);
+    // Only a removal retires a tariff here. One that was added again still looks retired until the list reloads.
+    if (removedVersionId != null && logicalTariffsByKey.get(focusKey)?.lifecycle.kind === 'retired') {
+      const heading = retiredHeadingElementsRef.current[focusKey];
+      if (!heading) {
+        setIsRetiredTariffsOpen(true);
+        return;
+      }
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView?.({ block: 'center' });
+      removedVersionIdRef.current = null;
+      onRestorationComplete();
+      return;
     }
+    const editButton = editButtonElementsRef.current[focusKey];
+    if (!editButton) return;
+    removedVersionIdRef.current = null;
+    window.setTimeout(() => {
+      editButtonElementsRef.current[focusKey]?.focus();
+      onRestorationComplete();
+    }, 0);
   }, [isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
 
   const handleCreateSubmit = async (submission: TariffFormSubmit) => {

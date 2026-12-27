@@ -21,17 +21,15 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
     onCloseForm,
     onSaveComplete,
     onRestorationComplete,
-    onFormOpenChange,
   }: {
     tariffFormState: { mode: 'closed' } | { mode: 'create' } | { mode: 'edit'; logicalTariffKey: string };
-    restorationRequest?: { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' } | { type: 'tariff'; tariffKey: string };
+    restorationRequest?: { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
     onCreateTariff: () => void;
     onEditTariff: (logicalTariffKey: string, event: React.MouseEvent<HTMLAnchorElement>) => void;
     onSwitchTariffPrices: (logicalTariffKey: string, target: TariffEditTarget) => void;
     onCloseForm: (intent?: 'create-cancel') => void;
     onSaveComplete: (logicalTariffKey: string | null) => void;
     onRestorationComplete: () => void;
-    onFormOpenChange?: (isOpen: boolean) => void;
   }) => {
     const [currentTariffKey, setCurrentTariffKey] = React.useState('provider-1::lidl');
     const [focusTariffKey, setFocusTariffKey] = React.useState<string | null>(null);
@@ -42,17 +40,12 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
         return;
       }
 
-      if (restorationRequest.type === 'position') {
-        window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
-        setFocusTariffKey(restorationRequest.focusTariffKey ?? null);
-        if (restorationRequest.focusAction === 'add-tariff') {
-          document.querySelector<HTMLButtonElement>('button[aria-label="Add Tariff"]')?.focus({ preventScroll: true });
-        } else {
-          mainAnchorRef.current?.focus();
-        }
+      window.scrollTo({ top: restorationRequest.scrollY, behavior: 'auto' });
+      setFocusTariffKey(restorationRequest.focusTariffKey ?? null);
+      if (restorationRequest.focusAction === 'add-tariff') {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Add Tariff"]')?.focus({ preventScroll: true });
       } else {
-        setCurrentTariffKey(restorationRequest.tariffKey);
-        setFocusTariffKey(restorationRequest.tariffKey);
+        mainAnchorRef.current?.focus();
       }
 
       onRestorationComplete();
@@ -114,9 +107,6 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
           </section>
         ) : null}
         <div data-testid="form-open-state">{String(tariffFormState.mode !== 'closed')}</div>
-        <button type="button" onClick={() => onFormOpenChange?.(tariffFormState.mode !== 'closed')}>
-          Emit Form State
-        </button>
       </div>
     );
   },
