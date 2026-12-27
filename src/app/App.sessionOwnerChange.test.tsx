@@ -73,22 +73,22 @@ describe('App session state across account changes', () => {
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   });
 
-  function emitAuth(event: string, userId: string | null) {
+  function emitAuth(userId: string | null, event = userId ? 'SIGNED_IN' : 'SIGNED_OUT') {
     auth.onAuthStateChange.mock.calls[0][0](event, userId ? authSession(userId) : null);
   }
 
-  const accountChanges = {
-    'sign-out and sign-in': () => {
-      act(() => emitAuth('SIGNED_OUT', null));
-      expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
-      act(() => emitAuth('SIGNED_IN', 'user-2'));
-    },
-    'direct account change': () => {
-      act(() => emitAuth('SIGNED_IN', 'user-2'));
-    },
-  };
-  type AccountChange = keyof typeof accountChanges;
-  const changes = Object.keys(accountChanges) as AccountChange[];
+  /** Accounts that become active one after another, each in its own update. */
+  const accountChanges = [
+    { change: 'sign-out and sign-in', accounts: [null, 'user-2'] },
+    { change: 'direct account change', accounts: ['user-2'] },
+  ];
+
+  function changeAccount(accounts: (string | null)[]) {
+    for (const account of accounts) {
+      act(() => emitAuth(account));
+      if (account === null) expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    }
+  }
 
   async function openForm(mode: 'create' | 'edit') {
     const user = userEvent.setup();
@@ -104,14 +104,14 @@ describe('App session state across account changes', () => {
     return user;
   }
 
-  it.each(changes.flatMap((change) => (['create', 'edit'] as const).map((mode) => ({ change, mode }))))(
+  it.each(accountChanges.flatMap((entry) => (['create', 'edit'] as const).map((mode) => ({ ...entry, mode }))))(
     'does not show the $mode form of the previous account after $change',
-    async ({ change, mode }) => {
+    async ({ accounts, mode }) => {
       // Arrange
       await openForm(mode);
 
       // Act
-      accountChanges[change]();
+      changeAccount(accounts);
 
       // Assert
       expect(screen.queryByDisplayValue(FIRST_USER_NOTE)).not.toBeInTheDocument();
@@ -127,14 +127,14 @@ describe('App session state across account changes', () => {
     fireEvent.change(notes, { target: { value: 'Unsaved draft' } });
 
     // Act
-    act(() => emitAuth('TOKEN_REFRESHED', 'user-1'));
+    act(() => emitAuth('user-1', 'TOKEN_REFRESHED'));
 
     // Assert
     expect(screen.getByLabelText(/notes/i)).toBe(notes);
     expect(notes).toHaveValue('Unsaved draft');
   });
 
-  it.each(changes)('does not restore scroll position or focus from the previous account after %s', async (change) => {
+  it.each(accountChanges)('does not restore scroll position or focus from the previous account after $change', async ({ accounts }) => {
     // Arrange: the form closes in the same update that ends the account.
     vi.stubGlobal('scrollY', 480);
     await openForm('create');
@@ -143,10 +143,9 @@ describe('App session state across account changes', () => {
     // Act
     act(() => {
       screen.getByRole('button', { name: 'Close new session form' }).click();
-      if (change === 'direct account change') emitAuth('SIGNED_IN', 'user-2');
-      else emitAuth('SIGNED_OUT', null);
+      emitAuth(accounts[0]);
     });
-    act(() => emitAuth('SIGNED_IN', 'user-2'));
+    changeAccount(accounts.slice(1));
     await db.sessions.add({ ...firstUserSession, id: 'session-2', user_id: 'user-2', provider_name_snapshot: 'Second Provider' });
     await screen.findByRole('button', { name: /^edit session second provider/i });
 
@@ -155,21 +154,43 @@ describe('App session state across account changes', () => {
     expect(screen.getByRole('button', { name: 'Add Session' })).not.toHaveFocus();
   });
 
-  it('does not close the form of the next account when an earlier save finishes late', async () => {
-    // Arrange: a save can commit just before the account changes and report back afterwards.
+  /** Submits the open form and returns the callback that lets the save report back. */
+  async function submitWithDelayedSave(user: ReturnType<typeof userEvent.setup>) {
     let finishSave!: () => void;
     vi.mocked(saveSession).mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
-    const user = await openForm('edit');
     await user.click(screen.getByRole('button', { name: 'Save Session' }));
     await waitFor(() => expect(saveSession).toHaveBeenCalledTimes(1));
-    accountChanges['sign-out and sign-in']();
-    const addSession = screen.queryByRole('button', { name: 'Add Session' });
-    if (addSession) await user.click(addSession);
+    return () => act(async () => finishSave());
+  }
+
+  it('does not close the form of the next account when an earlier save finishes late', async () => {
+    // Arrange: a save can commit just before the account changes and report back afterwards.
+    const user = await openForm('edit');
+    const finishSave = await submitWithDelayedSave(user);
+    changeAccount([null, 'user-2']);
+    await user.click(screen.getByRole('button', { name: 'Add Session' }));
 
     // Act
-    await act(async () => finishSave());
+    await finishSave();
 
     // Assert
     expect(screen.getByRole('button', { name: 'Close new session form' })).toBeInTheDocument();
+  });
+
+  it('closes a saved form when the same account signs out and in within one update', async () => {
+    // Arrange: React then never renders the signed-out state, so the user ID does not change.
+    const user = await openForm('edit');
+    const finishSave = await submitWithDelayedSave(user);
+
+    // Act
+    act(() => {
+      emitAuth(null);
+      emitAuth('user-1');
+    });
+    await finishSave();
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Save Session' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Session' })).toBeInTheDocument();
   });
 });

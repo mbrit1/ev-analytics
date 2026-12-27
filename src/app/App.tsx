@@ -66,7 +66,7 @@ type TariffModalState = {
  * the local Dexie-backed feature services.
  */
 function App() {
-  const { user, loading, signOut } = useAuth()
+  const { user, loading, signOut, ownerSignal } = useAuth()
   const syncStatus = useSyncStatus(user?.id)
   const handleRecoveryCommitted = useCallback(() => {
     retryActiveSyncRuntime()
@@ -92,12 +92,13 @@ function App() {
   const isTariffListVisibleRef = useRef(false)
   const tariffListEntryIdRef = useRef<string | null>(null)
   const userId = user?.id
-  const [sessionStateOwnerId, setSessionStateOwnerId] = useState(userId)
+  const [sessionStateOwner, setSessionStateOwner] = useState(ownerSignal)
 
   // App stays mounted behind the login form, so session state must not outlive its account.
+  // The signal also changes if the same account signs out and in before React rerenders.
   // Resetting during render keeps the form from rendering for the next account.
-  if (sessionStateOwnerId !== userId) {
-    setSessionStateOwnerId(userId)
+  if (sessionStateOwner !== ownerSignal) {
+    setSessionStateOwner(ownerSignal)
     setSessionFormState({ mode: 'closed' })
     setHistoryRestoreRequest(null)
   }
@@ -106,7 +107,7 @@ function App() {
   useLayoutEffect(() => {
     shouldRestoreCreateFocusRef.current = false
     historyScrollSnapshotRef.current = 0
-  }, [userId])
+  }, [ownerSignal])
 
   const visibleTariffModalState = activeTab === 'tariffs'
     ? tariffModalState
