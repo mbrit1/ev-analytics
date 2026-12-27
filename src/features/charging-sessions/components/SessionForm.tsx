@@ -23,11 +23,19 @@ import {
 import { DatePicker, Slab } from '../../../shared/ui';
 import { ThinInput } from '../../../shared/ui';
 import { TactileMatrix } from '../../../shared/ui';
-import { formatCurrency } from '../../../shared/lib/utils';
 import { MAX_SESSION_CENTS, parseOptionalFee } from '../model/parseOptionalFee';
 import { AdHocIdentityFields } from './AdHocIdentityFields';
 import { useSessions } from '../hooks/useSessions';
 import { getSessionOdometerGuidance } from '../model/sessionOdometerGuidance';
+import {
+  buildChargingRateOptions,
+  findFirstPricedRate,
+  parseChargingRateValue,
+  toChargingRateValue,
+  type ChargingRate,
+} from '../model/chargingRates';
+import { describePricingFeedback, type PricingFeedback } from '../model/pricingFeedback';
+import { getRecentProviders, type PlanSession } from '../model/recentProviders';
 
 // Let the existing rate and pricing choices stack when the labels need more room.
 const SESSION_MATRIX_REFLOW = '@container @max-[11rem]:[&>.grid]:grid-cols-1';
@@ -166,59 +174,6 @@ type LegacySessionInitialValues = Partial<ChargingSession> & {
   pricing_context?: ChargingSession['pricing_context'];
 };
 
-type ChargingRateValue = 'AC_standard' | 'DC_standard' | 'AC_roaming' | 'DC_roaming';
-
-const chargingRateOptions: Array<{
-  label: string;
-  value: ChargingRateValue;
-  chargingType: SessionFormValues['charging_type'];
-  pricingMode: SessionFormValues['pricing_mode'];
-  getPrice: (plan: ChargingPlan) => number | null | undefined;
-}> = [
-  { label: 'Domestic AC', value: 'AC_standard', chargingType: 'AC', pricingMode: 'standard', getPrice: (plan) => plan.ac_price_per_kwh },
-  { label: 'Roaming AC', value: 'AC_roaming', chargingType: 'AC', pricingMode: 'roaming', getPrice: (plan) => plan.roaming_ac_price_per_kwh },
-  { label: 'Domestic DC', value: 'DC_standard', chargingType: 'DC', pricingMode: 'standard', getPrice: (plan) => plan.dc_price_per_kwh },
-  { label: 'Roaming DC', value: 'DC_roaming', chargingType: 'DC', pricingMode: 'roaming', getPrice: (plan) => plan.roaming_dc_price_per_kwh },
-];
-
-function toChargingRateValue(
-  chargingType: SessionFormValues['charging_type'],
-  pricingMode: SessionFormValues['pricing_mode']
-): ChargingRateValue {
-  return `${chargingType}_${pricingMode}` as ChargingRateValue;
-}
-
-function parseChargingRateValue(value: string): typeof chargingRateOptions[number] {
-  const option = chargingRateOptions.find((candidate) => candidate.value === value);
-  if (!option) {
-    return chargingRateOptions[0];
-  }
-  return option;
-}
-
-function buildChargingRateOptions(plan?: ChargingPlan): Array<{
-  label: string;
-  secondaryLabel: string;
-  value: ChargingRateValue;
-}> {
-  if (!plan) {
-    return [];
-  }
-
-  return chargingRateOptions.flatMap((option) => {
-    const price = option.getPrice(plan);
-    if (price == null) {
-      return [];
-    }
-
-    return [{
-      label: option.label,
-      secondaryLabel: `${formatCurrency(price)}/kWh`,
-      value: option.value,
-    }];
-  });
-}
-
 /** Today's calendar day where the user is, used to prefill a new session. */
 function formatLocalToday(): string {
   const date = new Date();
@@ -337,26 +292,6 @@ function buildTariffPriceSnapshot(
     sessionFee: plan.session_fee
   };
 }
-
-function hasPlanPriceForMode(
-  plan: ChargingPlan,
-  pricingMode: SessionFormValues['pricing_mode'],
-  chargingType: SessionFormValues['charging_type']
-): boolean {
-  if (pricingMode === 'roaming') {
-    return chargingType === 'AC'
-      ? plan.roaming_ac_price_per_kwh != null
-      : plan.roaming_dc_price_per_kwh != null;
-  }
-
-  return chargingType === 'AC'
-    ? plan.ac_price_per_kwh != null
-    : plan.dc_price_per_kwh != null;
-}
-
-type PricingFeedback =
-  | { kind: 'recent'; fallback: 'tariff' | 'rate' | null }
-  | { kind: 'date'; providerName: string; previousPlanId: string | undefined };
 
 interface SessionFormProps {
   /** Persists the prepared session as a new session or as an edit. */
@@ -523,18 +458,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const recentProviders = React.useMemo(() => {
     if (isEditMode || !isChargingPlanPricing || isPlanEligibilityLoading || isAuthLoading) return [];
 
-    const available = new Map(eligibleProviders.map(provider => [provider.id, provider]));
-    const recent = [];
-    for (const session of sessions) {
-      if (session.session_mode !== 'plan') continue;
-      const provider = available.get(session.provider_id);
-      if (!provider) continue;
-
-      recent.push({ provider, session });
-      if (recent.length === 4) break;
-      available.delete(provider.id);
-    }
-    return recent;
+    return getRecentProviders(sessions, eligibleProviders);
   }, [eligibleProviders, isAuthLoading, isChargingPlanPricing, isEditMode, isPlanEligibilityLoading, sessions]);
   const currentPlanEligibilityRef = React.useRef<{
     ownerId: string | null;
@@ -635,25 +559,14 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const appliedPricing = effectivePlan && appliedRate && selectedProviderName
     ? `${selectedProviderName}, ${effectivePlan.name}, ${appliedRate.label}, ${appliedRate.secondaryLabel}.`
     : '';
-  let pricingMessage = '';
-  if (pricingFeedback && !isPlanEligibilityLoading) {
-    if (pricingFeedback.kind === 'recent') {
-      const prefix = pricingFeedback.fallback === 'tariff'
-        ? 'The last tariff does not apply on this date. '
-        : pricingFeedback.fallback === 'rate' ? 'The last charging rate has no price for this tariff. ' : '';
-      pricingMessage = prefix + (appliedPricing
-        ? `Selected ${appliedPricing}`
-        : selectedProviderName ? `Choose a plan for ${selectedProviderName}.` : '');
-    } else if (!selectedProviderName) {
-      pricingMessage = noEligibleProvider
-        ? 'No providers have a tariff for this date.'
-        : `${pricingFeedback.providerName} has no tariff for this date. Choose a provider.`;
-    } else if (!effectivePlan) {
-      pricingMessage = `Choose a plan for ${selectedProviderName} that applies on this date.`;
-    } else if (effectivePlan.id !== pricingFeedback.previousPlanId && appliedPricing) {
-      pricingMessage = `Pricing for this date: ${appliedPricing}`;
-    }
-  }
+  const pricingMessage = pricingFeedback && !isPlanEligibilityLoading
+    ? describePricingFeedback(pricingFeedback, {
+      providerName: selectedProviderName,
+      planId: effectivePlan?.id,
+      appliedPricing,
+      noEligibleProvider,
+    })
+    : '';
   const logicalTariffGapMessage = (
     isChargingPlanPricing
     && Boolean(selectedLogicalTariffKey)
@@ -688,13 +601,22 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
   };
 
-  /** Drops a refusal once the user changes what the available tariffs depend on. */
-  const resetRefusedSave = () => {
-    setRefusedSave(null);
-    clearRefusalMessage();
+  /**
+   * Every control that changes pricing reports here, so no announcement outlives its input.
+   * A refusal is dropped when the available tariffs change, hidden when only the choice does.
+   */
+  const changePricingInput = (refusal: 'drop' | 'hide' | 'keep', feedback: PricingFeedback | null = null) => {
+    setPricingFeedback(feedback);
+    if (refusal === 'drop') setRefusedSave(null);
+    if (refusal !== 'keep') clearRefusalMessage();
   };
 
-  const selectRecentProvider = (session: Extract<ChargingSession, { session_mode: 'plan' }>) => {
+  const applyRate = React.useCallback((rate: ChargingRate) => {
+    setValue('charging_type', rate.chargingType, { shouldDirty: true });
+    setValue('pricing_mode', rate.pricingMode, { shouldDirty: true });
+  }, [setValue]);
+
+  const selectRecentProvider = (session: PlanSession) => {
     const rememberedVersion = ownerPlanVersions.find(plan =>
       plan.id === session.tariff_plan_id && plan.provider_id === session.provider_id && !plan.deleted_at
     );
@@ -704,14 +626,13 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     ).find(tariff => tariff.key === getLogicalTariffKey(rememberedVersion));
     const applicableVersion = rememberedTariff?.currentVersion;
 
-    resetRefusedSave();
     clearErrors(['provider_id', 'logical_tariff_key']);
     hasUserChangedProviderRef.current = true;
     setValue('provider_id', session.provider_id, { shouldDirty: true });
 
     if (!rememberedTariff || !applicableVersion) {
       setValue('logical_tariff_key', '', { shouldDirty: true });
-      setPricingFeedback({ kind: 'recent', fallback: 'tariff' });
+      changePricingInput('drop', { kind: 'recent', fallback: 'tariff' });
       return;
     }
 
@@ -719,14 +640,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       toChargingRateValue(session.charging_type, session.pricing_context ?? 'standard')
     );
     const hasRememberedRate = rememberedRate.getPrice(applicableVersion) != null;
-    const rate = hasRememberedRate ? rememberedRate : chargingRateOptions.find(option => option.getPrice(applicableVersion) != null);
+    const rate = hasRememberedRate ? rememberedRate : findFirstPricedRate(applicableVersion);
 
     setValue('logical_tariff_key', rememberedTariff.key, { shouldDirty: true });
-    if (rate) {
-      setValue('charging_type', rate.chargingType, { shouldDirty: true });
-      setValue('pricing_mode', rate.pricingMode, { shouldDirty: true });
-    }
-    setPricingFeedback({ kind: 'recent', fallback: hasRememberedRate ? null : 'rate' });
+    if (rate) applyRate(rate);
+    changePricingInput('drop', { kind: 'recent', fallback: hasRememberedRate ? null : 'rate' });
   };
 
   // Tariff data can close a gap that the form saw itself. If the form had a version when the
@@ -887,28 +805,16 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
-    const currentChargingType = getValues('charging_type');
-    const currentPricingMode = getValues('pricing_mode');
-    const currentOption = parseChargingRateValue(toChargingRateValue(currentChargingType, currentPricingMode));
-    if (hasPlanPriceForMode(effectivePlan, currentOption.pricingMode, currentOption.chargingType)) {
+    const currentOption = parseChargingRateValue(
+      toChargingRateValue(getValues('charging_type'), getValues('pricing_mode'))
+    );
+    if (currentOption.getPrice(effectivePlan) != null) {
       return;
     }
 
-    const nextOption = chargingRateOptions.find((option) => (
-      hasPlanPriceForMode(effectivePlan, option.pricingMode, option.chargingType)
-    ));
-
-    if (!nextOption) {
-      return;
-    }
-
-    if (nextOption.chargingType !== currentChargingType) {
-      setValue('charging_type', nextOption.chargingType, { shouldDirty: true });
-    }
-    if (nextOption.pricingMode !== currentPricingMode) {
-      setValue('pricing_mode', nextOption.pricingMode, { shouldDirty: true });
-    }
-  }, [effectivePlan, getValues, selectedPricingSource, setValue]);
+    const nextRate = findFirstPricedRate(effectivePlan);
+    if (nextRate) applyRate(nextRate);
+  }, [applyRate, effectivePlan, getValues, selectedPricingSource]);
 
   React.useLayoutEffect(() => {
     const heading = headingRef.current;
@@ -1236,8 +1142,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 value={field.value}
                 onChange={(value) => {
                   if (value === field.value) return;
-                  resetRefusedSave();
-                  setPricingFeedback(!isEditMode && isChargingPlanPricing && selectedProviderName ? {
+                  changePricingInput('drop', !isEditMode && isChargingPlanPricing && selectedProviderName ? {
                     kind: 'date',
                     providerName: selectedProviderName,
                     previousPlanId: effectivePlan?.id,
@@ -1274,8 +1179,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                   value={field.value}
                   onChange={(value) => {
                     if (value === field.value) return;
-                    resetRefusedSave();
-                    setPricingFeedback(null);
+                    changePricingInput('drop');
                     field.onChange(value);
                   }}
                   options={[
@@ -1331,8 +1235,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanEligibilityLoading}
                       onChange={(event) => {
                         hasUserChangedProviderRef.current = true;
-                        resetRefusedSave();
-                        setPricingFeedback(null);
+                        changePricingInput('drop');
                         field.onChange(event);
                       }}
                       required
@@ -1381,8 +1284,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanSelectDisabled}
                       onChange={(event) => {
                         hasUserChangedLogicalSelectionRef.current = true;
-                        clearRefusalMessage();
-                        setPricingFeedback(null);
+                        changePricingInput('hide');
                         field.onChange(event);
                       }}
                       required={isChargingPlanPricing}
@@ -1434,10 +1336,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                   className={`lg:col-span-2 ${SESSION_MATRIX_REFLOW}`}
                   value={selectedChargingRate}
                   onChange={(value) => {
-                    setPricingFeedback(null);
-                    const nextRate = parseChargingRateValue(value);
-                    setValue('charging_type', nextRate.chargingType, { shouldDirty: true });
-                    setValue('pricing_mode', nextRate.pricingMode, { shouldDirty: true });
+                    changePricingInput('keep');
+                    applyRate(parseChargingRateValue(value));
                   }}
                   options={planRateOptions}
                 />
