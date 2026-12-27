@@ -127,13 +127,20 @@ export function createTariffLocation() {
     listeners.forEach(listener => listener())
   }
 
+  function reset() {
+    focusKey = null
+    listId = null
+    listVisible = false
+    scrollY = 0
+  }
+
   function applyLocation() {
     const address = parseTariffLocation(location.hash)
     const marker = readTariffHistoryMarker(history.state)
     if (address.kind === 'malformed') {
       const list = newTariffMarker('tariffs', { tariffListScrollY: 0 })
       replace(list, '#tariffs')
-      focusKey = null
+      reset()
       listId = list.entryId
       show('tariffs')
       return
@@ -163,9 +170,7 @@ export function createTariffLocation() {
       show('tariffs', { mode: 'closed' }, focusKey == null ? null : { type: 'position', scrollY, focusTariffKey: focusKey })
       return
     }
-    focusKey = null
-    listId = null
-    listVisible = false
+    reset()
     show(location.hash === '' ? marker?.tab ?? 'sessions' : 'sessions')
   }
 
@@ -193,10 +198,7 @@ export function createTariffLocation() {
     if (principal === user) return
     if (principal) {
       history.replaceState(withoutTariffHistoryMarker(history.state), '', user ? location.href : hashlessUrl())
-      focusKey = null
-      listId = null
-      listVisible = false
-      scrollY = 0
+      reset()
     }
     principal = user
     applyLocation()
@@ -206,11 +208,8 @@ export function createTariffLocation() {
     if (tab === snapshot.activeTab) return
     const marker = newTariffMarker(tab, { tariffListScrollY: tab === 'tariffs' ? 0 : undefined })
     push(marker, tab === 'tariffs' ? '#tariffs' : hashlessUrl())
-    listId = tab === 'tariffs' ? marker.entryId : null
-    if (tab !== 'tariffs') {
-      focusKey = null
-      listVisible = false
-    }
+    reset()
+    if (tab === 'tariffs') listId = marker.entryId
     show(tab)
   }
 
@@ -267,17 +266,12 @@ export function createTariffLocation() {
       : { type: 'position', scrollY, focusTariffKey: focusKey })
   }
 
-  function restored() {
-    show(snapshot.activeTab, snapshot.form)
-  }
-
-  function signedOut() {
-    focusKey = null
-    show(snapshot.activeTab)
+  function restored(request: Snapshot['restoreRequest']) {
+    if (request && request === snapshot.restoreRequest) show(snapshot.activeTab, snapshot.form)
   }
 
   return {
     subscribe, getSnapshot: () => snapshot,
-    principalChanged, selectTab, openCreate, openEditor, switchPrices, close, saved, restored, signedOut,
+    principalChanged, selectTab, openCreate, openEditor, switchPrices, close, saved, restored,
   }
 }

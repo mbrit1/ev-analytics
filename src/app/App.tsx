@@ -129,7 +129,7 @@ function App() {
     }
   }
 
-  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open, controller.signedOut)
+  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open)
 
   const handleOpenCreateSession = () => {
     shouldRestoreCreateFocusRef.current = false
@@ -333,7 +333,7 @@ function App() {
                   }}
                   onCloseForm={controller.close}
                   onSaveComplete={controller.saved}
-                  onRestorationComplete={controller.restored}
+                  onRestorationComplete={() => controller.restored(tariffRestoreRequest)}
                   recoveryExclusion={recoveryExclusion}
                   onModalStateChange={setTariffModalState}
                 />

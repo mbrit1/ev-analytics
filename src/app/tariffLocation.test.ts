@@ -66,4 +66,23 @@ describe('Tariffs location', () => {
       expect(location.hash).toBe('#tariffs')
     },
   )
+
+  it('ignores a late acknowledgement of the first Cancel restoration after Back', async () => {
+    // Arrange
+    start()
+    controller.openEditor('one')
+    const back = traverse(controller.close)
+    const first = controller.getSnapshot().restoreRequest
+    await back
+    const current = controller.getSnapshot().restoreRequest
+
+    // Act
+    controller.restored(first)
+
+    // Assert
+    expect(current).toMatchObject({ focusTariffKey: 'one' })
+    expect(controller.getSnapshot().restoreRequest).toBe(current)
+    controller.restored(current)
+    expect(controller.getSnapshot().restoreRequest).toBeNull()
+  })
 })
