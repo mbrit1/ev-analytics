@@ -446,9 +446,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     () => mayShowHistory ? getSessionOdometerGuidance(sessions, sessionDate, odometerForGuidance, editId) : {},
     [mayShowHistory, sessions, sessionDate, odometerForGuidance, editId],
   );
+  const odometerWarnings = odometerGuidance.warnings;
   const odometerDescribedBy = [
     odometerGuidance.previous ? previousReadingId : undefined,
-    odometerGuidance.warning ? odometerWarningId : undefined,
+    odometerWarnings ? odometerWarningId : undefined,
   ].filter(Boolean).join(' ') || undefined;
   const odometerRegistration = register('odometer_km');
   const isOdometerSaveHeld = heldOdometerSave !== null
@@ -1097,12 +1098,12 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
    * Holds a save once when its odometer warning was not on screen yet, as after pressing
    * Enter or tapping Save straight from the field. Saving again keeps the value.
    */
-  const holdForUnseenWarning = (values: z.output<typeof sessionSchema>, shownWarning: string | undefined) => {
+  const holdForUnseenWarning = (values: z.output<typeof sessionSchema>, shownWarnings: string) => {
     const value = values.odometer_km ?? '';
-    const warning = mayShowHistory
-      ? getSessionOdometerGuidance(sessions, parseUtcDateInput(values.session_timestamp), value, editId).warning
+    const warnings = mayShowHistory
+      ? getSessionOdometerGuidance(sessions, parseUtcDateInput(values.session_timestamp), value, editId).warnings
       : undefined;
-    if (!warning || warning === shownWarning) return false;
+    if (!warnings || warnings.join() === shownWarnings) return false;
 
     // Render the warning before focus moves to the field that it describes.
     flushSync(() => {
@@ -1119,11 +1120,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     const signal = ownerSignal ?? authGenerationRef.current?.signal;
     if (!signal) return;
     // Read now: validation is asynchronous and can render in between.
-    const shownWarning = odometerGuidance.warning;
+    const shownWarnings = odometerWarnings?.join() ?? '';
 
     void handleSubmit(
       async values => {
-        if (!holdForUnseenWarning(values, shownWarning)) await handleFormSubmit(values, signal);
+        if (!holdForUnseenWarning(values, shownWarnings)) await handleFormSubmit(values, signal);
       },
       invalid => {
         if (invalid.kwh_added && !detailsOpen) {
@@ -1506,10 +1507,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               role="status"
               aria-label="Odometer warning"
               aria-atomic="true"
-              className={odometerGuidance.warning ? 'mt-1.5 text-sm text-(--feedback-warning-foreground)' : 'sr-only'}
+              className={odometerWarnings ? 'mt-1.5 text-sm text-(--feedback-warning-foreground)' : 'sr-only'}
             >
-              {odometerGuidance.warning}
-              {odometerGuidance.warning && isOdometerSaveHeld && ' Not saved yet. Save again to keep this value.'}
+              {odometerWarnings?.map(warning => <span key={warning} className="block">{warning} </span>)}
+              {odometerWarnings && isOdometerSaveHeld && <span className="block">Not saved yet. Save again to keep this value.</span>}
             </p>
           </div>
 
