@@ -50,7 +50,7 @@ describe('tariff refresh', () => {
     await db.charging_plans.add(plan);
     await db.sessions.add(receipt);
 
-    // Act: Save without network access, reload, then receive the old tariff.
+    // Act and Assert: Save without network access, reload, then receive the old tariff.
     const save = openEditor();
     await save('AC Price', '0,40');
     expect(supabase.from).not.toHaveBeenCalled();
@@ -63,11 +63,15 @@ describe('tariff refresh', () => {
     }) as unknown as ReturnType<typeof supabase.from>);
     expect((await initialSync({ userId: 'owner' })).charging_plans.status).toBe('ready');
 
-    // Assert: Changing only DC pricing must carry forward the offline AC rate.
+    // Assert: The refresh keeps the queued edit and the editor shows its rate.
     expect(await db.sync_outbox.toArray()).toEqual(pending);
     const saveAgain = openEditor();
     expect(await screen.findByLabelText('AC Price')).toHaveValue('0,40');
+
+    // Act: Change only DC pricing.
     await saveAgain('DC Price', '0,55');
+
+    // Assert: The later edit carries forward the offline AC rate.
     expect(await db.sync_outbox.toArray()).toMatchObject([
       pending[0], { action: 'UPDATE', payload: { ac_price_per_kwh: 40, dc_price_per_kwh: 55 } },
     ]);

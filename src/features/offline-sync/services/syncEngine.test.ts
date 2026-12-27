@@ -3515,7 +3515,7 @@ describe('syncEngine', () => {
         upsert: upload,
       }) as unknown as ReturnType<typeof supabase.from>)
 
-      // Act: A refresh during backoff cannot restore the old rate or erase the retry.
+      // Act and Assert: A refresh during backoff cannot restore the old rate or erase the retry.
       expect((await initialSync()).charging_plans.status).toBe('ready')
       expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 40 })
       await processOutbox()
@@ -3526,7 +3526,7 @@ describe('syncEngine', () => {
       expect(await db.sync_outbox.toArray()).toStrictEqual([first])
       expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 40 })
 
-      // Assert: The retry acknowledges only the first edit. Its response is stale for the second.
+      // Act and Assert: The retry acknowledges only the first edit. Its response is stale for the second.
       vi.setSystemTime(at(60))
       await processOutbox()
       expect(remote.ac_price_per_kwh).toBe(40)
@@ -3540,7 +3540,7 @@ describe('syncEngine', () => {
       expect(upload.mock.calls.map(([plan]) => plan.ac_price_per_kwh)).toEqual([40, 40, 45])
       expect(await db.sync_outbox.count()).toBe(0)
 
-      // A newer server change is eligible after the last acknowledgement.
+      // Act and Assert: A newer server change is eligible after the last acknowledgement.
       remote = { ...remote, ac_price_per_kwh: 50 }
       await initialSync()
       expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 50 })

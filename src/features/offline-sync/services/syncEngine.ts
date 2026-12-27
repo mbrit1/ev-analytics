@@ -845,11 +845,34 @@ function normalizeRemoteChargingSession(value: unknown): ChargingSession {
 
 // Read in the application transaction. Even delayed or rejected changes
 // protect the latest local version until acknowledgement or explicit recovery.
-async function pendingIds(table: 'charging_plans' | 'sessions', userId: string) {
+async function readProtectedRowIds(table: 'charging_plans' | 'sessions', userId: string) {
   const queued = await db.sync_outbox.where('table_name').equals(table).toArray();
   return new Set(queued
     .filter(item => item.payload.user_id === userId)
     .map(item => item.payload.id));
+}
+
+// Call inside the transaction that applies the rows. A row is eligible unless a
+// queued change protects it or another local owner holds its ID.
+async function readRefreshState<T extends { id: string }>(
+  table: 'charging_plans' | 'sessions',
+  userId: string,
+  rows: T[] = [],
+) {
+  const protectedRowIds = await readProtectedRowIds(table, userId);
+
+  // Include protected IDs absent from the response, even on an empty pull.
+  // Dexie keys by ID alone, so a foreign local row must also block a write.
+  const ids = new Set([...protectedRowIds, ...rows.map(row => row.id)]);
+  const local = await db[table].bulkGet([...ids]);
+  const owners = new Map<string, string>();
+  for (const row of local) {
+    if (row) owners.set(row.id, row.user_id);
+  }
+  const eligible = rows.filter(row => !protectedRowIds.has(row.id)
+    && (!owners.has(row.id) || owners.get(row.id) === userId));
+  const missing = [...protectedRowIds].some(id => owners.get(id) !== userId);
+  return { eligible, missing };
 }
 
 async function applyRemoteChargingPlans(
@@ -859,30 +882,11 @@ async function applyRemoteChargingPlans(
   const plans = rows.filter(row => row.user_id === userId).map(normalizeRemoteChargingPlan);
   if (!plans.length) return { status: 'ready' };
   const applied = await writeWithOutbox('charging_plans', signal, async () => {
-    const pending = await pendingIds('charging_plans', userId);
-    const candidates = plans.filter(plan => !pending.has(plan.id));
-    // The local primary key is the version ID alone. Never replace another owner's row.
-    const local = await db.charging_plans.bulkGet(candidates.map(plan => plan.id));
-    const eligible = candidates.filter((_, index) => !local[index] || local[index].user_id === userId);
+    const { eligible } = await readRefreshState('charging_plans', userId, plans);
     if (eligible.length) await db.charging_plans.bulkPut(eligible);
     return true;
   });
   return { status: applied ? 'ready' : 'aborted' };
-}
-
-async function readSessionState(userId: string, sessions: ChargingSession[] = []) {
-  const protectedIds = await pendingIds('sessions', userId);
-
-  // Include pending IDs absent from the response, even on an empty pull.
-  // Dexie keys by ID alone, so a foreign local row must also block a write.
-  const ids = new Set([...protectedIds, ...sessions.map(row => row.id)]);
-  const local = await db.sessions.bulkGet([...ids]);
-  const owners = new Map<string, string>();
-  for (const row of local) {
-    if (row) owners.set(row.id, row.user_id);
-  }
-  const missing = [...protectedIds].some(id => owners.get(id) !== userId);
-  return { protectedIds, owners, missing };
 }
 
 async function applyRemoteSessions(
@@ -892,9 +896,7 @@ async function applyRemoteSessions(
   // Validate the entire response before opening a local transaction.
   const sessions = rows.map(normalizeRemoteChargingSession).filter(row => row.user_id === userId);
   const missing = await writeWithOutbox('sessions', signal, async () => {
-    const { protectedIds, owners, missing } = await readSessionState(userId, sessions);
-    const eligible = sessions.filter(row => !protectedIds.has(row.id)
-      && (!owners.has(row.id) || owners.get(row.id) === userId));
+    const { eligible, missing } = await readRefreshState('sessions', userId, sessions);
     if (eligible.length) await db.sessions.bulkPut(eligible);
     return missing;
   });
@@ -1241,7 +1243,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
   // the stale worklist, to decide whether recovery is still needed.
   if (options.onMissingSession && !reportedMissing && !options.signal?.aborted) {
     const { missing } = await db.transaction('r', db.sessions, db.sync_outbox,
-      () => readSessionState(options.userId));
+      () => readRefreshState('sessions', options.userId));
     if (missing) reportMissing();
   }
 }
