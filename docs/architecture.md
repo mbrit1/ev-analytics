@@ -202,7 +202,13 @@ Rollback may disable recovery UI and service entry points, but retains the
 upgraded database, replay guards, and local-writer guards; forward repair is
 required after recovery has been used.
 
-Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. Providers and charging plans still use primary-key upserts, so a matching remote row can replace a pending local row in those tables. There is no general multi-writer merge.
+Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. A matching remote provider can still replace a pending local provider. There is no general multi-writer merge.
+
+Tariff refresh checks local ownership and pending changes in the same abortable
+transaction that writes downloaded versions. A queued insert, edit or deletion
+protects the owner's latest local version, even while an upload is delayed,
+blocked or awaiting recovery. Other versions continue to refresh. See
+[ADR 005](./adr/005-outbox-sync-strategy.md#tariff-version-reconciliation).
 
 A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
 as `null`, because an upsert leaves omitted columns unchanged. Affiliation text

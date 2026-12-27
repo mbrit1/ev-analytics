@@ -15,7 +15,7 @@ import {
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
-import { changeTariff, setActivePlanSelection } from '../../charging-plans'
+import { changeTariff, getChargingPlanVersions, setActivePlanSelection } from '../../charging-plans'
 import { getSessions, saveSession } from '../../charging-sessions'
 
 // Bind service calls to the authenticated fixture owner, including the original loss witness.
@@ -2952,6 +2952,145 @@ describe('syncEngine', () => {
     })
   })
 
+  describe('tariff refresh', () => {
+    const now = utc('2026-05-21')
+
+    function servePlans(plans: ChargingPlan[]) {
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: async () => ({ data: table === 'charging_plans' ? plans : [], error: null }),
+      }) as unknown as ReturnType<typeof supabase.from>)
+    }
+
+    it('keeps blocked inserts, delayed deletions and terminal edits through repeated downloads', async () => {
+      // Arrange: A provider conflict blocks the insert. The other versions have their own failures.
+      const blocked = buildChargingPlan({ id: 'blocked' })
+      const removed = buildChargingPlan({ id: 'removed', provider_id: 'p2', deleted_at: now })
+      const rejected = buildChargingPlan({ id: 'rejected', provider_id: 'p3', valid_from: now, ac_price_per_kwh: 40 })
+      const local = [blocked, removed, rejected]
+      await db.charging_plans.bulkAdd(local)
+      const failed = { timestamp: now, retry_count: 1, last_attempt_at: now }
+      await db.sync_outbox.bulkAdd([
+        { table_name: 'providers', action: 'INSERT', payload: buildProvider(), ...failed,
+          failure_kind: 'provider-name-conflict', last_error: 'Provider name already exists remotely (active, case-insensitive)' },
+        { table_name: 'charging_plans', action: 'INSERT', payload: blocked, timestamp: now },
+        { table_name: 'charging_plans', action: 'DELETE', payload: removed, ...failed,
+          next_attempt_at: utc('2026-05-22'), last_error: 'offline' },
+        { table_name: 'charging_plans', action: 'UPDATE', payload: rejected, ...failed, last_error: 'validation failed' },
+      ])
+      const evidence = await db.sync_outbox.toArray()
+      const fresh = buildChargingPlan({ id: 'fresh', provider_id: 'p3', valid_from: utc('2026-01-01'), valid_to: now })
+      servePlans([...local.map(plan => ({ ...plan, ac_price_per_kwh: 35, deleted_at: undefined })), fresh])
+
+      // Act: Replaying ineligible work between downloads must leave the evidence intact.
+      expect((await initialSync()).charging_plans.status).toBe('ready')
+      vi.mocked(supabase.from).mockClear()
+      await processOutbox({ now: () => now })
+      expect(supabase.from).not.toHaveBeenCalled()
+      expect((await initialSync()).charging_plans.status).toBe('ready')
+
+      // Assert: The deleted version stays hidden, and an earlier version of the same tariff arrives.
+      expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
+      expect(await db.charging_plans.bulkGet(local.map(plan => plan.id))).toStrictEqual(local)
+      expect(await getChargingPlanVersions('user-1')).toEqual([blocked, fresh, rejected])
+    })
+
+    it('ignores a stale acknowledgement if the same queue entry now holds a corrected tariff', async () => {
+      // Arrange: Replace only the payload during upload, keeping the same ID, action and timestamp.
+      const original = buildChargingPlan({ ac_price_per_kwh: 35 })
+      const corrected = { ...original, ac_price_per_kwh: 40 }
+      await db.charging_plans.add(original)
+      const id = await db.sync_outbox.add({
+        table_name: 'charging_plans', action: 'UPDATE', payload: original, timestamp: now,
+      })
+      const upsert = vi.fn(async () => {
+        await db.transaction('rw', db.charging_plans, db.sync_outbox, async () => {
+          await db.charging_plans.put(corrected)
+          await db.sync_outbox.update(id, { payload: corrected })
+        })
+        return { error: null }
+      })
+      vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+
+      // Act: The next download reflects the successful upload, which predates the correction.
+      await processOutbox()
+      servePlans([original])
+      await initialSync()
+
+      // Assert
+      expect(upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ac_price_per_kwh: 35 }))
+      expect(await db.sync_outbox.get(id)).toMatchObject({ payload: corrected })
+      expect(await db.charging_plans.get(original.id)).toStrictEqual(corrected)
+    })
+
+    it('keeps local prices and queue evidence on a failed tariff pull and continues to sessions', async () => {
+      // Arrange
+      const plan = buildChargingPlan()
+      await db.charging_plans.add(plan)
+      await db.sync_outbox.add({ table_name: 'charging_plans', action: 'UPDATE', payload: plan, timestamp: now })
+      const evidence = await db.sync_outbox.toArray()
+      const receipt = buildChargingSession()
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: async () => table === 'charging_plans'
+          ? { data: null, error: { message: 'Unavailable' } }
+          : { data: table === 'charging_sessions' ? [receipt] : [], error: null },
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.charging_plans).toEqual({ status: 'failed', failureKind: 'network' })
+      expect(await db.charging_plans.toArray()).toStrictEqual([plan])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(evidence)
+      expect(await db.sessions.get(receipt.id)).toEqual(receipt)
+    })
+
+    it('rolls back the entire tariff download if the account changes during local writes', async () => {
+      // Arrange: Dispose the old runtime after the network response has already arrived.
+      const controller = new AbortController()
+      servePlans([buildChargingPlan({ id: 'one' }), buildChargingPlan({ id: 'two' })])
+      const changeAccount = () => { controller.abort() }
+      db.charging_plans.hook('creating', changeAccount)
+
+      // Act
+      try {
+        const result = await initialSync({ signal: controller.signal })
+
+        // Assert: Neither the old account's writes nor a ready status can survive.
+        expect(controller.signal.aborted).toBe(true)
+        expect(result.charging_plans).toEqual({ status: 'aborted' })
+        expect(await db.charging_plans.count()).toBe(0)
+      } finally {
+        db.charging_plans.hook('creating').unsubscribe(changeAccount)
+      }
+    })
+
+    it('skips foreign downloads and local ownership collisions while refreshing eligible versions', async () => {
+      // Arrange: An unrelated owner's queued ID must not reserve a version for this account.
+      const collision = buildChargingPlan({ id: 'collision', user_id: 'other' })
+      const eligible = buildChargingPlan({ id: 'eligible', ac_price_per_kwh: 40 })
+      await db.charging_plans.bulkAdd([collision, { ...eligible, ac_price_per_kwh: 35 }])
+      await db.sync_outbox.add({
+        table_name: 'charging_plans', action: 'UPDATE', timestamp: utc('2026-01-01'),
+        payload: { ...eligible, user_id: 'other' },
+      })
+      const queue = await db.sync_outbox.toArray()
+      servePlans([
+        buildChargingPlan({ id: 'foreign', user_id: 'other' }),
+        buildChargingPlan({ id: collision.id }),
+        eligible,
+      ])
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.charging_plans.status).toBe('ready')
+      expect(await db.charging_plans.toArray()).toEqual([collision, eligible])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+    })
+  })
+
   it('should omit generated charging plan columns during initialSync hydration', async () => {
     // Arrange: Supabase select('*') returns generated columns that clients cannot write back.
     const remoteChargingPlan = {
@@ -2967,10 +3106,11 @@ describe('syncEngine', () => {
     }) as unknown as ReturnType<typeof supabase.from>)
 
     // Act: Hydrate remote rows into Dexie.
-    await initialSync()
+    await initialSync({ userId: 'u1' })
 
     // Assert: Local charging plans keep only writable domain fields.
     const localChargingPlan = await db.charging_plans.get('cp-generated')
+    expect(localChargingPlan?.id).toBe('cp-generated')
     expect(localChargingPlan).not.toHaveProperty('valid_period')
   })
 
@@ -2993,7 +3133,7 @@ describe('syncEngine', () => {
     }) as unknown as ReturnType<typeof supabase.from>)
 
     // Act: Hydrate the remote charging plan into Dexie.
-    await initialSync()
+    await initialSync({ userId: 'u1' })
 
     // Assert: Local domain timestamps satisfy the Date-based charging-plan contract.
     const localChargingPlan = await db.charging_plans.get('plan-date-normalization')
@@ -3344,6 +3484,67 @@ describe('syncEngine', () => {
       }) as unknown as ReturnType<typeof supabase.from>)
       return server
     }
+
+    it('protects saves during a download and a retry until each tariff edit is acknowledged', async () => {
+      // Arrange: Finish the first offline save after the server read has started.
+      vi.useFakeTimers({ toFake: ['Date'], now: start })
+      onTestFinished(() => { vi.useRealTimers() })
+      await db.providers.add(buildProvider())
+      await db.charging_plans.add(current)
+      const edit = async (rate: number) => changeTariff({
+        kind: 'edit-current', tariff: await openTariff(), versionId: current.id, name: current.name,
+        validTo: null, affiliation: undefined, notes: undefined, prices: buildPrices({ ac_price_per_kwh: rate }),
+      })
+      let remote = current
+      const download = vi.fn(async () => ({ data: [remote], error: null }))
+      download.mockImplementationOnce(async () => {
+        await edit(40)
+        return { data: [current], error: null }
+      })
+      const upload = vi.fn(async (plan: ChargingPlan): Promise<{ error: typeof outage | null }> => {
+        remote = plan
+        return { error: null }
+      })
+      upload.mockResolvedValueOnce({ error: outage }).mockImplementationOnce(async plan => {
+        await edit(45)
+        remote = plan
+        return { error: null }
+      })
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: table === 'charging_plans' ? download : async () => ({ data: [], error: null }),
+        upsert: upload,
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act and Assert: A refresh during backoff cannot restore the old rate or erase the retry.
+      expect((await initialSync()).charging_plans.status).toBe('ready')
+      expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 40 })
+      await processOutbox()
+      const [first] = await db.sync_outbox.toArray()
+      expect(first).toMatchObject({ retry_count: 1, next_attempt_at: at(60), last_error: outage.message })
+      await initialSync()
+      await processOutbox()
+      expect(await db.sync_outbox.toArray()).toStrictEqual([first])
+      expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 40 })
+
+      // Act and Assert: The retry acknowledges only the first edit. Its response is stale for the second.
+      vi.setSystemTime(at(60))
+      await processOutbox()
+      expect(remote.ac_price_per_kwh).toBe(40)
+      const remaining = await db.sync_outbox.toArray()
+      expect(remaining).toMatchObject([{ payload: { ac_price_per_kwh: 45 } }])
+      expect(remaining[0].id).not.toBe(first.id)
+      await initialSync()
+      expect(await db.charging_plans.get(current.id)).toStrictEqual(remaining[0].payload)
+      await processOutbox()
+      await processOutbox()
+      expect(upload.mock.calls.map(([plan]) => plan.ac_price_per_kwh)).toEqual([40, 40, 45])
+      expect(await db.sync_outbox.count()).toBe(0)
+
+      // Act and Assert: A newer server change is eligible after the last acknowledgement.
+      remote = { ...remote, ac_price_per_kwh: 50 }
+      await initialSync()
+      expect(await db.charging_plans.get(current.id)).toMatchObject({ ac_price_per_kwh: 50 })
+    })
 
     it('keeps upcoming prices deleted when a tariff is retired before their failed upload is retried', async () => {
       // Arrange: The new end date uploads, but the upcoming version fails once.

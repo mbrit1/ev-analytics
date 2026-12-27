@@ -19,7 +19,7 @@ barrier remain unchanged.
 
 ## Last updated
 
-2026-12-24
+2026-12-27
 
 ## Context
 
@@ -51,10 +51,24 @@ Use Dexie as the local source for domain data and a transactional outbox for rem
 
 ### Initial hydration
 
-- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase. Providers and plans use primary-key upserts. Sessions follow the reconciliation rule below.
+- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase. Providers use primary-key upserts. Tariff versions and sessions follow the rules below.
 - Hydration is additive: it does not clear local tables or pending outbox entries first.
 - A failed table pull is logged and does not prevent the remaining tables from hydrating.
 - `provider_plan_selections` are synchronized through the outbox but are not part of the current initial pull. Sessions preserve the selected plan and price snapshots required for historical display.
+
+### Tariff version reconciliation
+
+A driver can save a price while the download is in progress. After the network
+request, apply the owner's tariff versions in one abortable Dexie transaction
+over `charging_plans` and `sync_outbox`. Skip IDs held by another local owner
+and IDs with any queued tariff change for this owner, including soft deletes,
+delayed retries, blocked dependencies and terminal failures. Preserve the local
+version and the queue entry independently. Other versions of the same tariff
+can still refresh.
+
+The runtime holds the shared database lock across download, application and
+replay. Once the last pending change is acknowledged, a new download can
+replace that version even if the server still returns an older price.
 
 ### Session reconciliation
 

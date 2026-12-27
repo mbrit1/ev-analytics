@@ -512,13 +512,14 @@ function matchesOutboxAttemptSnapshot(item: SyncOutbox, snapshot: OutboxAttemptS
 }
 
 // Keep cancellation wired until IndexedDB settles, including while a write is pending.
-async function writeSessionState<T>(
+async function writeWithOutbox<T>(
+  table: 'sessions' | 'charging_plans',
   signal: AbortSignal | undefined,
   apply: () => Promise<T>,
 ): Promise<T | undefined> {
   let abort: (() => void) | undefined;
   try {
-    return await db.transaction('rw', db.sessions, db.sync_outbox, (transaction) => {
+    return await db.transaction('rw', db[table], db.sync_outbox, (transaction) => {
       signal?.throwIfAborted();
       abort = () => transaction.abort();
       signal?.addEventListener('abort', abort, { once: true });
@@ -582,7 +583,7 @@ async function applySyncResult(
   };
 
   return snapshot.tableName === 'sessions'
-    ? writeSessionState(options.signal, apply)
+    ? writeWithOutbox('sessions', options.signal, apply)
     : db.transaction('rw', db.sync_outbox, apply);
 }
 
@@ -842,24 +843,50 @@ function normalizeRemoteChargingSession(value: unknown): ChargingSession {
   return normalized as ChargingSession;
 }
 
-// Read both stores in the caller's transaction. Eligibility and replay order
-// never determine whether a receipt needs protection or recovery.
-async function readSessionState(userId: string, sessions: ChargingSession[] = []) {
-  const queued = await db.sync_outbox.where('table_name').equals('sessions').toArray();
-  const protectedIds = new Set(queued
+// Read in the application transaction. Even delayed or rejected changes
+// protect the latest local version until acknowledgement or explicit recovery.
+async function readProtectedRowIds(table: 'charging_plans' | 'sessions', userId: string) {
+  const queued = await db.sync_outbox.where('table_name').equals(table).toArray();
+  return new Set(queued
     .filter(item => item.payload.user_id === userId)
     .map(item => item.payload.id));
+}
 
-  // Include pending IDs absent from the response, even on an empty pull.
+// Call inside the transaction that applies the rows. A row is eligible unless a
+// queued change protects it or another local owner holds its ID.
+async function readRefreshState<T extends { id: string }>(
+  table: 'charging_plans' | 'sessions',
+  userId: string,
+  rows: T[] = [],
+) {
+  const protectedRowIds = await readProtectedRowIds(table, userId);
+
+  // Include protected IDs absent from the response, even on an empty pull.
   // Dexie keys by ID alone, so a foreign local row must also block a write.
-  const ids = new Set([...protectedIds, ...sessions.map(row => row.id)]);
-  const local = await db.sessions.bulkGet([...ids]);
+  const ids = new Set([...protectedRowIds, ...rows.map(row => row.id)]);
+  const local = await db[table].bulkGet([...ids]);
   const owners = new Map<string, string>();
   for (const row of local) {
     if (row) owners.set(row.id, row.user_id);
   }
-  const missing = [...protectedIds].some(id => owners.get(id) !== userId);
-  return { protectedIds, owners, missing };
+  const eligible = rows.filter(row => !protectedRowIds.has(row.id)
+    && (!owners.has(row.id) || owners.get(row.id) === userId));
+  const missing = [...protectedRowIds].some(id => owners.get(id) !== userId);
+  return { eligible, missing };
+}
+
+async function applyRemoteChargingPlans(
+  rows: RemoteChargingPlan[],
+  { userId, signal }: InitialSyncOptions,
+): Promise<InitialSyncResult['charging_plans']> {
+  const plans = rows.filter(row => row.user_id === userId).map(normalizeRemoteChargingPlan);
+  if (!plans.length) return { status: 'ready' };
+  const applied = await writeWithOutbox('charging_plans', signal, async () => {
+    const { eligible } = await readRefreshState('charging_plans', userId, plans);
+    if (eligible.length) await db.charging_plans.bulkPut(eligible);
+    return true;
+  });
+  return { status: applied ? 'ready' : 'aborted' };
 }
 
 async function applyRemoteSessions(
@@ -868,10 +895,8 @@ async function applyRemoteSessions(
 ): Promise<InitialSyncResult['sessions']> {
   // Validate the entire response before opening a local transaction.
   const sessions = rows.map(normalizeRemoteChargingSession).filter(row => row.user_id === userId);
-  const missing = await writeSessionState(signal, async () => {
-    const { protectedIds, owners, missing } = await readSessionState(userId, sessions);
-    const eligible = sessions.filter(row => !protectedIds.has(row.id)
-      && (!owners.has(row.id) || owners.get(row.id) === userId));
+  const missing = await writeWithOutbox('sessions', signal, async () => {
+    const { eligible, missing } = await readRefreshState('sessions', userId, sessions);
     if (eligible.length) await db.sessions.bulkPut(eligible);
     return missing;
   });
@@ -1218,7 +1243,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
   // the stale worklist, to decide whether recovery is still needed.
   if (options.onMissingSession && !reportedMissing && !options.signal?.aborted) {
     const { missing } = await db.transaction('r', db.sessions, db.sync_outbox,
-      () => readSessionState(options.userId));
+      () => readRefreshState('sessions', options.userId));
     if (missing) reportMissing();
   }
 }
@@ -1370,13 +1395,12 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
           result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
           continue;
         }
+        if (tableName === 'charging_plans') {
+          result.charging_plans = await applyRemoteChargingPlans((data ?? []) as RemoteChargingPlan[], options);
+          continue;
+        }
         if (data && data.length > 0) {
-          if (tableName === 'providers') {
-            await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
-          }
-          if (tableName === 'charging_plans') {
-            await db.charging_plans.bulkPut((data as RemoteChargingPlan[]).map(normalizeRemoteChargingPlan));
-          }
+          await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
         }
       } catch (err) {
         // A malformed or unwritable table response must not block the other
