@@ -85,4 +85,24 @@ describe('Tariffs location', () => {
     controller.restored(current)
     expect(controller.getSnapshot().restoreRequest).toBeNull()
   })
+
+  it.each(['Cancel', 'Back'])('captures scrolling after %s for the next Forward and Cancel', async (action) => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 480)
+    controller.openEditor('one')
+    await traverse(action === 'Cancel' ? controller.close : () => history.back())
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(480)
+
+    // Act
+    vi.stubGlobal('scrollY', 777)
+    window.dispatchEvent(new Event('scroll'))
+    await traverse(() => history.forward())
+    expect(controller.getSnapshot().form).toMatchObject({ mode: 'edit', logicalTariffKey: 'one' })
+    await traverse(controller.close)
+
+    // Assert
+    expect(controller.getSnapshot().restoreRequest).toMatchObject({ scrollY: 777, focusTariffKey: 'one' })
+    expect(history.state.evAnalytics.tariffListScrollY).toBe(777)
+  })
 })

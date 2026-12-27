@@ -115,14 +115,9 @@ export function createTariffLocation() {
   let listId: string | null = null
   let focusKey: string | null = null
   let scrollY = 0
-  let listVisible = false
-  let captureScroll = false
   const listeners = new Set<() => void>()
 
   function show(activeTab: NavigationTab, form: TariffFormState = { mode: 'closed' }, restoreRequest: Snapshot['restoreRequest'] = null) {
-    if (activeTab !== snapshot.activeTab || form.mode !== snapshot.form.mode) {
-      captureScroll = activeTab === 'tariffs' && form.mode === 'closed' && location.hash === '#tariffs'
-    }
     snapshot = { activeTab, form, restoreRequest }
     listeners.forEach(listener => listener())
   }
@@ -130,7 +125,6 @@ export function createTariffLocation() {
   function reset() {
     focusKey = null
     listId = null
-    listVisible = false
     scrollY = 0
   }
 
@@ -150,12 +144,11 @@ export function createTariffLocation() {
         replace(newTariffMarker('tariffs', { tariffListPredecessorId: null, tariffListScrollY: 0 }))
         listId = null
       } else {
-        if (listVisible && marker.tariffListScrollY !== scrollY) {
+        if (showingList() && marker.tariffListScrollY !== scrollY) {
           replace({ ...marker, tariffListScrollY: scrollY })
         }
         if (marker.tariffListPredecessorId == null) listId = null
       }
-      listVisible = false
       focusKey = address.logicalTariffKey
       show('tariffs', { mode: 'edit', logicalTariffKey: focusKey, target: address.target })
       return
@@ -166,7 +159,6 @@ export function createTariffLocation() {
       if (list !== marker) replace(list)
       scrollY = list.tariffListScrollY ?? 0
       listId = list.entryId
-      listVisible = true
       show('tariffs', { mode: 'closed' }, focusKey == null ? null : { type: 'position', scrollY, focusTariffKey: focusKey })
       return
     }
@@ -174,8 +166,13 @@ export function createTariffLocation() {
     show(location.hash === '' ? marker?.tab ?? 'sessions' : 'sessions')
   }
 
+  function showingList() {
+    return snapshot.activeTab === 'tariffs' && snapshot.form.mode === 'closed'
+  }
+
   function persistScroll() {
-    if (!captureScroll) return
+    // Cancel closes the form before Back finishes changing the address.
+    if (!showingList() || location.hash !== '#tariffs') return
     const marker = readTariffHistoryMarker(history.state)
     if (marker?.tab !== 'tariffs' || marker.tariffListScrollY === window.scrollY) return
     scrollY = window.scrollY
@@ -229,7 +226,6 @@ export function createTariffLocation() {
     }), tariffEditHref(logicalTariffKey))
     focusKey = logicalTariffKey
     listId = list.entryId
-    listVisible = false
     show('tariffs', { mode: 'edit', logicalTariffKey, target: { kind: 'default' } })
   }
 
