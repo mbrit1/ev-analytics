@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTariffLocation, tariffEditHref } from './tariffNavigation'
+import { createTariffLocation, tariffEditHref } from './tariffLocation'
 
 let controller: ReturnType<typeof createTariffLocation>
 let unsubscribe: () => void

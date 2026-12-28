@@ -27,7 +27,7 @@ import { retainDialogBackground } from '../shared/ui/isolateDialogBackground'
 import { type NavigationTab } from '../shared/ui/Navigation/types'
 import { AnalyticsPage } from '../features/analytics'
 import { useTariffLocation } from './useTariffLocation'
-import { tariffEditHref } from './tariffNavigation'
+import { tariffEditHref } from './tariffLocation'
 
 type SessionFormState =
   | { mode: 'closed' }

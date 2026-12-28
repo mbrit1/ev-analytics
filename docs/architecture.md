@@ -46,7 +46,7 @@ The app shell may compose and lazy-load feature UI. Domain behavior remains insi
 
 ## Tariffs navigation and overlays
 
-The controller in `src/app/tariffNavigation.ts` owns the active tab, Tariffs
+The controller in `src/app/tariffLocation.ts` owns the active tab, Tariffs
 form, list position, focus request and browser history. The shell subscribes
 through `useTariffLocation` and supplies the settled user identity. The
 charging-plans feature resolves owner-scoped data, supplies native anchors

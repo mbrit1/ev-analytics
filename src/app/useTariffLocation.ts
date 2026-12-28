@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { createTariffLocation } from './tariffNavigation'
+import { createTariffLocation } from './tariffLocation'
 
 /** Resolve the browser location only once authentication has settled. */
 export function useTariffLocation(loading: boolean, userId?: string, ownerSignal?: AbortSignal) {
