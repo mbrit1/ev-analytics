@@ -415,7 +415,23 @@ type RemoteProviderPlanSelectionPayload = Pick<
   | 'updated_at'
   | 'deleted_at'
 >;
-type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context'>;
+type ClearableChargingSessionField =
+  | 'charging_plan_name_snapshot'
+  | 'kwh_added'
+  | 'ad_hoc_pricing'
+  | 'plan_selection_id'
+  | 'odometer_km'
+  | 'start_soc_percentage'
+  | 'end_soc_percentage'
+  | 'notes'
+  | 'applied_price_per_kwh'
+  | 'applied_ac_price_per_kwh'
+  | 'applied_dc_price_per_kwh'
+  | 'applied_roaming_ac_price_per_kwh'
+  | 'applied_roaming_dc_price_per_kwh'
+  | 'applied_monthly_base_fee';
+type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context' | ClearableChargingSessionField>
+  & { [Field in ClearableChargingSessionField]: NonNullable<ChargingSession[Field]> | null };
 type ClearableChargingPlanField =
   | 'ac_price_per_kwh'
   | 'dc_price_per_kwh'
@@ -588,6 +604,8 @@ async function applySyncResult(
     : db.transaction('rw', db.sync_outbox, apply);
 }
 
+// Like tariffs, cleared values are sent as null and deleted_at stays omitted.
+// price_snapshot is never null: the column requires an object.
 function toRemoteChargingSessionPayload(session: ChargingSession): RemoteChargingSessionPayload {
   return {
     id: session.id,
@@ -595,26 +613,26 @@ function toRemoteChargingSessionPayload(session: ChargingSession): RemoteChargin
     session_timestamp: session.session_timestamp,
     provider_id: session.provider_id,
     provider_name_snapshot: session.provider_name_snapshot,
-    charging_plan_name_snapshot: session.charging_plan_name_snapshot,
+    charging_plan_name_snapshot: session.charging_plan_name_snapshot ?? null,
     charging_type: session.charging_type,
     kwh_billed: session.kwh_billed,
-    kwh_added: session.kwh_added,
+    kwh_added: session.kwh_added ?? null,
     total_cost: session.total_cost,
     session_mode: session.session_mode,
     tariff_plan_id: session.tariff_plan_id,
-    ad_hoc_pricing: session.ad_hoc_pricing,
-    plan_selection_id: session.plan_selection_id,
+    ad_hoc_pricing: session.ad_hoc_pricing ?? null,
+    plan_selection_id: session.plan_selection_id ?? null,
     price_snapshot: session.price_snapshot,
-    odometer_km: session.odometer_km,
-    start_soc_percentage: session.start_soc_percentage,
-    end_soc_percentage: session.end_soc_percentage,
-    notes: session.notes,
-    applied_price_per_kwh: session.applied_price_per_kwh,
-    applied_ac_price_per_kwh: session.applied_ac_price_per_kwh,
-    applied_dc_price_per_kwh: session.applied_dc_price_per_kwh,
-    applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh,
-    applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh,
-    applied_monthly_base_fee: session.applied_monthly_base_fee,
+    odometer_km: session.odometer_km ?? null,
+    start_soc_percentage: session.start_soc_percentage ?? null,
+    end_soc_percentage: session.end_soc_percentage ?? null,
+    notes: session.notes ?? null,
+    applied_price_per_kwh: session.applied_price_per_kwh ?? null,
+    applied_ac_price_per_kwh: session.applied_ac_price_per_kwh ?? null,
+    applied_dc_price_per_kwh: session.applied_dc_price_per_kwh ?? null,
+    applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh ?? null,
+    applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh ?? null,
+    applied_monthly_base_fee: session.applied_monthly_base_fee ?? null,
     applied_session_fee: session.applied_session_fee,
     created_at: session.created_at,
     updated_at: session.updated_at,

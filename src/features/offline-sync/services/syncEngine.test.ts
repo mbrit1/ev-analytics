@@ -170,6 +170,11 @@ async function queueWithLocalSessions(input: SyncOutbox | SyncOutbox[]) {
   return db.sync_outbox.bulkAdd(items)
 }
 
+/** An empty server column and an absent local value mean the same thing. */
+function withoutNulls(row: object) {
+  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
+}
+
 type SyncOutboxWithFailureKind = SyncOutbox & {
   failure_kind?: 'provider-name-conflict';
 };
@@ -2229,30 +2234,89 @@ describe('syncEngine', () => {
       provider_id: session.provider_id,
       provider_name_snapshot: session.provider_name_snapshot,
       tariff_plan_id: session.tariff_plan_id,
-      charging_plan_name_snapshot: session.charging_plan_name_snapshot,
+      charging_plan_name_snapshot: session.charging_plan_name_snapshot ?? null,
       charging_type: session.charging_type,
       kwh_billed: session.kwh_billed,
-      kwh_added: session.kwh_added,
+      kwh_added: session.kwh_added ?? null,
       total_cost: session.total_cost,
       session_mode: session.session_mode,
-      plan_selection_id: session.plan_selection_id,
+      plan_selection_id: session.plan_selection_id ?? null,
       price_snapshot: session.price_snapshot,
-      ad_hoc_pricing: session.ad_hoc_pricing,
-      odometer_km: session.odometer_km,
-      start_soc_percentage: session.start_soc_percentage,
-      end_soc_percentage: session.end_soc_percentage,
-      notes: session.notes,
-      applied_price_per_kwh: session.applied_price_per_kwh,
-      applied_ac_price_per_kwh: session.applied_ac_price_per_kwh,
-      applied_dc_price_per_kwh: session.applied_dc_price_per_kwh,
-      applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh,
-      applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh,
-      applied_monthly_base_fee: session.applied_monthly_base_fee,
+      ad_hoc_pricing: session.ad_hoc_pricing ?? null,
+      odometer_km: session.odometer_km ?? null,
+      start_soc_percentage: session.start_soc_percentage ?? null,
+      end_soc_percentage: session.end_soc_percentage ?? null,
+      notes: session.notes ?? null,
+      applied_price_per_kwh: session.applied_price_per_kwh ?? null,
+      applied_ac_price_per_kwh: session.applied_ac_price_per_kwh ?? null,
+      applied_dc_price_per_kwh: session.applied_dc_price_per_kwh ?? null,
+      applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh ?? null,
+      applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh ?? null,
+      applied_monthly_base_fee: session.applied_monthly_base_fee ?? null,
       applied_session_fee: session.applied_session_fee,
       created_at: session.created_at,
       updated_at: session.updated_at,
       deleted_at: session.deleted_at,
     })
+  })
+
+  it('uploads every value an edit cleared as null so the server drops it too', async () => {
+    // Arrange: Save a session with every optional value, then clear them in an offline edit.
+    const mockUpsert = vi.fn<(payload: Record<string, unknown>) => Promise<{ error: null }>>(
+      () => Promise.resolve({ error: null }),
+    )
+    vi.mocked(supabase.from).mockReturnValue({ upsert: mockUpsert } as unknown as ReturnType<typeof supabase.from>)
+    const stored = buildAdHocChargingSession({
+      id: 'cleared-values',
+      kwh_added: 9,
+      odometer_km: 12000,
+      start_soc_percentage: 20,
+      end_soc_percentage: 60,
+      notes: 'Bay 4',
+    })
+    await db.sessions.put(stored)
+    await saveSession({
+      session: {
+        ...stored,
+        kwh_added: undefined,
+        odometer_km: undefined,
+        start_soc_percentage: undefined,
+        end_soc_percentage: undefined,
+        notes: undefined,
+        // A repriced receipt can lose any of these price snapshots.
+        applied_price_per_kwh: undefined,
+        applied_ac_price_per_kwh: undefined,
+        applied_dc_price_per_kwh: undefined,
+        applied_roaming_ac_price_per_kwh: undefined,
+        applied_roaming_dc_price_per_kwh: undefined,
+        applied_monthly_base_fee: undefined,
+      },
+      mode: 'edit',
+    })
+
+    // Act
+    await processOutbox()
+
+    // Assert: An upsert keeps omitted columns, so each cleared one is sent as null.
+    expect(mockUpsert).toHaveBeenCalledTimes(1)
+    const uploaded = mockUpsert.mock.calls[0][0]
+    expect(uploaded).toMatchObject({
+      kwh_added: null,
+      odometer_km: null,
+      start_soc_percentage: null,
+      end_soc_percentage: null,
+      notes: null,
+      applied_price_per_kwh: null,
+      applied_ac_price_per_kwh: null,
+      applied_dc_price_per_kwh: null,
+      applied_roaming_ac_price_per_kwh: null,
+      applied_roaming_dc_price_per_kwh: null,
+      applied_monthly_base_fee: null,
+    })
+    // A null deleted_at would revive a session deleted elsewhere.
+    expect(uploaded.deleted_at).toBeUndefined()
+    // The device keeps a cleared measurement absent, never zero.
+    expect((await db.sessions.get('cleared-values'))?.odometer_km).toBeUndefined()
   })
 
   it('uploads explicit provider identities for plan and ad-hoc sessions', async () => {
@@ -3567,7 +3631,7 @@ describe('syncEngine', () => {
 
     async function expectState(local: typeof seed, server: typeof seed, queue: SyncOutbox[]) {
       expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
-      expect(remote).toEqual({ ...server, pricing_context: undefined })
+      expect(withoutNulls(remote)).toEqual(withoutNulls({ ...server, pricing_context: undefined }))
       const stored = await db.sessions.get(seed.id)
       expect(stored?.notes).toBe(local.notes)
       expect(stored).toStrictEqual(local)
@@ -4009,7 +4073,7 @@ describe('syncEngine', () => {
       expect(queuedAtSend).toStrictEqual([[q1, q2], [q2]])
       expect(await db.sync_outbox.count()).toBe(0)
       expect(await db.sessions.get(seed.id)).toStrictEqual(q2.payload)
-      expect(remote.get(seed.id)).toEqual({ ...q2.payload, pricing_context: undefined })
+      expect(withoutNulls(remote.get(seed.id)!)).toEqual(withoutNulls({ ...q2.payload, pricing_context: undefined }))
     })
 
     it('holds Q2 and a delete behind a selection-blocked Q1 even when only Q1 needs the selection', async () => {

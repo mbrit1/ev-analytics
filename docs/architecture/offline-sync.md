@@ -144,8 +144,10 @@ travels in a JSON wrapper, described in
 [ADR 014](../adr/014-affiliation-wire-format.md). A queued change that the server
 refused for plain affiliation text is uploaded again.
 
-Session uploads do not send `null` for cleared optional values yet. See
-[adding or changing a field](data-model.md#adding-or-changing-a-field).
+A session upload is a complete row too: cleared measurements, notes and applied
+prices are sent as `null`. Changes already queued are converted the same way
+when they upload. Sessions uploaded before this are not repaired automatically.
+See [adding or changing a field](data-model.md#adding-or-changing-a-field).
 
 `provider_plan_selections` can be written locally and replayed remotely, but the current initial hydration does not pull that table. Charging sessions retain selection identifiers and immutable price/name snapshots needed for historical rendering. This limitation and retry behavior are documented in [ADR 005](../adr/005-outbox-sync-strategy.md).
 
