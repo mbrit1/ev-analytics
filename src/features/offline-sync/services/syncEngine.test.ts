@@ -15,7 +15,7 @@ import {
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
-import { changeTariff, getChargingPlanVersions, setActivePlanSelection } from '../../charging-plans'
+import { changeTariff, getChargingPlanVersions, saveProvider, setActivePlanSelection } from '../../charging-plans'
 import { getSessions, saveSession } from '../../charging-sessions'
 
 // Bind service calls to the authenticated fixture owner, including the original loss witness.
@@ -2777,6 +2777,34 @@ describe('syncEngine', () => {
       expect(await db.charging_plans.get(plan.id)).toStrictEqual(queue[1].payload)
       expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
       expect(await db.providers.get(unrelated.id)).toEqual(unrelated)
+    })
+
+    it('cannot lose a save that starts while the protection check is running', async () => {
+      // Arrange: An unrelated queued write gives the check an outbox row to read.
+      const provider = buildProvider({ name: 'Before' })
+      await db.providers.add(provider)
+      await db.sync_outbox.add({
+        table_name: 'providers', action: 'INSERT', timestamp: utc('2026-05-21'),
+        payload: buildProvider({ id: 'queued', name: 'Shell' }),
+      })
+      serveProviders([{ ...provider, name: 'Remote' }])
+      let save: Promise<void> | undefined
+      function saveDuringCheck(item: SyncOutbox) {
+        // A separate transaction, requested while the check holds its own.
+        save ??= Dexie.ignoreTransaction(() => saveProvider({ ...provider, name: 'Local edit' }))
+        return item
+      }
+      db.sync_outbox.hook('reading', saveDuringCheck)
+      onTestFinished(() => db.sync_outbox.hook('reading').unsubscribe(saveDuringCheck))
+
+      // Act
+      const result = await initialSync()
+      expect(save).toBeDefined()
+      await save
+
+      // Assert: The save runs after the refresh instead of between its check and write.
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.get(provider.id)).toMatchObject({ name: 'Local edit' })
     })
 
     it('skips foreign rows and local owner collisions but ignores a foreign queued write', async () => {
