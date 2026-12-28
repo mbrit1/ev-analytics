@@ -230,7 +230,9 @@ describe('Tariffs location', () => {
   it('replaces an editor whose predecessor differs from the observed list', async () => {
     // Arrange
     start()
-    history.pushState({ evAnalytics: { tab: 'tariffs', entryId: 'edit', tariffListPredecessorId: 'other' } }, '', '#tariffs/edit/one')
+    history.pushState({
+      evAnalytics: { tab: 'tariffs', entryId: 'edit', ownerId: 'driver', tariffListPredecessorId: 'other' },
+    }, '', '#tariffs/edit/one')
     await traverse(() => history.back())
     await traverse(() => history.forward())
 
@@ -324,10 +326,84 @@ describe('Tariffs location', () => {
     expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(300)
   })
 
+  it('does not restore the list position of a previous user on Back', async () => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 640)
+    window.dispatchEvent(new Event('scroll'))
+    controller.selectTab('analytics')
+    controller.principalChanged(null)
+    controller.principalChanged('another')
+
+    // Act
+    await traverse(() => history.back())
+
+    // Assert
+    expect(controller.getSnapshot()).toEqual({ activeTab: 'tariffs', form: { mode: 'closed' }, restoreRequest: null })
+    expect(history.state.evAnalytics.tariffListScrollY).toBe(0)
+  })
+
+  it('opens an editor entry of a previous user without their list position', async () => {
+    // Arrange
+    start()
+    vi.stubGlobal('scrollY', 640)
+    controller.openEditor('one')
+    controller.selectTab('analytics')
+    controller.principalChanged(null)
+    controller.principalChanged('another')
+
+    // Act
+    await traverse(() => history.back())
+    expect(controller.getSnapshot().form).toMatchObject({ mode: 'edit', logicalTariffKey: 'one' })
+    controller.close()
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(0)
+  })
+
+  it('drops a focus request collected while signed out', async () => {
+    // Arrange
+    start()
+    controller.openEditor('one')
+    controller.selectTab('analytics')
+    controller.principalChanged(null)
+    await traverse(() => history.back())
+    await traverse(() => history.back())
+
+    // Act
+    controller.principalChanged('another')
+
+    // Assert
+    expect(controller.getSnapshot()).toEqual({ activeTab: 'tariffs', form: { mode: 'closed' }, restoreRequest: null })
+  })
+
+  it('leaves history alone on Back until authentication has settled', async () => {
+    // Arrange: A reload starts a new controller on entries that already exist.
+    start()
+    vi.stubGlobal('scrollY', 300)
+    window.dispatchEvent(new Event('scroll'))
+    const list = history.state
+    controller.selectTab('analytics')
+    unsubscribe()
+    controller = createTariffLocation()
+    unsubscribe = controller.subscribe(() => {})
+
+    // Act
+    await traverse(() => history.back())
+
+    // Assert
+    expect(history.state).toEqual(list)
+    controller.principalChanged('driver')
+    expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(300)
+  })
+
   it('uses the editor snapshot after reload without trusting its predecessor', () => {
     // Arrange
     start('#tariffs/edit/one', {
-      evAnalytics: { tab: 'tariffs', entryId: 'old', tariffListPredecessorId: 'list', tariffListScrollY: 640 },
+      evAnalytics: {
+        tab: 'tariffs', entryId: 'old', ownerId: 'driver', tariffListPredecessorId: 'list', tariffListScrollY: 640,
+      },
     })
 
     // Act

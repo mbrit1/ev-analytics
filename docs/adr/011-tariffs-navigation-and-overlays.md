@@ -460,7 +460,10 @@ change resolves the address afresh without the previous list predecessor.
 Repeating the same principal leaves the form alone.
 
 - Each new marker uses a random UUID so entry identities survive reloads
-  without restarting a counter. Existing markers remain readable.
+  without restarting a counter. It also names the account that left the entry.
+  Another account can open the entry's tab or address, but starts without its
+  list position. Sign-out can only clean the current entry, so older ones rely
+  on this check. Markers without an account count as another account's.
 - Only Cancel in an editor can go Back, and only when its predecessor matches
   the list entry last observed by this controller. Otherwise Cancel replaces
   the editor with the list.

@@ -12,6 +12,8 @@ type TariffLocation =
 interface TariffHistoryMarker {
   tab: NavigationTab;
   entryId: string;
+  /** Account that left the entry; its list position is not restored for another one. */
+  ownerId?: string | null;
   tariffListScrollY?: number;
   tariffListPredecessorId?: string | null;
 }
@@ -54,11 +56,6 @@ export function tariffEditHref(logicalTariffKey: string, target: TariffEditTarge
     case 'new':
       return `${href}/new`;
   }
-}
-
-/** Creates a unique history marker, optionally with Tariffs-specific state. */
-function newTariffMarker(tab: NavigationTab, overrides: Partial<TariffHistoryMarker> = {}): TariffHistoryMarker {
-  return { tab, entryId: crypto.randomUUID(), ...overrides };
 }
 
 /** Preserves foreign history state while replacing the app-owned marker. */
@@ -114,6 +111,11 @@ export function createTariffLocation() {
   let scrollY = 0
   const listeners = new Set<() => void>()
 
+  /** Creates a unique history marker for the current account, optionally with Tariffs-specific state. */
+  function newTariffMarker(tab: NavigationTab, overrides: Partial<TariffHistoryMarker> = {}): TariffHistoryMarker {
+    return { tab, entryId: crypto.randomUUID(), ownerId: principal, ...overrides }
+  }
+
   function show(activeTab: NavigationTab, form: TariffFormState = { mode: 'closed' }, restoreRequest: Snapshot['restoreRequest'] = null) {
     snapshot = { activeTab, form, restoreRequest }
     listeners.forEach(listener => listener())
@@ -126,8 +128,11 @@ export function createTariffLocation() {
   }
 
   function applyLocation() {
+    // Until authentication settles, an existing entry cannot be matched to its account.
+    if (principal === undefined) return
     const address = parseTariffLocation(location.hash)
     const marker = readTariffHistoryMarker(history.state)
+    const ownMarker = marker?.tab === 'tariffs' && marker.ownerId === principal ? marker : null
     if (address.kind === 'malformed') {
       const list = newTariffMarker('tariffs', { tariffListScrollY: 0 })
       replace(list, '#tariffs')
@@ -137,25 +142,25 @@ export function createTariffLocation() {
       return
     }
     if (address.kind === 'edit') {
-      if (marker?.tab !== 'tariffs') {
+      if (!ownMarker) {
         replace(newTariffMarker('tariffs', { tariffListPredecessorId: null, tariffListScrollY: 0 }))
         reset()
       } else {
         if (!showingList()) {
-          scrollY = marker.tariffListScrollY ?? 0
-        } else if (marker.tariffListScrollY !== scrollY) {
-          replace({ ...marker, tariffListScrollY: scrollY })
+          scrollY = ownMarker.tariffListScrollY ?? 0
+        } else if (ownMarker.tariffListScrollY !== scrollY) {
+          replace({ ...ownMarker, tariffListScrollY: scrollY })
         }
-        if (marker.tariffListPredecessorId == null) listId = null
+        if (ownMarker.tariffListPredecessorId == null) listId = null
       }
       focusKey = address.logicalTariffKey
       show('tariffs', { mode: 'edit', logicalTariffKey: focusKey, target: address.target })
       return
     }
     if (address.kind === 'list') {
-      const list = marker?.tab === 'tariffs' && marker.tariffListPredecessorId == null
-        ? marker : newTariffMarker('tariffs', { tariffListScrollY: 0 })
-      if (list !== marker) replace(list)
+      const list = ownMarker && ownMarker.tariffListPredecessorId == null
+        ? ownMarker : newTariffMarker('tariffs', { tariffListScrollY: 0 })
+      if (list !== ownMarker) replace(list)
       scrollY = list.tariffListScrollY ?? 0
       listId = list.entryId
       show('tariffs', { mode: 'closed' }, focusKey == null && scrollY === 0 ? null : { scrollY, focusTariffKey: focusKey })
@@ -194,8 +199,8 @@ export function createTariffLocation() {
     if (principal === user) return
     if (principal) {
       history.replaceState(withoutTariffHistoryMarker(history.state), '', user ? location.href : hashlessUrl())
-      reset()
     }
+    reset()
     principal = user
     applyLocation()
   }
