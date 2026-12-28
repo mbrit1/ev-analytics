@@ -7,6 +7,7 @@ import {
   type ProviderPlanSelection
 } from '../../../infra/db';
 import { supabase } from '../../../infra/supabase';
+import type { Table } from 'dexie';
 import type { InitialSyncResult, InitialSyncTable } from '../model/types';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
 import {
@@ -396,7 +397,7 @@ type RemoteProviderPayload = Pick<
   Provider,
   'id' | 'user_id' | 'name' | 'created_at' | 'updated_at' | 'deleted_at'
 >;
-interface RemoteProvider extends Record<string, unknown> {
+interface RemoteProvider extends Omit<Provider, 'created_at' | 'updated_at' | 'deleted_at'> {
   created_at: Date | string;
   updated_at: Date | string;
   deleted_at?: Date | string | null;
@@ -875,29 +876,23 @@ async function readRefreshState<T extends { id: string }>(
   return { eligible, missing };
 }
 
-async function applyRemoteProviders(
-  rows: RemoteProvider[],
+// Providers and tariffs share one refresh rule: apply the owner's eligible rows
+// in the transaction that checks them.
+async function applyRemoteCatalogRows<
+  Remote extends { user_id: string },
+  Local extends { id: string; user_id: string },
+>(
+  tableName: 'providers' | 'charging_plans',
+  table: Table<Local, string>,
+  rows: Remote[],
+  normalize: (row: Remote) => Local,
   { userId, signal }: InitialSyncOptions,
 ): Promise<InitialSyncResult['providers']> {
-  const providers = rows.filter(row => row.user_id === userId).map(normalizeRemoteProvider);
-  if (!providers.length) return { status: 'ready' };
-  const applied = await writeWithOutbox('providers', signal, async () => {
-    const { eligible } = await readRefreshState('providers', userId, providers);
-    if (eligible.length) await db.providers.bulkPut(eligible);
-    return true;
-  });
-  return { status: applied ? 'ready' : 'aborted' };
-}
-
-async function applyRemoteChargingPlans(
-  rows: RemoteChargingPlan[],
-  { userId, signal }: InitialSyncOptions,
-): Promise<InitialSyncResult['charging_plans']> {
-  const plans = rows.filter(row => row.user_id === userId).map(normalizeRemoteChargingPlan);
-  if (!plans.length) return { status: 'ready' };
-  const applied = await writeWithOutbox('charging_plans', signal, async () => {
-    const { eligible } = await readRefreshState('charging_plans', userId, plans);
-    if (eligible.length) await db.charging_plans.bulkPut(eligible);
+  const owned = rows.filter(row => row.user_id === userId).map(normalize);
+  if (!owned.length) return { status: 'ready' };
+  const applied = await writeWithOutbox(tableName, signal, async () => {
+    const { eligible } = await readRefreshState(tableName, userId, owned);
+    if (eligible.length) await table.bulkPut(eligible);
     return true;
   });
   return { status: applied ? 'ready' : 'aborted' };
@@ -1410,10 +1405,14 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
           continue;
         }
         if (tableName === 'charging_plans') {
-          result.charging_plans = await applyRemoteChargingPlans((data ?? []) as RemoteChargingPlan[], options);
+          result.charging_plans = await applyRemoteCatalogRows(
+            'charging_plans', db.charging_plans, (data ?? []) as RemoteChargingPlan[],
+            normalizeRemoteChargingPlan, options);
           continue;
         }
-        result.providers = await applyRemoteProviders((data ?? []) as RemoteProvider[], options);
+        result.providers = await applyRemoteCatalogRows(
+          'providers', db.providers, (data ?? []) as RemoteProvider[],
+          normalizeRemoteProvider, options);
       } catch (err) {
         // A malformed or unwritable table response must not block the other
         // independently hydrated domain tables.
