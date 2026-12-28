@@ -8,14 +8,14 @@ import {
   type ProviderPlanSelection,
   type SyncOutbox
 } from '../../../infra/db'
-import Dexie, { type Transaction } from 'dexie'
+import Dexie, { type CreatingHookContext, type Transaction } from 'dexie'
 import {
   describePendingSync, describeUploadRecovery, processOutbox as replayForOwner, initialSync as pullForOwner,
   type InitialSyncOptions, type ProcessOutboxOptions,
 } from './syncEngine'
 import { supabase } from '../../../infra/supabase'
 import 'fake-indexeddb/auto'
-import { changeTariff, getChargingPlanVersions, setActivePlanSelection } from '../../charging-plans'
+import { changeTariff, getChargingPlanVersions, saveProvider, setActivePlanSelection } from '../../charging-plans'
 import { getSessions, saveSession } from '../../charging-sessions'
 
 // Bind service calls to the authenticated fixture owner, including the original loss witness.
@@ -2734,6 +2734,211 @@ describe('syncEngine', () => {
     expect(outboxItems[0].last_error).toContain('Validation failed for charging_plans:')
   })
 
+  describe('provider refresh', () => {
+    function serveProviders(rows: Provider[] | Promise<Provider[]>) {
+      const download = vi.fn(async () => ({ data: await rows, error: null }))
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: table === 'providers' ? download : async () => ({ data: [], error: null }),
+        upsert: async () => ({ error: null }),
+      }) as unknown as ReturnType<typeof supabase.from>)
+      return download
+    }
+
+    it('protects a provider saved with its tariff during a download, even in backoff', async () => {
+      // Arrange: Hold the response until the offline save has committed.
+      const now = utc('2026-05-22')
+      vi.useFakeTimers({ toFake: ['Date'], now })
+      onTestFinished(() => { vi.useRealTimers() })
+      let finishDownload!: (rows: Provider[]) => void
+      const download = serveProviders(new Promise(resolve => { finishDownload = resolve }))
+      const pull = initialSync()
+      await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
+
+      // Act: Save both inserts and delay the parent before returning a synthetic stale copy.
+      const provider = buildProvider()
+      const plan = buildChargingPlan({ valid_from: utc('2026-05-21') })
+      await changeTariff({ kind: 'add', newProvider: provider, plan })
+      await db.sync_outbox.where('table_name').equals('providers').modify({
+        retry_count: 1, last_attempt_at: now, next_attempt_at: new Date(now.getTime() + 60_000),
+        last_error: 'offline',
+      })
+      const queue = await db.sync_outbox.toArray()
+      expect(queue).toMatchObject([
+        { table_name: 'providers', action: 'INSERT', payload: { id: provider.id }, retry_count: 1 },
+        { table_name: 'charging_plans', action: 'INSERT', payload: { id: plan.id, provider_id: provider.id } },
+      ])
+      const unrelated = buildProvider({ id: 'other', name: 'Elli' })
+      finishDownload([buildProvider({ name: 'Older name' }), unrelated])
+      const result = await pull
+
+      // Assert: Only the unrelated provider refreshes. Both payloads and retry state survive.
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.get(provider.id)).toStrictEqual(queue[0].payload)
+      expect(await db.charging_plans.get(plan.id)).toStrictEqual(queue[1].payload)
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+      expect(await db.providers.get(unrelated.id)).toEqual(unrelated)
+    })
+
+    it('cannot lose a save that starts while the protection check is running', async () => {
+      // Arrange: An unrelated queued write gives the check an outbox row to read.
+      const provider = buildProvider({ name: 'Before' })
+      await db.providers.add(provider)
+      await db.sync_outbox.add({
+        table_name: 'providers', action: 'INSERT', timestamp: utc('2026-05-21'),
+        payload: buildProvider({ id: 'queued', name: 'Shell' }),
+      })
+      serveProviders([{ ...provider, name: 'Remote' }])
+      let save: Promise<void> | undefined
+      function saveDuringCheck(item: SyncOutbox) {
+        // A separate transaction, requested while the check holds its own.
+        save ??= Dexie.ignoreTransaction(() => saveProvider({ ...provider, name: 'Local edit' }))
+        return item
+      }
+      db.sync_outbox.hook('reading', saveDuringCheck)
+      onTestFinished(() => db.sync_outbox.hook('reading').unsubscribe(saveDuringCheck))
+
+      // Act
+      const result = await initialSync()
+      expect(save).toBeDefined()
+      await save
+
+      // Assert: The save runs after the refresh instead of between its check and write.
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.get(provider.id)).toMatchObject({ name: 'Local edit' })
+    })
+
+    it('skips foreign rows and local owner collisions but ignores a foreign queued write', async () => {
+      // Arrange
+      const collision = buildProvider({ id: 'collision', user_id: 'other' })
+      const eligible = buildProvider({ id: 'eligible', name: 'Elli' })
+      await db.providers.bulkAdd([collision, { ...eligible, name: 'Before' }])
+      await db.sync_outbox.add({
+        table_name: 'providers', action: 'UPDATE', timestamp: utc('2026-05-21'),
+        payload: { ...eligible, user_id: 'other' },
+      })
+      const queue = await db.sync_outbox.toArray()
+      serveProviders([
+        buildProvider({ id: 'foreign', user_id: 'other' }),
+        buildProvider({ id: collision.id }),
+        eligible,
+      ])
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.toArray()).toEqual([collision, eligible])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+    })
+
+    it('rolls back the provider batch if the account changes before commit', async () => {
+      // Arrange: Cancel after IndexedDB accepts a write, while the transaction is still open.
+      const controller = new AbortController()
+      serveProviders([buildProvider(), buildProvider({ id: 'second', name: 'Elli' })])
+      function changeAccount(this: CreatingHookContext<Provider, string>) {
+        this.onsuccess = () => controller.abort()
+      }
+      db.providers.hook('creating', changeAccount)
+      onTestFinished(() => db.providers.hook('creating').unsubscribe(changeAccount))
+
+      // Act
+      const result = await initialSync({ signal: controller.signal })
+
+      // Assert
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.providers.status).toBe('aborted')
+      expect(await db.providers.count()).toBe(0)
+      expect(supabase.from).not.toHaveBeenCalledWith('charging_plans')
+    })
+
+    it('leaves a missing queued provider absent and preserves a pending soft deletion', async () => {
+      // Arrange
+      const now = utc('2026-05-21')
+      const missing = buildProvider({ id: 'missing' })
+      const removed = buildProvider({ id: 'removed', name: 'Elli', deleted_at: now })
+      const absentFromDownload = buildProvider({ id: 'local-only', name: 'Shell' })
+      await db.providers.bulkAdd([removed, absentFromDownload])
+      await db.sync_outbox.bulkAdd([
+        { table_name: 'providers', action: 'INSERT', payload: missing, timestamp: now },
+        { table_name: 'providers', action: 'DELETE', payload: removed, timestamp: now },
+      ])
+      const queue = await db.sync_outbox.toArray()
+      serveProviders([missing, { ...removed, deleted_at: undefined }])
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.get(missing.id)).toBeUndefined()
+      expect(await db.providers.get(removed.id)).toStrictEqual(removed)
+      expect(await db.providers.get(absentFromDownload.id)).toStrictEqual(absentFromDownload)
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+    })
+
+    it('downloads the canonical ID without resolving a terminal provider name conflict', async () => {
+      // Arrange: The staged provider and its tariff still await explicit confirmation.
+      const staged = buildProvider()
+      const plan = buildChargingPlan()
+      const canonical = buildProvider({ id: 'canonical', name: 'IONITY' })
+      const now = utc('2026-05-21')
+      await db.providers.add(staged)
+      await db.charging_plans.add(plan)
+      await db.sync_outbox.bulkAdd([
+        { table_name: 'providers', action: 'INSERT', payload: staged, timestamp: now,
+          retry_count: 1, last_attempt_at: now, failure_kind: 'provider-name-conflict',
+          last_error: 'Provider name already exists remotely (active, case-insensitive)' },
+        { table_name: 'charging_plans', action: 'INSERT', payload: plan, timestamp: now },
+      ])
+      const queue = await db.sync_outbox.toArray()
+      const later = utc('2026-05-22')
+      serveProviders([{ ...staged, updated_at: later, deleted_at: later }, canonical])
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.get(canonical.id)).toEqual(canonical)
+      expect(await db.providers.get(staged.id)).toStrictEqual(staged)
+      expect(await db.charging_plans.get(plan.id)).toStrictEqual(plan)
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queue)
+    })
+
+    it('allows an older provider after the last acknowledgement even with its tariff pending', async () => {
+      // Arrange: Only the first provider write is eligible in the first pass.
+      const now = utc('2026-05-21')
+      const retry = utc('2026-05-22')
+      const original = buildProvider({ created_at: utc('2026-05-20'), updated_at: utc('2026-05-20') })
+      const latest = { ...original, name: 'Local edit', updated_at: now }
+      const plan = buildChargingPlan()
+      await db.providers.add(latest)
+      await db.charging_plans.add(plan)
+      await db.sync_outbox.bulkAdd([
+        { table_name: 'providers', action: 'INSERT', payload: original, timestamp: now },
+        { table_name: 'providers', action: 'UPDATE', payload: latest, timestamp: now, next_attempt_at: retry },
+        { table_name: 'charging_plans', action: 'INSERT', payload: plan, timestamp: now,
+          next_attempt_at: utc('2026-05-23') },
+      ])
+      const [, edit, tariff] = await db.sync_outbox.toArray()
+      serveProviders([original])
+
+      // Act: Refresh after each successful upload.
+      await processOutbox({ now: () => now })
+      await initialSync()
+      expect(await db.sync_outbox.toArray()).toStrictEqual([edit, tariff])
+      expect(await db.providers.get(latest.id)).toStrictEqual(latest)
+      await processOutbox({ now: () => retry })
+      await initialSync()
+
+      // Assert: The remaining tariff entry protects only its own row.
+      expect(await db.sync_outbox.toArray()).toStrictEqual([tariff])
+      expect(await db.providers.get(latest.id)).toEqual(original)
+      expect(await db.charging_plans.get(plan.id)).toStrictEqual(plan)
+    })
+  })
+
   it('should pull data from Supabase into Dexie during initialSync', async () => {
     // Arrange: Return provider rows from the mocked Supabase select call.
     const mockProviders = [
@@ -2745,7 +2950,7 @@ describe('syncEngine', () => {
     vi.mocked(supabase.from).mockReturnValue({ select: mockSelect } as unknown as ReturnType<typeof supabase.from>)
 
     // Act: Hydrate local data from Supabase.
-    await initialSync()
+    await initialSync({ userId: 'u1' })
 
     // Assert: Remote provider rows are available in Dexie.
     const localProviders = await db.providers.toArray()
@@ -2770,7 +2975,7 @@ describe('syncEngine', () => {
     }) as unknown as ReturnType<typeof supabase.from>)
 
     // Act: Hydrate the remote provider into Dexie.
-    await initialSync()
+    await initialSync({ userId: 'u1' })
 
     // Assert: Local domain timestamps satisfy the Date-based provider contract.
     const localProvider = await db.providers.get('provider-date-normalization')
@@ -2817,7 +3022,7 @@ describe('syncEngine', () => {
     abortController.abort()
     await clearLocalUserData()
     resolveProviderHydration?.({
-      data: [buildProvider({ id: 'delayed-provider', user_id: 'former-user' })],
+      data: [buildProvider({ id: 'delayed-provider' })],
       error: null
     })
     await hydrationPromise

@@ -222,7 +222,16 @@ Rollback may disable recovery UI and service entry points, but retains the
 upgraded database, replay guards, and local-writer guards; forward repair is
 required after recovery has been used.
 
-Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. A matching remote provider can still replace a pending local provider. There is no general multi-writer merge.
+Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. There is no general multi-writer merge.
+
+Provider refresh applies only the authenticated owner's rows. After download,
+one abortable transaction checks local ownership and the outbox before writing.
+It skips IDs held by another owner or covered by this owner's queued provider
+writes, even if the local row is missing. Other IDs can refresh, including a
+canonical provider with the same name. Tariff references stay unchanged until
+explicit conflict confirmation. A pending tariff alone does not prevent refresh
+after the last provider write is acknowledged. See
+[ADR 005](./adr/005-outbox-sync-strategy.md#provider-reconciliation).
 
 Tariff refresh checks local ownership and pending changes in the same abortable
 transaction that writes downloaded versions. A queued insert, edit or deletion
