@@ -66,9 +66,11 @@ records have their own lists in the same files.
 | Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
 
 An upsert leaves an omitted column unchanged, so a value the driver can clear
-must be uploaded as `null`. Tariff uploads do this. Session uploads currently
-do not: clearing the odometer reading, a charge level or added energy removes
-it on the device only, and a later download can bring the old value back.
+must be uploaded as `null`. Tariff and session uploads do this. Leave
+`deleted_at` omitted, because a `null` would revive a record deleted elsewhere.
+A session cleared and uploaded before this rule applied to sessions can still
+hold the old value remotely, and a download can bring it back. Clearing it
+again removes it.
 
 ### Rolling out a remote change
 
