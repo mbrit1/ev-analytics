@@ -695,6 +695,30 @@ describe('App auth gating', () => {
     expect(screen.queryByText('Tariff Edit Form')).not.toBeInTheDocument();
   });
 
+  it('keeps the editor address when Strict Mode replays setup with a disposed owner', () => {
+    // Arrange: The auth provider ends its owner on cleanup, also during the replay.
+    window.history.replaceState({}, '', '#tariffs/edit/one');
+    const owner = new AbortController();
+    const auth = {
+      user: { id: 'user-1' } as never, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
+    };
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: owner.signal });
+    const Provider = () => {
+      React.useEffect(() => () => owner.abort(), []);
+      return <App />;
+    };
+
+    // Act
+    const view = render(<Provider />, { reactStrictMode: true });
+    expect(owner.signal.aborted).toBe(true);
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: new AbortController().signal });
+    view.rerender(<Provider />);
+
+    // Assert
+    expect(window.location.hash).toBe('#tariffs/edit/one');
+    expect(screen.getByText('Tariff Edit Form')).toBeInTheDocument();
+  });
+
   it('keeps a locally available direct target editable while tariff hydration remains pending', async () => {
     // Arrange: Load an edit target before remote providers and plans have hydrated.
     window.history.replaceState({}, '', '#tariffs/edit/provider-1%3A%3Alidl');

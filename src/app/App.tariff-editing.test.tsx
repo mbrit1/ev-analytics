@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import App from './App';
 import { useAuth } from '../features/auth';
 import type { TariffFormState, TariffRestoreRequest } from '../features/charging-plans';
 import { useSyncStatus } from '../features/offline-sync';
+
+const lateSave = vi.hoisted(() => ({ finish: () => {} }));
 
 vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
@@ -89,6 +91,12 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
               }}
             >
               Save Tariff
+            </button>
+            <button
+              type="button"
+              onClick={() => { lateSave.finish = () => onSaveComplete('provider-1::lidl plus'); }}
+            >
+              Save Slowly
             </button>
             <button type="button" onClick={() => onSaveComplete(null)}>
               Delete Tariff
@@ -313,6 +321,28 @@ describe('App tariff editing', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add Tariff' })).toHaveFocus());
     expect(mockScrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' });
     expect(window.location.hash).toBe('#tariffs');
+  });
+
+  it('keeps an editor opened with Forward when an earlier create save finishes late', async () => {
+    // Arrange: Leave an editor with Back, then start saving a new tariff.
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Tariffs' }));
+    await user.click(await screen.findByRole('link', { name: 'Open tariff Ionity Lidl' }));
+    act(() => window.history.back());
+    await user.click(await screen.findByRole('button', { name: 'Add Tariff' }));
+    await user.click(screen.getByRole('button', { name: 'Save Slowly' }));
+    act(() => window.history.forward());
+    expect(await screen.findByRole('heading', { name: 'Edit Tariff' })).toBeInTheDocument();
+    const { hash } = window.location;
+
+    // Act
+    act(() => lateSave.finish());
+
+    // Assert
+    expect(screen.getByRole('heading', { name: 'Edit Tariff' })).toBeInTheDocument();
+    expect(window.location.hash).toBe(hash);
+    expect(hash).toBe('#tariffs/edit/provider-1%3A%3Alidl');
   });
 
   it('closes an editor and clears pending tariff restoration when the user leaves the Tariffs tab', async () => {
