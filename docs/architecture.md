@@ -48,12 +48,14 @@ The app shell may compose and lazy-load feature UI. Domain behavior remains insi
 
 The controller in `src/app/tariffLocation.ts` owns the active tab, Tariffs
 form, list position, focus request and browser history. The shell subscribes
-through `useTariffLocation` and supplies the settled user identity. The
-charging-plans feature resolves owner-scoped data, supplies native anchors
-and performs scrolling and focus once the target is available.
+through `useTariffLocation` and supplies the settled user identity and its
+owner signal. The charging-plans feature resolves owner-scoped data, supplies
+native anchors and performs scrolling and focus once the target is available.
 
 `#tariffs` is the list and `#tariffs/edit/<encoded logical key>` the editor.
-Switching to `/scheduled/<version ID>` or `/new` replaces the same editor entry.
+Below it, `/scheduled/<version ID>` opens one upcoming version and `/new` the
+form for adding upcoming prices. All of them can be loaded directly. Switching
+between prices replaces the same editor entry.
 Cancel goes Back only to a known list predecessor. Saving an edit replaces
 the editor with the list. Add tariff stays on the existing list entry throughout.
 See [ADR 011](adr/011-tariffs-navigation-and-overlays.md) for the history and
