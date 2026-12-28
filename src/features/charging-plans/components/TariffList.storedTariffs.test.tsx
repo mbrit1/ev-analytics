@@ -44,7 +44,7 @@ function Harness() {
       onSaveComplete={(key) => {
         setFormState({ mode: 'closed' });
         setRestorationRequest({
-          type: 'position', scrollY: 0, focusTariffKey: key, ...(key == null ? { focusAction: 'add-tariff' } : {}),
+          scrollY: 0, focusTariffKey: key, ...(key == null ? { focusAction: 'add-tariff' } : {}),
         });
       }}
       restorationRequest={restorationRequest}

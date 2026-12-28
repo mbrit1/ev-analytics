@@ -17,7 +17,6 @@ export function useSignOutFlow(
   userId: string | undefined,
   signOut: ReturnType<typeof useAuth>['signOut'],
   openReview: (input: ProviderConflictRecoveryOpenInput) => void,
-  onSuccess: () => void,
 ) {
   const active = useRef<Attempt | null>(null)
   const [dialog, setDialog] = useState<{ view: SignOutView; trigger: HTMLButtonElement } | null>(null)
@@ -62,7 +61,6 @@ export function useSignOutFlow(
         setDialog({ trigger, view })
         return
       }
-      onSuccess()
     } catch {
       // The SDK can emit SIGNED_OUT before local cleanup finishes.
       console.error('Sign-out failed.')

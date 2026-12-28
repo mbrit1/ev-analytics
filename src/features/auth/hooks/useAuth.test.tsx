@@ -357,6 +357,22 @@ describe('useAuth', () => {
     expect(result.current.user).toBeNull();
   });
 
+  it('keeps the mock identity when the client reports that it has no stored session yet', () => {
+    // Arrange: Mock mode is signed in from the first render.
+    mockIsMockMode.mockReturnValue(true);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    const signal = result.current.ownerSignal;
+    const notify = mockOnAuthStateChange.mock.calls[0][0];
+
+    // Act: Empty storage is reported before the seeded session is accepted.
+    act(() => notify('INITIAL_SESSION', null));
+    act(() => notify('SIGNED_IN', MOCK_AUTH_SESSION));
+
+    // Assert: A replaced signal would look like a sign-out and drop the open tariff address.
+    expect(result.current.ownerSignal).toBe(signal);
+    expect(signal?.aborted).toBe(false);
+  });
+
   it('seeds the Supabase client identity in mock mode for security rechecks', async () => {
     // Arrange: The mock auth client has no verified user before its session is seeded.
     mockIsMockMode.mockReturnValue(true);
