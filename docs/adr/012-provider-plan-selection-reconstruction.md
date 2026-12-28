@@ -118,7 +118,7 @@ conflict and retry rules must still be deterministic before implementation.
   charging-plan-validity-based tariff retirement remain in force.
 - Initial hydration and outbox replay require a selection-history contract
   that respects ownership, dependencies, local pending work, and tombstones.
-- ADR 005 and `docs/architecture.md` continue to describe current behavior;
+- ADR 005 and the [sync guide](../architecture/offline-sync.md) continue to describe current behavior;
   they link to this accepted decision and distinguish implemented local
   guarantees from pending remote continuity.
 

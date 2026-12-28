@@ -1,6 +1,6 @@
 # Contributing to EV Analytics
 
-Thank you for improving EV Analytics. This guide is the canonical engineering workflow for human contributors. Start with `README.md` for the product overview, use `docs/architecture.md` for implemented technical behavior, and use `docs/infrastructure-runbook.md` for environment provisioning and deployment.
+Thank you for improving EV Analytics. This guide is the canonical engineering workflow for human contributors. Start with `README.md` for the product overview, use the [architecture map](docs/architecture.md#where-to-start) to find implemented behavior, and use `docs/infrastructure-runbook.md` for environment provisioning and deployment.
 
 ## Coding Tools
 
@@ -30,12 +30,31 @@ Detailed guidance belongs in one canonical document. Other documents should prov
 | [`README.md`](./README.md) | Product overview, quick start, commands, and documentation navigation | Capabilities, prerequisites, commands, or entry points change |
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Human engineering workflow and documentation ownership | Coding, testing, review, or contribution policy changes |
 | [`AGENTS.md`](./AGENTS.md) | Durable repository instructions for coding agents | Agent constraints, required checks, or handoff rules change |
-| [`docs/architecture.md`](./docs/architecture.md) | Implemented current-state layers, data flows, models, and semantics | Runtime behavior, boundaries, persistence, synchronization, or analytics change |
+| [`docs/architecture.md`](./docs/architecture.md) | System overview, shared rules and task index | System boundaries, dependencies, shared rules or guide locations change |
+| [Architecture topic guides](./docs/architecture/) | Implemented behavior, failure cases, limits and links to code and tests | Domain rules, data flows, persistence, authentication, navigation or analytics change |
 | [`docs/adr/`](./docs/adr/) | Rationale and history for significant architectural decisions | A significant decision is introduced, reversed, or superseded |
 | [`docs/infrastructure-runbook.md`](./docs/infrastructure-runbook.md) | Provisioning, deployment, validation, and operational troubleshooting | Schema provisioning, environment variables, hosting, or deployment changes |
 | [`docs/design/`](./docs/design/) | Current UI design-system baseline and review checklist | UI-governance reference changes |
 
-Use these documentation-change triggers:
+### Maintaining the architecture guides
+
+Start with the [task index](docs/architecture.md#where-to-start). Give each
+rule one home and link to it from related guides. For example, [tariffs](docs/architecture/tariffs.md#retirement)
+explains when a version ends. [Sessions](docs/architecture/sessions.md#save-validation)
+explains how a save checks the version.
+
+Keep the overview short. In a topic guide, lead with the behavior a reader
+needs to understand. Make important constraints, failure cases and limitations
+easy to find. Link to representative implementation files, tests and ADRs.
+Use the [glossary](GLOSSARY.md) for product terms.
+
+Use a Mermaid diagram, timeline or table when it clarifies a relationship,
+sequence or calculation. Keep the essential rule readable in Markdown.
+Preview changed diagrams and check them against the code and schema.
+`npm run docs:check` checks links and anchors but cannot verify diagram
+rendering or the behavior described.
+
+### When to update documentation
 
 - Schema or RLS changes require review of the architecture guide, infrastructure runbook, and relevant ADRs.
 - Toolchain or command changes require review of README, CONTRIBUTING, CI, and agent verification instructions.
@@ -193,4 +212,4 @@ Do not commit secrets. Local Supabase credentials belong in `.env.local`; `.env.
 
 Use `docs/infrastructure-runbook.md` for Supabase provisioning, environment validation, deployment, and operational troubleshooting.
 
-Current architecture belongs in `docs/architecture.md`; architectural rationale belongs in `docs/adr/`. Git history preserves superseded feature designs and implementation plans without treating them as current documentation.
+Record the rationale for significant architecture decisions in `docs/adr/`. Git history preserves superseded feature designs and implementation plans without treating them as current documentation.

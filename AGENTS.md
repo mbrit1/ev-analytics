@@ -1,6 +1,6 @@
 # Coding Agent Instructions
 
-These instructions apply to the entire repository. Human contributors should start with `README.md` and `CONTRIBUTING.md`. Implemented technical behavior is documented in `docs/architecture.md`; infrastructure procedures are in `docs/infrastructure-runbook.md`.
+These instructions apply to the entire repository. Human contributors should start with `README.md` and `CONTRIBUTING.md`. Use the [architecture map](docs/architecture.md#where-to-start) to select the relevant topic guide, related decisions and tests. Infrastructure procedures are in `docs/infrastructure-runbook.md`.
 
 ## Repository Map
 
@@ -109,4 +109,4 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 Summarize changed files, verification performed, and remaining risks. Report the hash and message of each commit created, or suggest a Conventional Commit message for uncommitted changes. Note UI design deviations as either `local exception` or `promote to master`.
 
-See `CONTRIBUTING.md` for the full human workflow, `docs/architecture.md` for implemented behavior, and `docs/adr/` for the decisions behind these constraints.
+When behavior changes, update the affected guide in `docs/architecture/` and its diagrams or test links as needed. Update the map when boundaries or navigation between guides change. See [documentation ownership](CONTRIBUTING.md#documentation-ownership) and `docs/adr/` for decision history.

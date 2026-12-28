@@ -747,7 +747,7 @@ Vite embeds `VITE_*` variables at build time. Confirm the values available to th
 
 - [README](../README.md): project overview and development commands
 - [Contributor guide](../CONTRIBUTING.md): human engineering workflow and conventions
-- [Current architecture](./architecture.md): implemented data flow, persistence, and synchronization behavior
+- [Architecture map](./architecture.md) and [offline sync](./architecture/offline-sync.md) for data flow, persistence and recovery limits
 - [Coding-agent instructions](../AGENTS.md): durable repository constraints for coding agents
 - [ADR 004](./adr/004-supabase-auth-and-rls.md): authentication and RLS decision
 - [ADR 005](./adr/005-outbox-sync-strategy.md): offline synchronization decision
