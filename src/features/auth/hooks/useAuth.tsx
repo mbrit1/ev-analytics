@@ -191,7 +191,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .catch(() => { if (hydrating) applySession(null); });
     }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      // Mock mode is already signed in when the client reports its empty storage.
+      if (mock && event === 'INITIAL_SESSION') return;
       hydrating = false;
       applySession(next);
     });

@@ -449,6 +449,36 @@ the ownership rules above.
   incoming portal takes ownership before the outgoing portal releases the
   background. Recovery focuses Cancel when its opening review enables it.
 
+### Tariffs location ownership refinement (2026-12-27)
+
+Issue #448 refines rules 2, 6, 7 and 8. The app-owned location controller
+owns the active tab, form, list entry identity, scroll position and restore
+request. The shell subscribes to its snapshot and reports the settled principal.
+A single reset clears transient location state on leaving Tariffs or changing
+accounts. Sign-out also removes the address and marker. A direct account
+change resolves the address afresh without the previous list predecessor.
+Repeating the same principal leaves the form alone.
+
+- Each new marker uses a random UUID so entry identities survive reloads
+  without restarting a counter. It also names the account that left the entry.
+  Another account can open the entry's tab or address, but starts without its
+  list position. Sign-out can only clean the current entry, so older ones rely
+  on this check. Markers without an account count as another account's.
+- Only Cancel in an editor can go Back, and only when its predecessor matches
+  the list entry last observed by this controller. Otherwise Cancel replaces
+  the editor with the list.
+- Saving or deleting in an editor always replaces its entry with the list.
+  This can leave two consecutive list entries, but Forward cannot reopen
+  the old address after a rename or deletion.
+- Add tariff, including creation from a retired tariff, has no history entry.
+  Opening, cancelling and saving leave the list marker intact.
+- A scroll event updates the position only while the list and its address
+  are both active. Back can finish after Cancel has already shown the list.
+  The list acknowledges the specific restore request it completed so a late
+  completion cannot clear a newer request.
+- Cancel and Back restore the exact list position, even when the focused card
+  is offscreen. Saving can move the card, so focus then scrolls it into view.
+
 ## Preserved Product and Data Contracts
 
 - Creation and editing remain available offline and persist through existing

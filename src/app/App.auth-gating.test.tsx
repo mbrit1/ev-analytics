@@ -674,89 +674,49 @@ describe('App auth gating', () => {
     expect(await screen.findByText('Tariff Edit Form')).toBeInTheDocument();
   });
 
-  it('clears a signed-out tariff editor location and transient state instead of preserving it for the next principal', async () => {
-    // Arrange: Render the authenticated app from an in-app editor entry with list restoration state.
-    window.history.replaceState({
-      unrelated: 'keep-me',
-      evAnalytics: {
-        tab: 'tariffs',
-        entryId: 'edit-user-1',
-        tariffListPredecessorId: 'list-user-1',
-        tariffListScrollY: 640,
-      },
-    }, '', '#tariffs/edit/provider-1%3A%3Alidl');
-    const authenticatedUser = {
-      id: 'user-1', email: 'driver@example.com', app_metadata: {}, user_metadata: {},
-      aud: 'authenticated', created_at: new Date().toISOString(),
-    } as never;
-    vi.mocked(useAuth).mockReturnValue({
-      user: authenticatedUser, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
-    });
+  it('clears the editor when sign-out and same-account sign-in share one render', () => {
+    // Arrange
+    window.history.replaceState({}, '', '#tariffs/edit/one');
+    const owner = new AbortController();
+    const auth = {
+      user: { id: 'user-1' } as never, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
+    };
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: owner.signal });
     const view = render(<App />);
-    expect(await screen.findByText('Tariff Edit Form')).toBeInTheDocument();
+    expect(screen.getByText('Tariff Edit Form')).toBeInTheDocument();
 
-    // Act: Simulate the auth transition produced by a completed sign-out.
-    vi.mocked(useAuth).mockReturnValue({
-      user: null, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
-    });
-    await act(async () => {
-      view.rerender(<App />);
-    });
+    // Act
+    owner.abort();
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: new AbortController().signal });
+    view.rerender(<App />);
 
-    // Assert: The next principal cannot inherit the former editor or restoration entry.
-    expect(screen.getByTestId('login-form')).toBeInTheDocument();
+    // Assert
     expect(window.location.hash).toBe('');
-    expect(window.history.state).toMatchObject({ unrelated: 'keep-me' });
-    const marker = window.history.state.evAnalytics;
-    expect(marker == null || (
-      marker.tariffListPredecessorId == null
-      && marker.tariffListScrollY == null
-    )).toBe(true);
+    expect(screen.queryByText('Tariff Edit Form')).not.toBeInTheDocument();
   });
 
-  it('clears tariff edit transient state before resolving the same recognized location for a different principal', async () => {
-    // Arrange: Start user one from an actual in-app editor marker with a list predecessor and scroll snapshot.
-    window.history.replaceState({
-      unrelated: 'keep-me',
-      evAnalytics: {
-        tab: 'tariffs',
-        entryId: 'edit-user-1',
-        tariffListPredecessorId: 'list-user-1',
-        tariffListScrollY: 640,
-      },
-    }, '', '#tariffs/edit/provider-1%3A%3Alidl');
-    const firstUser = {
-      id: 'user-1', email: 'first@example.com', app_metadata: {}, user_metadata: {},
-      aud: 'authenticated', created_at: new Date().toISOString(),
-    } as never;
-    const secondUser = {
-      id: 'user-2', email: 'second@example.com', app_metadata: {}, user_metadata: {},
-      aud: 'authenticated', created_at: new Date().toISOString(),
-    } as never;
-    vi.mocked(useAuth).mockReturnValue({
-      user: firstUser, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
-    });
-    const view = render(<App />);
-    expect(await screen.findByText('Tariff Edit Form')).toBeInTheDocument();
+  it('keeps the editor address when Strict Mode replays setup with a disposed owner', () => {
+    // Arrange: The auth provider ends its owner on cleanup, also during the replay.
+    window.history.replaceState({}, '', '#tariffs/edit/one');
+    const owner = new AbortController();
+    const auth = {
+      user: { id: 'user-1' } as never, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
+    };
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: owner.signal });
+    const Provider = () => {
+      React.useEffect(() => () => owner.abort(), []);
+      return <App />;
+    };
 
-    // Act: Replace the authenticated principal while retaining the browser location.
-    vi.mocked(useAuth).mockReturnValue({
-      user: secondUser, session: null, loading: false, signIn: vi.fn(), signOut: mockSignOut,
-    });
-    await act(async () => {
-      view.rerender(<App />);
-    });
+    // Act
+    const view = render(<Provider />, { reactStrictMode: true });
+    expect(owner.signal.aborted).toBe(true);
+    vi.mocked(useAuth).mockReturnValue({ ...auth, ownerSignal: new AbortController().signal });
+    view.rerender(<Provider />);
 
-    // Assert: User two gets a direct editor marker, never user one's list predecessor or scroll snapshot.
-    expect(await screen.findByText('Tariff Edit Form')).toBeInTheDocument();
-    expect(window.history.state).toMatchObject({
-      unrelated: 'keep-me',
-      evAnalytics: {
-        tab: 'tariffs',
-        tariffListPredecessorId: null,
-        tariffListScrollY: 0,
-      },
-    });
+    // Assert
+    expect(window.location.hash).toBe('#tariffs/edit/one');
+    expect(screen.getByText('Tariff Edit Form')).toBeInTheDocument();
   });
 
   it('keeps a locally available direct target editable while tariff hydration remains pending', async () => {

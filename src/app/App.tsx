@@ -5,7 +5,7 @@ import { SignOutDialog } from './SignOutDialog'
 import { useSignOutFlow } from './useSignOutFlow'
 import { visibleSignOutControl } from './visibleSignOutControl'
 import { useAuth, LoginForm } from '../features/auth'
-import { TariffList, type TariffEditTarget } from '../features/charging-plans'
+import { TariffList } from '../features/charging-plans'
 import {
   ChargingHistory,
   SessionForm,
@@ -26,14 +26,8 @@ import { Navigation, PageActionSlab } from '../shared/ui'
 import { retainDialogBackground } from '../shared/ui/isolateDialogBackground'
 import { type NavigationTab } from '../shared/ui/Navigation/types'
 import { AnalyticsPage } from '../features/analytics'
-import {
-  newTariffMarker,
-  parseTariffLocation,
-  readTariffHistoryMarker,
-  tariffEditHref,
-  withTariffHistoryMarker,
-  withoutTariffHistoryMarker,
-} from './tariffNavigation'
+import { useTariffLocation } from './useTariffLocation'
+import { tariffEditHref } from './tariffLocation'
 
 type SessionFormState =
   | { mode: 'closed' }
@@ -43,15 +37,6 @@ type SessionFormState =
 type HistoryRestoreRequest =
   | { type: 'position'; scrollY: number; focusSessionId?: string | null }
   | { type: 'session'; sessionId: string }
-
-type TariffFormState =
-  | { mode: 'closed' }
-  | { mode: 'create' }
-  | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget }
-
-type TariffRestoreRequest =
-  | { type: 'position'; scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' }
-  | { type: 'tariff'; tariffKey: string }
 
 type TariffModalState = {
   isOpen: boolean;
@@ -75,23 +60,17 @@ function App() {
     userId: user?.id,
     onRecoveryCommitted: handleRecoveryCommitted,
   })
-  const [activeTab, setActiveTab] = useState<NavigationTab>('sessions')
   const [sessionFormState, setSessionFormState] = useState<SessionFormState>({ mode: 'closed' })
   const [historyRestoreRequest, setHistoryRestoreRequest] = useState<HistoryRestoreRequest | null>(null)
-  const [tariffFormState, setTariffFormState] = useState<TariffFormState>({ mode: 'closed' })
-  const [tariffRestoreRequest, setTariffRestoreRequest] = useState<TariffRestoreRequest | null>(null)
   const [tariffModalState, setTariffModalState] = useState<TariffModalState>({ isOpen: false, isPending: false })
   const isSessionFormOpen = sessionFormState.mode !== 'closed'
   const historyScrollSnapshotRef = useRef(0)
   const mainRef = useRef<HTMLElement>(null)
   const addSessionButtonRef = useRef<HTMLButtonElement>(null)
   const shouldRestoreCreateFocusRef = useRef(false)
-  const tariffScrollSnapshotRef = useRef(0)
-  const principalIdRef = useRef<string | null>(null)
-  const activeTariffEditKeyRef = useRef<string | null>(null)
-  const isTariffListVisibleRef = useRef(false)
-  const tariffListEntryIdRef = useRef<string | null>(null)
   const userId = user?.id
+  const { controller, activeTab, form: tariffFormState, restoreRequest: tariffRestoreRequest } =
+    useTariffLocation(loading, userId, ownerSignal)
   const [sessionStateOwner, setSessionStateOwner] = useState(ownerSignal)
 
   // App stays mounted behind the login form, so session state must not outlive its account.
@@ -132,149 +111,6 @@ function App() {
     releaseTariffBackground.current = undefined
   }, [])
 
-  const applyTariffLocation = useCallback(() => {
-    const location = parseTariffLocation(window.location.hash)
-    const marker = readTariffHistoryMarker(window.history.state)
-    if (location.kind === 'malformed') {
-      const replacementMarker = newTariffMarker('tariffs', { tariffListScrollY: 0 })
-      window.history.replaceState(withTariffHistoryMarker(window.history.state, replacementMarker), '', '#tariffs')
-      activeTariffEditKeyRef.current = null
-      tariffListEntryIdRef.current = replacementMarker.entryId
-      setActiveTab('tariffs')
-      setTariffFormState({ mode: 'closed' })
-      setTariffRestoreRequest(null)
-      return
-    }
-    if (location.kind === 'edit') {
-      const needsAdoption = marker == null || marker.tab !== 'tariffs'
-      const shouldRefreshScroll = !needsAdoption
-        && isTariffListVisibleRef.current
-        && marker.tariffListScrollY !== tariffScrollSnapshotRef.current
-      const nextMarker = needsAdoption
-        ? newTariffMarker('tariffs', {
-          tariffListPredecessorId: null,
-          tariffListScrollY: 0,
-        })
-        : shouldRefreshScroll
-          ? { ...marker, tariffListScrollY: tariffScrollSnapshotRef.current }
-          : marker
-      if (needsAdoption || shouldRefreshScroll) {
-        window.history.replaceState(withTariffHistoryMarker(window.history.state, nextMarker), '', window.location.href)
-      }
-      if (nextMarker.tariffListPredecessorId == null) {
-        tariffListEntryIdRef.current = null
-      }
-      isTariffListVisibleRef.current = false
-      activeTariffEditKeyRef.current = location.logicalTariffKey
-      setActiveTab('tariffs')
-      setTariffRestoreRequest(null)
-      setTariffFormState({
-        mode: 'edit',
-        logicalTariffKey: location.logicalTariffKey,
-        target: location.target,
-      })
-      return
-    }
-    if (location.kind === 'list') {
-      const needsAdoption = marker == null
-        || marker.tab !== 'tariffs'
-        || marker.tariffListPredecessorId != null
-      const nextMarker = needsAdoption
-        ? newTariffMarker('tariffs', { tariffListScrollY: 0 })
-        : marker
-      if (needsAdoption) {
-        window.history.replaceState(withTariffHistoryMarker(window.history.state, nextMarker), '', window.location.href)
-      }
-      const focusTariffKey = activeTariffEditKeyRef.current
-      const scrollY = nextMarker.tariffListScrollY ?? 0
-      tariffScrollSnapshotRef.current = scrollY
-      tariffListEntryIdRef.current = nextMarker.entryId
-      isTariffListVisibleRef.current = true
-      setActiveTab('tariffs')
-      setTariffFormState({ mode: 'closed' })
-      setTariffRestoreRequest(focusTariffKey == null
-        ? null
-        : { type: 'position', scrollY, focusTariffKey })
-      return
-    }
-    activeTariffEditKeyRef.current = null
-    tariffListEntryIdRef.current = null
-    isTariffListVisibleRef.current = false
-    setActiveTab(window.location.hash === '' ? marker?.tab ?? 'sessions' : 'sessions')
-    setTariffFormState({ mode: 'closed' })
-    setTariffRestoreRequest(null)
-  }, [])
-
-  useEffect(() => {
-    window.addEventListener('popstate', applyTariffLocation)
-    return () => window.removeEventListener('popstate', applyTariffLocation)
-  }, [applyTariffLocation])
-
-  useEffect(() => {
-    const isActiveTariffList = activeTab === 'tariffs'
-      && tariffFormState.mode === 'closed'
-      && parseTariffLocation(window.location.hash).kind === 'list'
-    if (!isActiveTariffList) {
-      return
-    }
-
-    const persistTariffListScroll = () => {
-      const marker = readTariffHistoryMarker(window.history.state)
-      if (marker?.tab !== 'tariffs' || marker.tariffListScrollY === window.scrollY) {
-        return
-      }
-      tariffScrollSnapshotRef.current = window.scrollY
-      window.history.replaceState(
-        withTariffHistoryMarker(window.history.state, { ...marker, tariffListScrollY: window.scrollY }),
-        '',
-        window.location.href,
-      )
-    }
-
-    window.addEventListener('scroll', persistTariffListScroll)
-    return () => window.removeEventListener('scroll', persistTariffListScroll)
-  }, [activeTab, tariffFormState.mode])
-
-  useEffect(() => {
-    if (loading) return
-    const previousUserId = principalIdRef.current
-    if (!userId) {
-      if (previousUserId) {
-        window.history.replaceState(
-          withoutTariffHistoryMarker(window.history.state),
-          '',
-          `${window.location.pathname}${window.location.search}`,
-        )
-      }
-      principalIdRef.current = null
-      activeTariffEditKeyRef.current = null
-      tariffListEntryIdRef.current = null
-      isTariffListVisibleRef.current = false
-      tariffScrollSnapshotRef.current = 0
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      return
-    }
-
-    if (previousUserId && previousUserId !== userId) {
-      const location = parseTariffLocation(window.location.hash)
-      const replacement = location.kind === 'edit'
-        ? withTariffHistoryMarker(
-          withoutTariffHistoryMarker(window.history.state),
-          newTariffMarker('tariffs', { tariffListPredecessorId: null, tariffListScrollY: 0 }),
-        )
-        : withoutTariffHistoryMarker(window.history.state)
-      window.history.replaceState(replacement, '', window.location.href)
-      activeTariffEditKeyRef.current = null
-      tariffListEntryIdRef.current = null
-      isTariffListVisibleRef.current = false
-      tariffScrollSnapshotRef.current = 0
-      setTariffRestoreRequest(null)
-    }
-
-    principalIdRef.current = userId
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, [applyTariffLocation, loading, userId])
-
   useEffect(() => {
     // A token refresh can replace the user object while the same owner is syncing.
     const disposeSyncRuntime = startSyncRuntime({ userId });
@@ -285,31 +121,15 @@ function App() {
 
   const handleTabChange = (tab: NavigationTab) => {
     if (tab === activeTab) return
-    const nextMarker = newTariffMarker(tab, { tariffListScrollY: tab === 'tariffs' ? 0 : undefined })
-    window.history.pushState(withTariffHistoryMarker(window.history.state, nextMarker), '', tab === 'tariffs' ? '#tariffs' : `${window.location.pathname}${window.location.search}`)
-    tariffListEntryIdRef.current = tab === 'tariffs' ? nextMarker.entryId : null
-    setActiveTab(tab)
-
+    controller.selectTab(tab)
     if (tab !== 'sessions') {
       shouldRestoreCreateFocusRef.current = false
       setSessionFormState({ mode: 'closed' })
       setHistoryRestoreRequest(null)
     }
-
-    if (tab !== 'tariffs') {
-      activeTariffEditKeyRef.current = null
-      tariffListEntryIdRef.current = null
-      isTariffListVisibleRef.current = false
-      setTariffFormState({ mode: 'closed' })
-      setTariffRestoreRequest(null)
-    }
   }
 
-  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open, () => {
-    activeTariffEditKeyRef.current = null
-    setTariffFormState({ mode: 'closed' })
-    setTariffRestoreRequest(null)
-  })
+  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open)
 
   const handleOpenCreateSession = () => {
     shouldRestoreCreateFocusRef.current = false
@@ -376,83 +196,6 @@ function App() {
     addSessionButton.focus({ preventScroll: true })
     shouldRestoreCreateFocusRef.current = false
   }, [isSessionFormOpen])
-
-  const handleOpenCreateTariff = () => {
-    tariffScrollSnapshotRef.current = window.scrollY
-    setTariffRestoreRequest(null)
-    setTariffFormState({ mode: 'create' })
-  }
-
-  const handleOpenEditTariff = (logicalTariffKey: string) => {
-    const currentMarker = readTariffHistoryMarker(window.history.state)
-    const listMarker = currentMarker?.tab === 'tariffs'
-      ? { ...currentMarker, tariffListScrollY: window.scrollY }
-      : newTariffMarker('tariffs', { tariffListScrollY: window.scrollY })
-    window.history.replaceState(
-      withTariffHistoryMarker(window.history.state, listMarker),
-      '',
-      window.location.href,
-    )
-    window.history.pushState(
-      withTariffHistoryMarker(
-        window.history.state,
-        newTariffMarker('tariffs', {
-          tariffListPredecessorId: listMarker.entryId,
-          tariffListScrollY: window.scrollY,
-        }),
-      ),
-      '',
-      tariffEditHref(logicalTariffKey),
-    )
-    tariffScrollSnapshotRef.current = window.scrollY
-    activeTariffEditKeyRef.current = logicalTariffKey
-    tariffListEntryIdRef.current = listMarker.entryId
-    isTariffListVisibleRef.current = false
-    setTariffRestoreRequest(null)
-    setTariffFormState({ mode: 'edit', logicalTariffKey, target: { kind: 'default' } })
-  }
-
-  /** Reuses the history entry, so that closing the editor never returns to other prices. */
-  const handleSwitchTariffPrices = (logicalTariffKey: string, target: TariffEditTarget) => {
-    window.history.replaceState(window.history.state, '', tariffEditHref(logicalTariffKey, target))
-    setTariffFormState({ mode: 'edit', logicalTariffKey, target })
-  }
-
-  const handleCloseTariffForm = (intent?: 'create-cancel') => {
-    const focusTariffKey = tariffFormState.mode === 'edit'
-      ? tariffFormState.logicalTariffKey
-      : null
-
-    const marker = readTariffHistoryMarker(window.history.state)
-    if (marker?.tariffListPredecessorId != null
-      && marker.tariffListPredecessorId === tariffListEntryIdRef.current) {
-      window.history.back()
-    } else {
-      const replacementMarker = newTariffMarker('tariffs', { tariffListPredecessorId: null })
-      window.history.replaceState(withTariffHistoryMarker(window.history.state, replacementMarker), '', '#tariffs')
-      tariffListEntryIdRef.current = replacementMarker.entryId
-    }
-    setTariffFormState({ mode: 'closed' })
-    setTariffRestoreRequest({
-      type: 'position',
-      scrollY: tariffScrollSnapshotRef.current,
-      focusTariffKey,
-      ...(intent === 'create-cancel' ? { focusAction: 'add-tariff' as const } : {}),
-    })
-  }
-
-  /** Returns to the list and the saved tariff, or to the page action when the tariff was deleted. */
-  const handleTariffSaveComplete = (logicalTariffKey: string | null) => {
-    const replacementMarker = newTariffMarker('tariffs', { tariffListPredecessorId: null })
-    window.history.replaceState(withTariffHistoryMarker(window.history.state, replacementMarker), '', '#tariffs')
-    tariffListEntryIdRef.current = replacementMarker.entryId
-    // A rename changes the key, and going back to the earlier list entry focuses this tariff again.
-    activeTariffEditKeyRef.current = logicalTariffKey
-    setTariffFormState({ mode: 'closed' })
-    setTariffRestoreRequest(logicalTariffKey == null
-      ? { type: 'position', scrollY: 0, focusAction: 'add-tariff' }
-      : { type: 'position', scrollY: tariffScrollSnapshotRef.current, focusTariffKey: logicalTariffKey })
-  }
 
   /**
    * The review button leaves the banner once the conflict is resolved or the connection is lost.
@@ -575,22 +318,22 @@ function App() {
                   key={userId}
                   tariffFormState={tariffFormState}
                   restorationRequest={tariffRestoreRequest ?? undefined}
-                  onCreateTariff={handleOpenCreateTariff}
+                  onCreateTariff={controller.openCreate}
                   getTariffEditHref={tariffEditHref}
-                  onSwitchTariffPrices={handleSwitchTariffPrices}
+                  onSwitchTariffPrices={controller.switchPrices}
                   onEditTariff={(logicalTariffKey, event) => {
                     if (!isOrdinaryLinkActivation(event)) return
                     event.preventDefault()
-                    handleOpenEditTariff(logicalTariffKey)
+                    controller.openEditor(logicalTariffKey)
                   }}
                   tariffLocationHydration={{
                     providers: syncStatus.hydration.providers,
                     chargingPlans: syncStatus.hydration.charging_plans,
                     onRetry: retryActiveSyncRuntime,
                   }}
-                  onCloseForm={handleCloseTariffForm}
-                  onSaveComplete={handleTariffSaveComplete}
-                  onRestorationComplete={() => setTariffRestoreRequest(null)}
+                  onCloseForm={controller.close}
+                  onSaveComplete={key => controller.saved(key, tariffFormState)}
+                  onRestorationComplete={() => controller.restored(tariffRestoreRequest)}
                   recoveryExclusion={recoveryExclusion}
                   onModalStateChange={setTariffModalState}
                 />

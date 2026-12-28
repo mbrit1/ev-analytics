@@ -202,7 +202,6 @@ const renderTariffList = (
     onCloseForm={props.onCloseForm ?? vi.fn()}
     onSaveComplete={props.onSaveComplete ?? vi.fn()}
     onRestorationComplete={props.onRestorationComplete ?? vi.fn()}
-    onFormOpenChange={props.onFormOpenChange}
     recoveryExclusion={props.recoveryExclusion}
     onModalStateChange={props.onModalStateChange}
   />,
@@ -224,7 +223,6 @@ const tariffListElement = (
     onCloseForm={props.onCloseForm ?? vi.fn()}
     onSaveComplete={props.onSaveComplete ?? vi.fn()}
     onRestorationComplete={props.onRestorationComplete ?? vi.fn()}
-    onFormOpenChange={props.onFormOpenChange}
     recoveryExclusion={props.recoveryExclusion}
     onModalStateChange={props.onModalStateChange}
   />
@@ -1216,8 +1214,10 @@ describe('TariffList', () => {
     // Arrange: Render a closed list with a restoration request from the app shell.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
     const onRestorationComplete = vi.fn();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    onTestFinished(() => focus.mockRestore());
     renderTariffList({
-      restorationRequest: { type: 'position', scrollY: 640, focusTariffKey: 'p1::lidl' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::lidl' },
       onRestorationComplete,
     });
 
@@ -1227,6 +1227,40 @@ describe('TariffList', () => {
       expect(screen.getByRole('link', { name: /open tariff ionity lidl/i })).toHaveFocus();
       expect(onRestorationComplete).toHaveBeenCalled();
     });
+    // Focus must not scroll an offscreen card back into view.
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it('lets focus scroll a saved tariff into view', async () => {
+    // Arrange
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    onTestFinished(() => focus.mockRestore());
+
+    // Act
+    renderTariffList({ restorationRequest: { scrollY: 640, focusTariffKey: 'p1::lidl', revealFocus: true } });
+
+    // Assert: Saving can move the card, so the list position alone may not show it.
+    await waitFor(() => expect(screen.getByRole('link', { name: /open tariff ionity lidl/i })).toHaveFocus());
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
+    expect(focus.mock.calls).toEqual([[{ preventScroll: false }]]);
+  });
+
+  it('keeps a position-only restoration pending until the list has loaded', () => {
+    // Arrange: After a reload the page is still too short to scroll.
+    const onRestorationComplete = vi.fn();
+    const props = { restorationRequest: { scrollY: 640 }, onRestorationComplete };
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ isLoading: true, logicalTariffs: [] }));
+    const { rerender } = renderTariffList(props);
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    expect(onRestorationComplete).not.toHaveBeenCalled();
+
+    // Act
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
+    rerender(tariffListElement(props));
+
+    // Assert
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
+    expect(onRestorationComplete).toHaveBeenCalledTimes(1);
   });
 
   it('returns ordinary create cancellation intent to the shell', async () => {
@@ -1250,7 +1284,7 @@ describe('TariffList', () => {
 
     // Act: Request restoration to the now disconnected Add action.
     rerender(tariffListElement({
-      restorationRequest: { type: 'position', scrollY: 0, focusAction: 'add-tariff' },
+      restorationRequest: { scrollY: 0, focusAction: 'add-tariff' },
       onRestorationComplete,
     }));
 
@@ -1288,7 +1322,7 @@ describe('TariffList', () => {
       upcomingVisibility: { kind: 'none' },
     });
     const { rerender } = render(tariffListElement({
-      restorationRequest: { type: 'tariff', tariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 
@@ -1296,7 +1330,7 @@ describe('TariffList', () => {
     expect(onRestorationComplete).not.toHaveBeenCalled();
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [restoredTariff] }));
     rerender(tariffListElement({
-      restorationRequest: { type: 'tariff', tariffKey: 'p1::renamed-tariff' },
+      restorationRequest: { scrollY: 640, focusTariffKey: 'p1::renamed-tariff' },
       onRestorationComplete,
     }));
 

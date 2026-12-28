@@ -66,18 +66,12 @@ vi.mock('../features/charging-plans/components/TariffList', () => ({
     tariffFormState,
     onCreateTariff,
     onCloseForm,
-    onFormOpenChange,
   }: {
     tariffFormState: { mode: 'closed' } | { mode: 'create' } | { mode: 'edit'; logicalTariffKey: string };
     onCreateTariff: () => void;
     onCloseForm: () => void;
-    onFormOpenChange?: (isOpen: boolean) => void;
   }) => {
     const [isActionOverlayOpen, setIsActionOverlayOpen] = React.useState(false);
-
-    React.useEffect(() => {
-      onFormOpenChange?.(tariffFormState.mode !== 'closed');
-    }, [onFormOpenChange, tariffFormState.mode]);
 
     return (
       <div>
