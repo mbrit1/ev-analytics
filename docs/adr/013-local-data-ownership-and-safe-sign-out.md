@@ -5,7 +5,7 @@
 Accepted architectural direction, amended 2026-12-23. Shared guard implemented.
 
 [Issue #373](https://github.com/mbrit1/ev-analytics/issues/373) tracks delivery.
-The [architecture guide](../architecture.md#sign-out-isolation) describes the
+The [architecture guide](../architecture/authentication.md#sign-out-isolation) describes the
 currently implemented behavior.
 
 ## Date
