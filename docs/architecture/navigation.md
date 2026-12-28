@@ -2,9 +2,27 @@
 
 [Architecture overview](../architecture.md)
 
+The shell owns browser history and the active form. The feature resolves
+the requested tariff for the current owner. [Tariff changes](tariffs.md) and
+[session form continuity](sessions.md#sessions-presentation-and-continuity)
+have separate rules.
+
 ## Tariffs navigation and overlays
 
-The controller in `src/app/tariffLocation.ts` owns the active tab, Tariffs
+```mermaid
+flowchart TD
+  List[Tariffs list] -->|Add| Create[Stay on list entry]
+  List -->|Edit| Editor[Push editor entry]
+  Editor -->|Switch prices| Switch[Replace editor target]
+  Editor -->|Cancel| Known{Known list predecessor?}
+  Editor -->|Save| Replace[Replace editor with list]
+  Known -->|Yes| Back[Go Back]
+  Known -->|No| Replace
+```
+
+### History and deep links
+
+The `createTariffLocation` controller owns the active tab, Tariffs
 form, list position, focus request and browser history. The shell subscribes
 through `useTariffLocation` and supplies the settled user identity and its
 owner signal. The charging-plans feature resolves owner-scoped data, supplies
@@ -19,12 +37,16 @@ the editor with the list. Add tariff stays on the existing list entry throughout
 See [ADR 011](../adr/011-tariffs-navigation-and-overlays.md) for the history and
 account-change rules.
 
+### List and provider controls
+
 Current tariff cards use the shared `EntitySlab` structure with a sibling
 overflow trigger; retired history remains read-only. Tariffs uses the shared
 `PageActionSlab` for its create action. Known providers use the shared
 `TactileMatrix`; its `Provider` radiogroup preserves provider IDs, keyboard and
 pointer selection, and required validation while staged new
 providers retain their separate text-input workflow.
+
+### Overlay and focus ownership
 
 Exceptional actions remain feature-local: below 768 CSS pixels, or whenever
 pointer/hover capability is coarse, absent, or ambiguous, the body-portalled
@@ -39,6 +61,8 @@ one, else Add tariff, without scrolling. Only one Tariffs modal owns inert backg
 time. Provider-conflict recovery is an app-shell exclusion handshake and cannot
 overlap a Tariffs modal.
 
+### Shared presentation
+
 The shared `PageActionSlab` owns the common heading and description hierarchy
 and the standard responsive primary-button presentation, including its
 accessible name and optional live button ref. Each consumer owns action copy, visibility,
@@ -48,3 +72,8 @@ Tariffs entity navigation, provider
 matrix usage, and action-overlay geometry remain local exceptions. `EntitySlab`
 stays domain-neutral and opt-in; no Tariffs navigation or action policy enters
 the shared layer.
+
+## Code and tests
+
+- [Location controller](../../src/app/tariffLocation.ts) · [tests](../../src/app/tariffLocation.test.ts)
+- [Shell integration](../../src/app/App.tsx) · [tests](../../src/app/App.tariff-editing.test.tsx)

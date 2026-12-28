@@ -2,10 +2,27 @@
 
 [Architecture overview](../architecture.md)
 
+A provider can offer several named tariffs. Each price period is a version
+of its tariff. Tariff creation exposes retained active providers and reuses
+the existing provider identity when a normalized name matches. For conflicts
+detected after upload, see [provider recovery](offline-sync.md#provider-conflict-recovery).
+
+## Validity and base fees
+
+For example, a price change on 1 March followed by retirement at the end of
+30 April produces these UTC dates. The UI shows 30 April as the last active day.
+
+```text
+  1 Jan                 1 Mar                 1 May
+  |---- version A ------|---- version B ------|  retired
+  |       €0,49/kWh     |        €0,55/kWh    |
+    28 Feb uses A       1 Mar uses B          1 May has no price
+```
+
 Charging-plan validity is `[valid_from, valid_to)`; a null `valid_to` is open
 ended. Non-deleted plans with `monthly_base_fee > 0` have a provider-level
 one-paid-tariff invariant, while zero-fee definitions may overlap. The local
-charging-plan service validates the invariant within its mutation transaction,
+tariff timeline module validates the invariant within its mutation transaction,
 and the remote exclusion constraint validates it again on replay. If a new paid tariff
 overlaps exactly one earlier paid tariff, an explicit forward switch closes the
 incumbent at the candidate start, queues the incumbent `UPDATE`, then queues
@@ -13,13 +30,15 @@ the candidate `INSERT` in the same local transaction. Ambiguous overlaps need
 manual date repair; the application does not infer a restoration of a prior
 paid tariff.
 
-A logical tariff groups non-deleted plan versions by provider ID and normalized
+A tariff groups non-deleted plan versions by provider ID and normalized
 tariff name. Its lifecycle is derived from the half-open UTC timeline rather
 than stored: it is current when a version applies on the UTC day, scheduled
 when only a future version exists, ending today when its final current version
 closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive final active date.
+
+## Price changes on the tariff card
 
 Only a version starting after the current UTC day counts as upcoming. From its
 effective date a version is current pricing. The tariff card dates price changes,
@@ -36,14 +55,15 @@ after a gap, one table compares all current and upcoming prices under "Until"
 and "From" with their dates, which replaces the "Prices until" or "Ends" line.
 A gap between the two is stated as "Not available" with its days, and a price
 missing on either side reads as unavailable. The card does not infer promotions
-from price matching. The
-tariff calendar day rolls over at UTC midnight, not local midnight, so in Central
+from price matching. The tariff calendar day rolls over at UTC midnight, not local midnight, so in Central
 Europe it changes at 01:00 or 02:00 local time. An open app re-reads the day on a
 timer and again when it becomes visible, is restored, or regains focus. Session
 pricing does not use this day: it resolves the version for the date entered on
 the session.
 
-A start date can hold only one version of a logical tariff, so adding
+## Editing versions
+
+A start date can hold only one version of a tariff, so adding
 prices on an occupied date is rejected. An existing future version is edited
 in place by ID instead. That edit keeps the version's validity and is rejected when
 the version has started. New prices must start after the current UTC day and after
@@ -54,6 +74,8 @@ the first upcoming one; one transaction then renames and queues every version.
 Otherwise an edit changes and queues only its own version. Prices that have ended
 cannot be edited. Prices already
 recorded on charging sessions do not change.
+
+## Transaction checks
 
 Every change the user makes to a tariff timeline goes through one function,
 `changeTariff` in the
@@ -96,14 +118,18 @@ points at deleting the tariff. The form shows the end date as fixed text only
 when the next version starts right after the current one, so an overlap can be
 corrected there.
 
-Retirement is an atomic local mutation of one logical tariff. The service
-applies the rules above and requires that a version applies on the UTC day the
-user confirmed. One Dexie transaction closes the
+## Retirement
+
+Retirement is an atomic local mutation of one tariff. The service
+applies the [transaction checks](#transaction-checks) and requires that a version
+applies on the UTC day the user confirmed. One Dexie transaction closes the
 current version at the next UTC day boundary, soft-deletes later scheduled
 versions, and queues every changed plan in `sync_outbox`; any failed write
 rolls back the complete mutation. Retirement does not change charging sessions
 or `provider_plan_selections`: selections remain session-derived history and
 are not authoritative subscription-validity records.
+
+## Removing upcoming prices
 
 Upcoming prices can be removed one version at a time until they start. The
 [removal plan](../../src/features/charging-plans/model/upcomingRemoval.ts) decides the
@@ -125,6 +151,8 @@ so the reverse order would be refused. Between the two uploads the server briefl
 a gap. Sessions dated in the removed period and their plan selections stay unchanged,
 as with retirement.
 
+## Reusing retired history
+
 Fully retired timelines are immutable through normal edit, promotion, and
 successor workflows. Creating a tariff from retired history
 uses the ordinary create path with a new plan row and ID. It copies the final
@@ -137,3 +165,12 @@ Retirement does not rewrite a session's plan ID, price snapshot, or stored
 total. A retired version remains available when creating or editing a plan
 session whose selected UTC date falls inside its historical validity interval;
 the version cannot price a later date.
+
+See [session eligibility](sessions.md#session-provider-and-tariff-eligibility)
+and [fee reconstruction](analytics.md#lifetime-overall-price) before changing
+how historical versions are retained.
+
+## Code and tests
+
+- [Atomic changes](../../src/features/charging-plans/services/tariffTimeline.ts) · [tests](../../src/features/charging-plans/services/tariffTimeline.changes.test.ts)
+- [Timeline rules](../../src/features/charging-plans/model/tariffTimelineRules.ts) · [tests](../../src/features/charging-plans/model/tariffTimelineRules.test.ts)

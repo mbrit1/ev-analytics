@@ -2,6 +2,12 @@
 
 [Architecture overview](../architecture.md)
 
+A receipt keeps the price used at save time ([ADR 006](../adr/006-tariff-snapshots.md)).
+For the difference between plan and ad-hoc records see [session identity](data-model.md#session-identity).
+For changes to an existing receipt, check [save validation](#save-validation)
+and [selection history](offline-sync.md#local-provider-plan-selection-history)
+before changing how a draft resolves the tariff.
+
 ## Sessions presentation and continuity
 
 The app shell owns Sessions create/edit form state, captured scroll position,
@@ -27,7 +33,7 @@ focus feedback, honor reduced-motion preferences, and apply tabular numerals
 only where they improve scanning. Malformed locally persisted timestamps render
 as `Date unavailable` without inventing a time.
 
-### Optional fees on ad-hoc receipts
+## Optional fees on ad-hoc receipts
 
 When creating or editing a session, **Session fee** and **Other fees** accept
 whole euro amounts or one or two decimal places after a comma or dot. Use
@@ -68,12 +74,15 @@ bindings are cleared while unrelated draft fields remain intact. Historical
 edits can retain their original provider, tariff, selection IDs, and pricing
 snapshot when the active tariff is unavailable; unchanged pricing remains
 snapshot-based. Auth-owner changes invalidate stale choices and pending
-submissions. Tariff creation continues to expose retained active providers and
-normalized duplicate-name recovery reuses the existing provider identity.
+submissions. See [tariff validity](tariffs.md#validity-and-base-fees) for the provider rules.
+
+### Ad-hoc charging type
 
 The session form offers a required AC/DC choice for ad-hoc pricing. New forms start with AC; ad-hoc edits initialize from the saved type. The ad-hoc type draft remains separate from the plan charging rate so plan normalization cannot overwrite it during pricing-source detours. Submission uses the active mode's type. Drafts last only while the form is mounted; a fresh form starts from its normal defaults. This choice uses the existing session persistence path and does not change prices or snapshots.
 
 ## Save validation
+
+### Billing provider on an ad-hoc receipt
 
 New or materially changed ad-hoc sessions are rejected when their billing
 provider exactly matches an active saved tariff for their UTC session date:
@@ -84,6 +93,8 @@ An existing ad-hoc session is grandfathered only when an edit keeps its
 normalized billing-provider text and timestamp unchanged; a change to either
 field rechecks the rule. UI guidance is attached to the billing-provider field,
 not the optional CPO field.
+
+### Tariff version on a plan receipt
 
 `saveSession` refuses a new plan session, or an edit that changes the pricing,
 when the stored tariff version was deleted, does not apply at the session
@@ -99,3 +110,9 @@ to choose. Until the user changes the provider, date or pricing source, the form
 does not select the provider's only remaining tariff by itself. It reacts the
 same way when its own check before saving finds no applicable version, but then
 drops the message once the tariff data covers the date.
+
+## Code and tests
+
+- [Receipt transaction](../../src/features/charging-sessions/services/sessionService.ts) · [tests](../../src/features/charging-sessions/services/sessionService.test.ts)
+- [Tariff eligibility in the form](../../src/features/charging-sessions/components/SessionForm.tsx) · [tests](../../src/features/charging-sessions/components/SessionForm.tariffBoundary.test.tsx)
+- [Account changes](../../src/app/App.tsx) · [tests](../../src/app/App.sessionOwnerChange.test.tsx)

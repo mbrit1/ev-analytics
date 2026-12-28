@@ -2,18 +2,54 @@
 
 [Architecture overview](../architecture.md)
 
+Use this map to trace a stored receipt to its tariff version. For upload order
+and pending writes, see [offline sync](offline-sync.md).
+
 The canonical local model and Dexie versions live in [`src/infra/db/db.ts`](../../src/infra/db/db.ts). The canonical clean-import remote schema, constraints, indexes, foreign keys, and RLS policies live in [`supabase/schema.sql`](../../supabase/schema.sql). Do not duplicate those complete definitions in documentation.
+
+## Relationships
+
+The four remote tables below share an owner. Each edge represents a foreign
+key that includes `user_id`. Read `||` as exactly one, `|o` as optional on
+the left and `o{` as zero or more on the right.
+
+```mermaid
+erDiagram
+  providers ||--o{ charging_plans : offers
+  providers ||--o{ provider_plan_selections : records
+  charging_plans ||--o{ provider_plan_selections : prices
+  providers |o--o{ charging_sessions : bills
+  charging_plans |o--o{ charging_sessions : prices
+  provider_plan_selections |o--o{ charging_sessions : links
+```
+
+The optional links reflect the two [session modes](#session-identity).
+A stored row in `charging_plans` represents one [tariff version](tariffs.md).
+
+## Local and remote tables
+
+[ADR 002](../adr/002-dexie-offline-first.md) explains the choice of Dexie.
 
 | Concept | Local Dexie | Remote Supabase | Important behavior |
 | --- | --- | --- | --- |
 | Provider | `providers` | `providers` | User-owned, unique active name, soft-deleted; names are trimmed and nonblank, at most 120 Unicode characters, and contain no control characters. The contract is enforced before local persistence and by Supabase. |
-| Charging plan version | `charging_plans` | `charging_plans` | Half-open date-bounded pricing version; non-deleted same-name versions cannot overlap, and at most one non-deleted positive monthly-fee version can be active at a time per user/provider |
+| Tariff version | `charging_plans` | `charging_plans` | Half-open date-bounded pricing version; non-deleted same-name versions cannot overlap, and at most one non-deleted positive monthly-fee version can be active at a time per user/provider |
 | Provider plan selection | `provider_plan_selections` | `provider_plan_selections` | Validity history with a price snapshot; replayed by the outbox but not initially hydrated |
 | Charging session | `sessions` | `charging_sessions` | Plan session linked to a saved provider and plan, or unlinked ad-hoc session with billing-provider, optional CPO, and price snapshots |
 | Pending mutation | `sync_outbox` | None | Local-only durable replay queue with action, payload, timestamps, retry metadata, and error state |
+| Provider reconciliation | `provider_reconciliations` | None | Durable evidence of completed [provider conflict recovery](offline-sync.md#provider-conflict-recovery) |
 
 Shared UUIDs identify the same domain rows locally and remotely. Supabase RLS restricts every remote domain table to `auth.uid() = user_id`, as recorded in [ADR 004](../adr/004-supabase-auth-and-rls.md).
 
+## Session identity
+
 Charging sessions use a mode-discriminated identity contract. Plan sessions require a saved `provider_id` and `tariff_plan_id` and cannot carry ad-hoc pricing. Ad-hoc sessions require `provider_id`, `tariff_plan_id`, and `plan_selection_id` to be null; their nonblank `provider_name_snapshot` is the billing provider, while `ad_hoc_pricing.cpoName` is optional charging-station-operator context. Saving an ad-hoc session does not create a provider, charging plan, or plan-selection row. The mode/linkage invariant is represented by the local discriminated union, validated during remote hydration, and enforced by Supabase constraints.
 
+## Units and snapshots
+
 Money values, including session totals and per-kWh prices, are integer cents. Energy values are decimal kWh. Timestamps are stored as UTC-capable instants; charging-plan validity uses date values. Optional measurements remain absent when unknown rather than being converted to zero. Session pricing snapshots preserve historical display and calculation inputs even when plans later change or are deleted; see [ADR 006](../adr/006-tariff-snapshots.md).
+
+## Code and tests
+
+- [Dexie versions and cleanup](../../src/infra/db/db.ts) · [tests](../../src/infra/db/db.test.ts)
+- [Outbox entries](../../src/infra/db/outbox.ts) · [tests](../../src/infra/db/outbox.test.ts)
