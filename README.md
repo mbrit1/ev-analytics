@@ -97,7 +97,7 @@ These rules are central to the product and should be treated as non-negotiable u
 - Dates are stored in UTC
 - Charging sessions must preserve tariff snapshots
 
-For the implemented data flows, synchronization limits, data model, and analytics semantics, see the [current architecture guide](./docs/architecture.md).
+Start with the [architecture map](./docs/architecture.md#where-to-start) to find the guide, source files and tests for a task.
 
 ## Quick Start
 
@@ -147,7 +147,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development conventions, architectu
 - [CONTRIBUTING.md](./CONTRIBUTING.md): canonical engineering workflow for human contributors
 - [AGENTS.md](./AGENTS.md): repository-wide instructions for coding agents
 - [Infrastructure runbook](./docs/infrastructure-runbook.md): local setup, Supabase provisioning, and Cloudflare deployment
-- [Current architecture](./docs/architecture.md): implemented layers, data flow, persistence, synchronization, and analytics semantics
+- [Architecture map](./docs/architecture.md) and topic guides for data, sync, authentication, tariffs, sessions, analytics and navigation
 - [Provider-conflict recovery requirements](https://github.com/mbrit1/ev-analytics/issues/177): canonical acceptance criteria
 - [Provider-conflict recovery ADR](./docs/adr/010-provider-conflict-reconciliation.md): rationale, safety boundaries, and rollback posture
 - [docs/adr/](./docs/adr/): architecture decision records

@@ -65,7 +65,7 @@ Use a split authority for the Overall Price calculation:
    from session activity. [ADR 009](./009-provider-active-tariff-invariants.md)
    defines that invariant and its repair path.
 
-`docs/architecture.md` is the canonical current-state description of the
+The [Analytics guide](../architecture/analytics.md) describes the
 implemented Analytics data flow; this ADR retains the fixed-cost authority
 decision and rationale.
 
@@ -135,5 +135,5 @@ ledger.
   authority: it enforces one overlapping active paid tariff per user and
   provider, while this ADR still assigns sessions and charging-plan history
   their separate calculation roles.
-- [Current architecture](../architecture.md) records the implemented Analytics
+- [Analytics](../architecture/analytics.md#lifetime-overall-price) records the implemented Analytics
   data flow; this ADR preserves the fixed-cost authority rationale.
