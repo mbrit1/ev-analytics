@@ -12,9 +12,10 @@ Choose a task, then follow the guide to the relevant code, tests and decisions.
 | --- | --- | --- |
 | Change a table, field or ownership constraint | [Data model](architecture/data-model.md) | [Remote refresh](architecture/offline-sync.md#remote-refresh) |
 | Investigate pending uploads or a failed download | [Offline sync](architecture/offline-sync.md) | [Retry rules](architecture/offline-sync.md#retry-and-failure-behavior) |
+| Check what a fresh download can restore | [Local and remote tables](architecture/data-model.md#local-and-remote-tables) | [Remote refresh](architecture/offline-sync.md#remote-refresh) and [cleanup limits](architecture/authentication.md#limits) |
 | Change login, account switching or cleanup | [Authentication](architecture/authentication.md) | [Pending work](architecture/offline-sync.md#upload-recovery-banner) |
 | Change a provider or retire a tariff | [Tariffs](architecture/tariffs.md) | [Session eligibility](architecture/sessions.md#session-provider-and-tariff-eligibility) and [historical costs](architecture/analytics.md#lifetime-overall-price) |
-| Save or edit a receipt | [Sessions](architecture/sessions.md) | [Selection history](architecture/offline-sync.md#local-provider-plan-selection-history) |
+| Save or edit a receipt | [Sessions](architecture/sessions.md) | [Selection history](architecture/offline-sync.md#local-tariff-selection-history) |
 | Explain a price or change a reporting period | [Analytics](architecture/analytics.md) | [Tariff dates](architecture/tariffs.md#validity-and-base-fees) |
 | Change browser history, overlays or focus | [Navigation](architecture/navigation.md) | [Session continuity](architecture/sessions.md#sessions-presentation-and-continuity) |
 

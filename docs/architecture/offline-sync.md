@@ -23,11 +23,15 @@ sequenceDiagram
   Service->>DB: Save selection if needed, receipt and outbox entries
   DB-->>UI: Live query observes local commit
   DB-->>Sync: Committed outbox insertion requests a pass
-  alt Ready to upload
-    Sync->>Remote: Upsert eligible payload
-    Remote-->>Sync: Accepted
-    Sync->>DB: Remove matching entry after recheck
-  else Offline or waiting
+  alt Eligible for replay
+    Sync->>Remote: Attempt upsert
+    alt Accepted
+      Remote-->>Sync: Acknowledge upload
+      Sync->>DB: Remove matching entry after recheck
+    else Retryable failure
+      Sync->>DB: Keep entry and record next retry time
+    end
+  else Delayed or blocked
     Note over DB: Keep pending entries
   end
 ```
@@ -38,6 +42,10 @@ price snapshot on edits that keep the pricing unchanged.
 One transaction covers `sessions`, any `provider_plan_selections` changes and
 complete replay payloads in `sync_outbox`. Live queries can mark pending rows.
 An upload uses an idempotent upsert. A failed local transaction saves nothing.
+
+A committed outbox insertion can trigger an upload attempt even offline.
+A network failure can start [backoff](#retry-and-failure-behavior), so an
+immediate reconnect may find the entry still waiting for its retry time.
 
 For a new provider and tariff, [TariffList](../../src/features/charging-plans/components/TariffList.tsx)
 assigns the same owner and generated provider ID to both. It calls
@@ -175,7 +183,10 @@ runtime must wait for that cycle to finish before starting its pull. This
 prevents an earlier response from landing after another runtime acknowledges
 the upload. A new request after acknowledgement can still return stale data.
 
-### Local provider-plan selection history
+### Local tariff selection history
+
+The app stores [tariff selections](../../GLOSSARY.md#tariffs) in
+`provider_plan_selections`. They describe session history, not subscriptions.
 
 Covering-selection lookup uses half-open intervals and chooses across all plans
 by `valid_from DESC, id DESC` before checking plan compatibility. Session
@@ -199,6 +210,11 @@ convergence remain outside these local guarantees. [ADR 012](../adr/012-provider
 
 ### Retry and failure behavior
 
+For when Retry also downloads changes, see the [sync triggers](#authenticated-synchronization).
+A successful initial download allows replay alone. A failed download or a
+[missing receipt during replay](#session-replay-order) requires a fresh pull
+on the next pass.
+
 Outbox processing derives parent dependencies from durable queue state and uses a
 fixed-point worklist. Charging plans wait for provider inserts, selections wait
 for provider and plan inserts, and plan-mode sessions wait for provider, plan
@@ -215,7 +231,7 @@ refreshes its guidance.
 
 While a tariff version change waits for its retry, later version changes of the
 same provider wait too, across all of its tariffs. Otherwise the older change
-would upload last and undo the newer one. Plan selections wait only for earlier
+would upload last and undo the newer one. Tariff selections wait only for earlier
 changes to the same selection. Other providers and selections continue. A
 rejected overlap holds nothing up, so a correction can replace it, even in the
 pass that rejected it. Neither does a waiting change that is also blocked by a
@@ -264,5 +280,6 @@ A request alone never clears an entry.
 
 ## Code and tests
 
+- [Upload recovery banner](../../src/app/UploadRecoveryBanner.tsx) · [retry and missing receipt tests](../../src/app/App.uploadRecovery.test.tsx)
 - [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
 - [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)

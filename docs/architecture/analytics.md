@@ -53,9 +53,10 @@ The previous window is derived from the resolved selected period. It covers the 
 number of local calendar days. Rolling ranges and completed calendar months use
 the adjacent preceding window. Month to date normally starts its comparison on the
 first day of the previous month. If that month is too short, the comparison extends
-backward from its end to match the selected day count. The summary displays
-the inclusive previous dates once and explains this extension when it occurs.
-Each metric shows its previous value and a neutral absolute change when comparable.
+backward from its end to match the selected day count. The summary explains this extension when it occurs.
+Comparable metrics show neutral absolute changes. Desktop shows the
+previous dates and values alongside the changes. Mobile
+shows changes first and reveals both periods through **Compare periods**.
 Spending and billed energy also show a percentage when coverage is complete and
 the previous value is nonzero. Weighted price uses the absolute difference between
 the unrounded rates. Partial billed energy includes the measured session count;
@@ -71,8 +72,9 @@ applicable. The chart and Summary read the same two aggregates from
 `useMonthlySessionSpend`, so local unsynchronized edits and midnight refresh
 update both without a separate query or a wider historical calculation.
 
-The native metric selector defaults to Spending and retains its selection
-across range changes. Switching between Spending, Energy and Price/kWh keeps
+Desktop opens on Spending. Mobile starts with the comparison collapsed
+inside **Charging summary** and defaults to Price/kWh when expanded.
+Each layout retains its metric across range changes. Switching between Spending, Energy and Price/kWh keeps
 both date windows fixed. The bars share a zero origin and use the unrounded
 metric values; separate text shows the formatted values. Weighted price uses
 total recorded session spend divided by billed energy when every session has
@@ -197,11 +199,13 @@ month selector, remains available offline, and follows the split authority in
 
 ## Page layout and period controls
 
-The selector precedes Summary, the comparison chart, Billing providers and
-the separately labelled lifetime price. Summary values stack on narrow
-screens. At 68rem of available width the chart and providers sit side by side
-and the chart track grows from 72px to 144px, keeping its shared zero baseline.
-The final card clears the fixed navigation dock.
+The period selector comes first and the separately labelled lifetime price
+comes last. The final card clears the fixed navigation dock.
+
+| Layout | Summary and comparison |
+| --- | --- |
+| Desktop sidebar | **Summary** precedes the comparison chart and Billing providers. At 68rem of available width the chart and providers sit side by side and the chart track grows from 72px to 144px. |
+| Mobile bottom dock | **Charging summary** leads with average session price. The [comparison](#period-comparison-chart) opens within that card. Billing providers follows it. |
 
 - **Desktop** uses previous and next month buttons, a month/year chooser and
   an Other ranges popup with the four presets. Rolling mode shows the range
@@ -215,8 +219,8 @@ The final card clears the fixed navigation dock.
 The selector shows one inclusive date range and marks periods containing
 today as in progress. This description is accessible from the controls.
 On desktop it sits beside the selection and wraps before controls shrink
-below 44px. On mobile it sits underneath. The visible Summary heading adds
-the selected period, inclusive dates and progress to its accessible name.
+below 44px. On mobile it sits underneath. In both layouts the summary heading’s
+accessible name includes the selected period, inclusive dates and progress.
 
 Lifetime Overall Price is independently labelled and uses the shared slab
 secondary text role for its labels and explanatory notes. The slab keeps its
@@ -229,6 +233,7 @@ infrastructure runbook](../infrastructure-runbook.md#mock-development).
 
 ## Code and tests
 
+- [Desktop and mobile summary](../../src/features/analytics/components/MonthlySessionSpendSlab.tsx) · [comparison and layout tests](../../src/features/analytics/components/MonthlySessionSpendSlab.test.tsx)
 - [Period boundaries](../../src/features/analytics/model/analyticsPeriods.ts) · [tests](../../src/features/analytics/model/analyticsPeriods.test.ts)
 - [Summary](../../src/features/analytics/model/monthlySessionSpend.ts) · [tests](../../src/features/analytics/model/monthlySessionSpend.test.ts)
 - [Provider grouping and rates](../../src/features/analytics/model/billingProviderBreakdown.ts) · [tests](../../src/features/analytics/model/billingProviderBreakdown.test.ts)

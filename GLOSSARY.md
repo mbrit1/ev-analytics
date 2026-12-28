@@ -42,7 +42,7 @@ To take out one set of upcoming prices. Earlier prices that they directly follow
 _Avoid_: Cancel, delete prices
 
 **Retire**:
-To end a tariff after today and drop its upcoming prices. Its history stays visible, and it can only be used again by adding it anew.
+To end a tariff after today and drop its upcoming prices. Its history stays visible. You can still enter or edit sessions for dates when it applied. To use it for later dates, add it anew.
 _Avoid_: Cancel, archive, deactivate
 
 **Delete**:

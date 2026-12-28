@@ -5,7 +5,7 @@
 A receipt keeps the price used at save time ([ADR 006](../adr/006-tariff-snapshots.md)).
 For the difference between plan and ad-hoc records see [session identity](data-model.md#session-identity).
 For changes to an existing receipt, check [save validation](#save-validation)
-and [selection history](offline-sync.md#local-provider-plan-selection-history)
+and [selection history](offline-sync.md#local-tariff-selection-history)
 before changing how a draft resolves the tariff.
 
 ## Sessions presentation and continuity
@@ -96,6 +96,12 @@ not the optional CPO field.
 
 ### Tariff version on a plan receipt
 
+For an existing plan receipt, `hasPlanPricingIdentityChanged` checks the
+provider ID, tariff version ID, exact session timestamp, charging type and
+pricing context (defaulting to `standard`). Changing any of these triggers
+repricing. Changing only billed kWh recalculates the total using the stored
+rate and session fee. The provider must still belong to the same owner.
+
 `saveSession` refuses a new plan session, or an edit that changes the pricing,
 when the stored tariff version was deleted, does not apply at the session
 timestamp, or belongs to another user or provider. The check runs in the save
@@ -113,6 +119,7 @@ drops the message once the tariff data covers the date.
 
 ## Code and tests
 
+- [Session entry](../../src/features/charging-sessions/components/SessionForm.tsx) · [retirement and historical edit tests](../../src/features/charging-sessions/components/SessionForm.test.tsx)
 - [Receipt transaction](../../src/features/charging-sessions/services/sessionService.ts) · [tests](../../src/features/charging-sessions/services/sessionService.test.ts)
 - [Tariff eligibility in the form](../../src/features/charging-sessions/components/SessionForm.tsx) · [tests](../../src/features/charging-sessions/components/SessionForm.tariffBoundary.test.tsx)
 - [Account changes](../../src/app/App.tsx) · [tests](../../src/app/App.sessionOwnerChange.test.tsx)

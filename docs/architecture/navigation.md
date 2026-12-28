@@ -32,10 +32,13 @@ native anchors and performs scrolling and focus once the target is available.
 Below it, `/scheduled/<version ID>` opens one upcoming version and `/new` the
 form for adding upcoming prices. All of them can be loaded directly. Switching
 between prices replaces the same editor entry.
-Cancel goes Back only to a known list predecessor. Saving an edit replaces
-the editor with the list. Add tariff stays on the existing list entry throughout.
-See [ADR 011](../adr/011-tariffs-navigation-and-overlays.md) for the history and
-account-change rules.
+Cancel goes Back only if the editor's predecessor ID matches the last list
+entry observed by this controller. Otherwise it replaces the editor with
+`#tariffs`. A fresh direct link or a reload alone cannot establish that match.
+Saving an edit replaces the editor with the list and reveals the saved card.
+Add tariff stays on the existing list entry throughout.
+See [ADR 011 on location ownership](../adr/011-tariffs-navigation-and-overlays.md#tariffs-location-ownership-refinement-2026-12-27)
+for the history and account-change rules.
 
 ### List and provider controls
 
