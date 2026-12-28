@@ -2,22 +2,52 @@
 
 [Architecture overview](../architecture.md)
 
-## Local Write Path
+Local commits and remote acknowledgements are separate events. For a stuck
+upload, start with [retry rules](#retry-and-failure-behavior). For a value
+that changed after a download, check [remote refresh](#remote-refresh) and
+[pending sessions](#pending-charging-sessions).
 
-User-visible mutations are local-first:
+## Local write path
 
-1. A form or application action invokes a feature service.
-2. The service validates and prepares the domain record, including ownership, timestamps, soft-delete state, and pricing snapshots where applicable. Tariff creation may also stage a new provider; `TariffList` assigns the same authenticated user and generated provider ID to both records.
-3. A single Dexie transaction writes the domain table and a complete replay payload to `sync_outbox`. Session saves can update `sessions`, `provider_plan_selections`, and their outbox entries in the same transaction. As a specific subcase, staged provider-and-tariff creation covers `providers`, `charging_plans`, and `sync_outbox` in one transaction, writes the provider row and outbox entry before the tariff, rolls back on any local failure, and surfaces local duplicate names for selecting the matching provider instead.
-4. Dexie commits locally without waiting for connectivity. Hooks backed by `useLiveQuery` react to the committed local state, so the UI updates immediately and can mark pending session rows from the outbox.
-5. The sync runtime subscribes to committed outbox insertions and requests an outbox pass after the transaction completes.
-6. The sync engine replays ready payloads to Supabase with idempotent upserts. It removes an outbox row only after Supabase accepts it.
+A successful session save has two stages. The local transaction finishes
+even without connectivity. The later upload requires an authenticated runtime.
+
+```mermaid
+sequenceDiagram
+  participant UI as Session form
+  participant Service as Session service
+  participant DB as Dexie
+  participant Sync as Sync runtime
+  participant Remote as Supabase
+  UI->>Service: Submit priced receipt
+  Service->>DB: Save selection if needed, receipt and outbox entries
+  DB-->>UI: Live query observes local commit
+  DB-->>Sync: Committed outbox insertion requests a pass
+  alt Ready to upload
+    Sync->>Remote: Upsert eligible payload
+    Remote-->>Sync: Accepted
+    Sync->>DB: Remove matching entry after recheck
+  else Offline or waiting
+    Note over DB: Keep pending entries
+  end
+```
+
+The [session service](../../src/features/charging-sessions/services/sessionService.ts)
+checks the provider reference for plan receipts and preserves the original
+price snapshot on edits that keep the pricing unchanged.
+One transaction covers `sessions`, any `provider_plan_selections` changes and
+complete replay payloads in `sync_outbox`. Live queries can mark pending rows.
+An upload uses an idempotent upsert. A failed local transaction saves nothing.
+
+For a new provider and tariff, [TariffList](../../src/features/charging-plans/components/TariffList.tsx)
+assigns the same owner and generated provider ID to both. It calls
+[`changeTariff`](tariffs.md#transaction-checks), which writes the
+provider and its outbox entry before the tariff and its entry. A local duplicate
+name lets the user select the existing [provider](../../src/features/charging-plans/services/providerService.ts).
 
 Deletes are soft deletes: services set `deleted_at`, store the changed row locally, and queue the full payload. Active queries filter those rows out while the deletion marker remains available for remote replay.
 
-This is “optimistic” from the user's perspective because remote persistence is deferred, but the UI observes a successful local commit rather than an uncommitted in-memory guess. The authoritative implementation is in the [charging-session service](../../src/features/charging-sessions/services/sessionService.ts), [charging-plan service](../../src/features/charging-plans/services/planService.ts), and [provider service](../../src/features/charging-plans/services/providerService.ts). The charging-plan service writes every tariff change through the [tariff timeline module](../../src/features/charging-plans/services/tariffTimeline.ts), which saves versions and their queue entries in one transaction.
-
-## Reads, Hydration, and Reconciliation
+## Reads, hydration and reconciliation
 
 ### Local reads
 
@@ -26,14 +56,25 @@ Domain screens read from Dexie. Feature hooks scope records to the authenticated
 ### Authenticated synchronization
 
 [`App`](../../src/app/App.tsx) starts the sync runtime only for an authenticated user.
-The runtime hydrates on startup and processes the outbox even after a failed
-pull. Browser `online` events and committed outbox insertions request another
-pass. Returning to the app while online repeats the pull and then the replay, so
-changes from other devices arrive without a reload. If the app reopens offline,
-the next pass repeats the pull. Overlapping triggers coalesce into one rerun. An
-explicit retry requests a sync pass. After successful hydration, that pass can
-replay queued writes without another download. If hydration fails or replay detects a missing
-local session receipt, the next pass repeats the pull.
+Overlapping requests coalesce into one rerun. During a pass, replay can
+still proceed after a failed download.
+
+```mermaid
+flowchart TD
+  Pass[Requested pass] --> Lock{Web Lock held?}
+  Lock -->|Unavailable| Stop[Skip cycle and retain queue]
+  Lock -->|Yes| Pull{Download needed?}
+  Pull -->|Yes| Hydrate[Refresh selected tables]
+  Pull -->|No| Replay[Process eligible uploads]
+  Hydrate -->|Success or failure| Replay
+```
+
+| Trigger | Download behavior |
+| --- | --- |
+| Authenticated startup | Pull before replay. |
+| App becomes visible again | Pull again if online. Offline, mark the next pass for a pull. |
+| Online event, committed insertion or explicit retry | Request a pass. A successful prior hydration allows replay alone. |
+| Failed hydration or missing local session during replay | Require a pull on the next pass. |
 
 Hydration and outbox replay require the browser's Web Locks API to hold a
 database-scoped cross-runtime exclusion lock. If the lock is unavailable, sync
@@ -42,7 +83,9 @@ local writes continue to persist in Dexie and remain queued in the outbox. See
 [sync exclusion troubleshooting in the infrastructure
 runbook](../infrastructure-runbook.md#sync-exclusion-unavailable).
 
-Runtime disposal aborts later synchronization phases and local bookkeeping after asynchronous boundaries. Sign-out waits for the disposed runtime's active pass to quiesce before atomically clearing local user data, so a delayed hydration response cannot repopulate Dexie after logout cleanup.
+Runtime disposal aborts later synchronization phases and local bookkeeping after asynchronous boundaries. [Sign-out](authentication.md#sign-out-isolation) waits for the disposed runtime's active pass to quiesce before atomically clearing local user data, so a delayed hydration response cannot repopulate Dexie after logout cleanup.
+
+### Provider conflict recovery
 
 An eligible terminal provider-name conflict has an explicit recovery path rather
 than automatic replay repair. Preparation reads the owner-scoped local graph and
@@ -63,6 +106,8 @@ but an older bundle can subsequently reopen the database and is unsupported.
 Rollback may disable recovery UI and service entry points, but retains the
 upgraded database, replay guards, and local-writer guards; forward repair is
 required after recovery has been used.
+
+### Remote refresh
 
 Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. There is no general multi-writer merge.
 
@@ -100,6 +145,8 @@ another owner's row. Any queued insert, edit or soft delete protects the latest
 local receipt, including during backoff, dependency waits and terminal failures.
 An active download therefore cannot make a pending deletion visible again.
 Hydration leaves queue payloads and retry metadata intact.
+
+### Session replay order
 
 Each pass takes a snapshot of the durable queue. It orders the owner's writes
 to each session by original queue timestamp, then outbox ID. It assumes the
@@ -214,3 +261,8 @@ Retry sync goes through `retryPendingUploads` in the
 connectivity, Web Locks, the session, queue ownership and eligibility, then
 requests one ordinary pass. Requests during a running pass join a single rerun.
 A request alone never clears an entry.
+
+## Code and tests
+
+- [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
+- [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)
