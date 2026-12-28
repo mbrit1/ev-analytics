@@ -2327,7 +2327,9 @@ describe('syncEngine', () => {
       {
         table_name: 'sessions',
         action: 'INSERT',
-        payload: buildChargingSession({ id: 'plan-provider-upload', provider_id: 'provider-plan' }),
+        payload: buildChargingSession({
+          id: 'plan-provider-upload', provider_id: 'provider-plan', charging_plan_name_snapshot: undefined,
+        }),
         timestamp: new Date('2026-05-21T12:00:00.000Z'),
       },
       {
@@ -2345,6 +2347,9 @@ describe('syncEngine', () => {
     expect(mockUpsert).toHaveBeenNthCalledWith(1, expect.objectContaining({
       id: 'plan-provider-upload',
       provider_id: 'provider-plan',
+      charging_plan_name_snapshot: null,
+      plan_selection_id: null,
+      ad_hoc_pricing: null,
     }))
     expect(mockUpsert).toHaveBeenNthCalledWith(2, expect.objectContaining({
       id: 'ad-hoc-provider-upload',

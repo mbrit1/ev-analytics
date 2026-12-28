@@ -415,21 +415,14 @@ type RemoteProviderPlanSelectionPayload = Pick<
   | 'updated_at'
   | 'deleted_at'
 >;
-type ClearableChargingSessionField =
-  | 'charging_plan_name_snapshot'
-  | 'kwh_added'
-  | 'ad_hoc_pricing'
-  | 'plan_selection_id'
-  | 'odometer_km'
-  | 'start_soc_percentage'
-  | 'end_soc_percentage'
-  | 'notes'
-  | 'applied_price_per_kwh'
-  | 'applied_ac_price_per_kwh'
-  | 'applied_dc_price_per_kwh'
-  | 'applied_roaming_ac_price_per_kwh'
-  | 'applied_roaming_dc_price_per_kwh'
-  | 'applied_monthly_base_fee';
+type OptionalKeys<T> = T extends unknown
+  ? { [Key in keyof T]-?: undefined extends T[Key] ? Key : never }[keyof T]
+  : never;
+// Derived, so a new optional session field cannot be left out of the upload.
+type ClearableChargingSessionField = Exclude<
+  OptionalKeys<ChargingSession>,
+  'deleted_at' | 'price_snapshot' | 'pricing_context'
+>;
 type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context' | ClearableChargingSessionField>
   & { [Field in ClearableChargingSessionField]: NonNullable<ChargingSession[Field]> | null };
 type ClearableChargingPlanField =
