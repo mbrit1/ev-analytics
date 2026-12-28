@@ -27,7 +27,7 @@ const PROVIDER_COLUMNS = [
   'created_at',
   'updated_at',
   'deleted_at',
-] as const;
+] as const satisfies readonly (keyof Provider)[];
 const CHARGING_PLAN_COLUMNS = [
   'id',
   'user_id',
@@ -46,7 +46,7 @@ const CHARGING_PLAN_COLUMNS = [
   'created_at',
   'updated_at',
   'deleted_at',
-] as const;
+] as const satisfies readonly (keyof ChargingPlan)[];
 const PROVIDER_PLAN_SELECTION_COLUMNS = [
   'id',
   'user_id',
@@ -58,7 +58,7 @@ const PROVIDER_PLAN_SELECTION_COLUMNS = [
   'created_at',
   'updated_at',
   'deleted_at',
-] as const;
+] as const satisfies readonly (keyof ProviderPlanSelection)[];
 const CHARGING_SESSION_COLUMNS = [
   'id',
   'user_id',
@@ -89,7 +89,7 @@ const CHARGING_SESSION_COLUMNS = [
   'created_at',
   'updated_at',
   'deleted_at',
-] as const;
+] as const satisfies readonly (keyof ChargingSession)[];
 
 /** Columns requested when reading each table, keyed by local table name. */
 export const REMOTE_SELECTS: Record<SyncOutbox['table_name'], string> = {
