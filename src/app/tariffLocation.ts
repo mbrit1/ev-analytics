@@ -106,6 +106,7 @@ function hashlessUrl() {
 export function createTariffLocation() {
   let snapshot: Snapshot = { activeTab: 'sessions', form: { mode: 'closed' }, restoreRequest: null }
   let principal: string | null | undefined
+  let owner: AbortSignal | undefined
   let listId: string | null = null
   let focusKey: string | null = null
   let scrollY = 0
@@ -134,10 +135,8 @@ export function createTariffLocation() {
     const marker = readTariffHistoryMarker(history.state)
     const ownMarker = marker?.tab === 'tariffs' && marker.ownerId === principal ? marker : null
     if (address.kind === 'malformed') {
-      const list = newTariffMarker('tariffs', { tariffListScrollY: 0 })
-      replace(list, '#tariffs')
       reset()
-      listId = list.entryId
+      replaceWithList()
       show('tariffs')
       return
     }
@@ -195,7 +194,20 @@ export function createTariffLocation() {
     }
   }
 
-  function principalChanged(user: string | null) {
+  function principalChanged(user: string | null, ownerSignal?: AbortSignal) {
+    // Strict Mode can replay setup with the provider's already disposed signal.
+    if (ownerSignal?.aborted) {
+      owner = undefined
+      return
+    }
+    // Sign-out and re-entry can be batched into a single render with the same ID.
+    const reentered = user != null && principal === user && owner?.aborted
+    owner = ownerSignal
+    if (reentered) setPrincipal(null)
+    setPrincipal(user)
+  }
+
+  function setPrincipal(user: string | null) {
     if (principal === user) return
     if (principal) {
       history.replaceState(withoutTariffHistoryMarker(history.state), '', user ? location.href : hashlessUrl())

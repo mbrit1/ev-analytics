@@ -183,6 +183,23 @@ describe('Tariffs location', () => {
     },
   )
 
+  it('opens the top of the list for a broken address reached from a scrolled list', async () => {
+    // Arrange
+    start()
+    history.pushState(null, '', '#tariffs/edit/')
+    await traverse(() => history.back())
+    vi.stubGlobal('scrollY', 640)
+    window.dispatchEvent(new Event('scroll'))
+
+    // Act
+    await traverse(() => history.forward())
+
+    // Assert
+    expect(location.hash).toBe('#tariffs')
+    expect(history.state.evAnalytics.tariffListScrollY).toBe(0)
+    expect(controller.getSnapshot()).toEqual({ activeTab: 'tariffs', form: { mode: 'closed' }, restoreRequest: null })
+  })
+
   it('decodes key data exactly once and replaces a direct editor on Cancel', () => {
     // Arrange
     start('#tariffs/edit/a%2Fb%23c%3Fd%2525')
@@ -279,6 +296,38 @@ describe('Tariffs location', () => {
     controller.close()
     expect(location.hash).toBe('#tariffs')
     expect(controller.getSnapshot().restoreRequest?.scrollY).toBe(0)
+  })
+
+  it('treats a disposed owner with the same account as a sign-out', () => {
+    // Arrange
+    history.replaceState(null, '', '#tariffs/edit/one')
+    const owner = new AbortController()
+    controller.principalChanged('driver', owner.signal)
+
+    // Act: Sign-out and re-entry can reach the controller as one change.
+    owner.abort()
+    controller.principalChanged('driver', new AbortController().signal)
+
+    // Assert
+    expect(location.hash).toBe('')
+    expect(controller.getSnapshot()).toEqual({ activeTab: 'sessions', form: { mode: 'closed' }, restoreRequest: null })
+  })
+
+  it('keeps the form when a disposed owner is reported again before its replacement', () => {
+    // Arrange
+    history.replaceState(null, '', '#tariffs/edit/one')
+    const owner = new AbortController()
+    controller.principalChanged('driver', owner.signal)
+    const editor = controller.getSnapshot()
+
+    // Act: Strict Mode replays setup with the signal that its cleanup disposed.
+    owner.abort()
+    controller.principalChanged('driver', owner.signal)
+    controller.principalChanged('driver', new AbortController().signal)
+
+    // Assert
+    expect(controller.getSnapshot()).toBe(editor)
+    expect(location.hash).toBe('#tariffs/edit/one')
   })
 
   it('clears the address, form and restoration on sign-out', () => {
