@@ -30,6 +30,8 @@ sequenceDiagram
       Sync->>DB: Remove matching entry after recheck
     else Retryable failure
       Sync->>DB: Keep entry and record next retry time
+    else Provider name conflict or failed check or overlap constraint
+      Sync->>DB: Keep entry and mark it as not retryable
     end
   else Delayed or blocked
     Note over DB: Keep pending entries
@@ -69,9 +71,10 @@ still proceed after a failed download.
 
 ```mermaid
 flowchart TD
-  Pass[Requested pass] --> Lock{Web Lock held?}
-  Lock -->|Unavailable| Stop[Skip cycle and retain queue]
-  Lock -->|Yes| Pull{Download needed?}
+  Pass[Requested pass] --> Support{Web Locks supported?}
+  Support -->|No| Stop[Skip cycle and retain queue]
+  Support -->|Yes| Lock[Wait for the exclusive lock]
+  Lock --> Pull{Download needed?}
   Pull -->|Yes| Hydrate[Refresh selected tables]
   Pull -->|No| Replay[Process eligible uploads]
   Hydrate -->|Success or failure| Replay
@@ -85,7 +88,8 @@ flowchart TD
 | Failed hydration or missing local session during replay | Require a pull on the next pass. |
 
 Hydration and outbox replay require the browser's Web Locks API to hold a
-database-scoped cross-runtime exclusion lock. If the lock is unavailable, sync
+database-scoped cross-runtime exclusion lock. A pass waits while another runtime holds it. If
+the browser has no Web Locks API, sync
 logs `SyncExclusionUnavailableError` and skips both operations for that cycle;
 local writes continue to persist in Dexie and remain queued in the outbox. See
 [sync exclusion troubleshooting in the infrastructure
@@ -139,6 +143,9 @@ as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
 travels in a JSON wrapper, described in
 [ADR 014](../adr/014-affiliation-wire-format.md). A queued change that the server
 refused for plain affiliation text is uploaded again.
+
+Session uploads do not send `null` for cleared optional values yet. See
+[adding or changing a field](data-model.md#adding-or-changing-a-field).
 
 `provider_plan_selections` can be written locally and replayed remotely, but the current initial hydration does not pull that table. Charging sessions retain selection identifiers and immutable price/name snapshots needed for historical rendering. This limitation and retry behavior are documented in [ADR 005](../adr/005-outbox-sync-strategy.md).
 
