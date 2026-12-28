@@ -7,7 +7,7 @@ import {
   type ProviderPlanSelection
 } from '../../../infra/db';
 import { supabase } from '../../../infra/supabase';
-import type { InitialSyncResult } from '../model/types';
+import type { InitialSyncResult, InitialSyncTable } from '../model/types';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
 import {
   getLiveSyncFailureKind,
@@ -513,7 +513,7 @@ function matchesOutboxAttemptSnapshot(item: SyncOutbox, snapshot: OutboxAttemptS
 
 // Keep cancellation wired until IndexedDB settles, including while a write is pending.
 async function writeWithOutbox<T>(
-  table: 'sessions' | 'charging_plans',
+  table: InitialSyncTable,
   signal: AbortSignal | undefined,
   apply: () => Promise<T>,
 ): Promise<T | undefined> {
@@ -845,7 +845,7 @@ function normalizeRemoteChargingSession(value: unknown): ChargingSession {
 
 // Read in the application transaction. Even delayed or rejected changes
 // protect the latest local version until acknowledgement or explicit recovery.
-async function readProtectedRowIds(table: 'charging_plans' | 'sessions', userId: string) {
+async function readProtectedRowIds(table: InitialSyncTable, userId: string) {
   const queued = await db.sync_outbox.where('table_name').equals(table).toArray();
   return new Set(queued
     .filter(item => item.payload.user_id === userId)
@@ -855,7 +855,7 @@ async function readProtectedRowIds(table: 'charging_plans' | 'sessions', userId:
 // Call inside the transaction that applies the rows. A row is eligible unless a
 // queued change protects it or another local owner holds its ID.
 async function readRefreshState<T extends { id: string }>(
-  table: 'charging_plans' | 'sessions',
+  table: InitialSyncTable,
   userId: string,
   rows: T[] = [],
 ) {
@@ -873,6 +873,20 @@ async function readRefreshState<T extends { id: string }>(
     && (!owners.has(row.id) || owners.get(row.id) === userId));
   const missing = [...protectedRowIds].some(id => owners.get(id) !== userId);
   return { eligible, missing };
+}
+
+async function applyRemoteProviders(
+  rows: RemoteProvider[],
+  { userId, signal }: InitialSyncOptions,
+): Promise<InitialSyncResult['providers']> {
+  const providers = rows.filter(row => row.user_id === userId).map(normalizeRemoteProvider);
+  if (!providers.length) return { status: 'ready' };
+  const applied = await writeWithOutbox('providers', signal, async () => {
+    const { eligible } = await readRefreshState('providers', userId, providers);
+    if (eligible.length) await db.providers.bulkPut(eligible);
+    return true;
+  });
+  return { status: applied ? 'ready' : 'aborted' };
 }
 
 async function applyRemoteChargingPlans(
@@ -1399,19 +1413,14 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
           result.charging_plans = await applyRemoteChargingPlans((data ?? []) as RemoteChargingPlan[], options);
           continue;
         }
-        if (data && data.length > 0) {
-          await db.providers.bulkPut((data as RemoteProvider[]).map(normalizeRemoteProvider));
-        }
+        result.providers = await applyRemoteProviders((data ?? []) as RemoteProvider[], options);
       } catch (err) {
         // A malformed or unwritable table response must not block the other
         // independently hydrated domain tables.
         const message = err instanceof Error ? err.message : String(err);
         console.error(`Error hydrating data for ${tableName}:`, message);
         result[tableName] = { status: 'failed', failureKind: 'invalid_data' };
-        continue;
       }
-
-      result[tableName] = { status: 'ready' };
     }
   }
 

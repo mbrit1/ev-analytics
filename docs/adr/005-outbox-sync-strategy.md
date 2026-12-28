@@ -19,7 +19,7 @@ barrier remain unchanged.
 
 ## Last updated
 
-2026-12-27
+2026-12-28
 
 ## Context
 
@@ -51,10 +51,29 @@ Use Dexie as the local source for domain data and a transactional outbox for rem
 
 ### Initial hydration
 
-- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase. Providers use primary-key upserts. Tariff versions and sessions follow the rules below.
+- Initial hydration pulls `providers`, `charging_plans`, and `charging_sessions` from Supabase.
 - Hydration is additive: it does not clear local tables or pending outbox entries first.
 - A failed table pull is logged and does not prevent the remaining tables from hydrating.
 - `provider_plan_selections` are synchronized through the outbox but are not part of the current initial pull. Sessions preserve the selected plan and price snapshots required for historical display.
+
+### Provider reconciliation
+
+A driver can save a new provider and its first tariff during a download.
+After the response arrives, apply only the authenticated owner's providers.
+Use one short Dexie transaction over `providers` and `sync_outbox` to check
+local ownership, read the current queue and write eligible rows. Cancellation
+rolls back the batch.
+
+Skip IDs held by another local owner and IDs with any queued provider write
+for this owner, including delayed, blocked or rejected writes. Leave a missing
+local provider absent. A different owner's queue entry or a pending tariff
+alone does not protect a provider. After the last provider write is
+acknowledged, the next download can replace the row even with an older timestamp.
+
+A canonical provider with the same normalized name and a different ID can
+refresh alongside the staged provider. Refresh leaves tariff references,
+queued payloads and retry metadata intact. Rebinding requires explicit
+confirmation under [ADR 010](./010-provider-conflict-reconciliation.md).
 
 ### Tariff version reconciliation
 
