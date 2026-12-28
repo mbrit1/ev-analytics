@@ -50,6 +50,38 @@ Shared UUIDs identify the same domain rows locally and remotely. Supabase RLS re
 
 Charging sessions use a mode-discriminated identity contract. Plan sessions require a saved `provider_id` and `tariff_plan_id` and cannot carry ad-hoc pricing. Ad-hoc sessions require `provider_id`, `tariff_plan_id`, and `plan_selection_id` to be null; their nonblank `provider_name_snapshot` is the billing provider, while `ad_hoc_pricing.cpoName` is optional charging-station-operator context. Saving an ad-hoc session does not create a provider, charging plan, or tariff selection row. The mode/linkage invariant is represented by the local discriminated union, validated during remote hydration, and enforced by Supabase constraints.
 
+## Adding or changing a field
+
+Sync and recovery list columns by name. A field missing from one list can be
+dropped without a type error. For a charging session, check each row. Other
+records have their own lists in the same files.
+
+| Concern | Where |
+| --- | --- |
+| Local type, plus a new Dexie version for an index or backfill | [`db.ts`](../../src/infra/db/db.ts) |
+| Column, constraint and default | [`schema.sql`](../../supabase/schema.sql) |
+| Input, validation and edits | [`SessionForm`](../../src/features/charging-sessions/components/SessionForm.tsx) and [`sessionService`](../../src/features/charging-sessions/services/sessionService.ts). New and repriced receipts are built field by field. |
+| Download columns, row validation and upload payload | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
+| Provider conflict recovery: selected columns and the comparison of local and remote rows | [`providerConflictRecoveryService`](../../src/features/offline-sync/services/providerConflictRecoveryService.ts) and [`providerConflictRecoveryRemoteRows`](../../src/features/offline-sync/services/providerConflictRecoveryRemoteRows.ts) |
+| Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
+
+An upsert leaves an omitted column unchanged, so a value the driver can clear
+must be uploaded as `null`. Tariff uploads do this. Session uploads currently
+do not: clearing the odometer reading, a charge level or added energy removes
+it on the device only, and a later download can bring the old value back.
+
+### Rolling out a remote change
+
+`schema.sql` provisions a new project. Do not run it against an existing one,
+even though parts of it can be rerun. The repository has no incremental
+migrations. A change to an existing project needs its own reviewed statements
+and separate authorization, as in the
+[runbook](../infrastructure-runbook.md#provision-supabase).
+
+Apply an added column before releasing code that uses it, because downloads and
+uploads name it. [Older open pages](../architecture.md#app-delivery-and-updates)
+keep uploading without it, so make it nullable or give it a default.
+
 ## Units and snapshots
 
 Money values, including session totals and per-kWh prices, are integer cents. Energy values are decimal kWh. Timestamps are stored as UTC-capable instants; charging-plan validity uses date values. Optional measurements remain absent when unknown rather than being converted to zero. Session pricing snapshots preserve historical display and calculation inputs even when plans later change or are deleted; see [ADR 006](../adr/006-tariff-snapshots.md).

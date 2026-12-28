@@ -10,13 +10,15 @@ Choose a task, then follow the guide to the relevant code, tests and decisions.
 
 | Task | Start with | Also check |
 | --- | --- | --- |
-| Change a table, field or ownership constraint | [Data model](architecture/data-model.md) | [Remote refresh](architecture/offline-sync.md#remote-refresh) |
+| Add or change a stored field | [Field checklist](architecture/data-model.md#adding-or-changing-a-field) | [Existing Supabase projects](architecture/data-model.md#rolling-out-a-remote-change) |
+| Change a table or ownership constraint | [Data model](architecture/data-model.md) | [Remote refresh](architecture/offline-sync.md#remote-refresh) |
 | Investigate pending uploads or a failed download | [Offline sync](architecture/offline-sync.md) | [Retry rules](architecture/offline-sync.md#retry-and-failure-behavior) |
 | Check what a fresh download can restore | [Local and remote tables](architecture/data-model.md#local-and-remote-tables) | [Remote refresh](architecture/offline-sync.md#remote-refresh) and [cleanup limits](architecture/authentication.md#limits) |
 | Change login, account switching or cleanup | [Authentication](architecture/authentication.md) | [Pending work](architecture/offline-sync.md#upload-recovery-banner) |
 | Change a provider or retire a tariff | [Tariffs](architecture/tariffs.md) | [Session eligibility](architecture/sessions.md#session-provider-and-tariff-eligibility) and [historical costs](architecture/analytics.md#lifetime-overall-price) |
 | Save or edit a receipt | [Sessions](architecture/sessions.md) | [Selection history](architecture/offline-sync.md#local-tariff-selection-history) |
 | Explain a price or change a reporting period | [Analytics](architecture/analytics.md) | [Tariff dates](architecture/tariffs.md#validity-and-base-fees) |
+| Change the service worker, routing or updates | [App delivery](#app-delivery-and-updates) | [Deployment checks](infrastructure-runbook.md#asset-routing-and-version-skew-smoke-check) |
 | Change browser history, overlays or focus | [Navigation](architecture/navigation.md) | [Session continuity](architecture/sessions.md#sessions-presentation-and-continuity) |
 
 ## System overview
@@ -41,9 +43,36 @@ flowchart TB
   Remote -->|Owner data| Sync
 ```
 
-Vite builds the app and Wrangler deploys the static assets to Cloudflare
-Workers ([ADR 007](adr/007-cloudflare-workers-static-assets.md)). The browser
-talks directly to Supabase for authentication and remote persistence.
+The browser talks directly to Supabase for authentication and remote
+persistence.
+
+## App delivery and updates
+
+Vite builds the app and Wrangler deploys it to Cloudflare Workers static
+assets ([ADR 007](adr/007-cloudflare-workers-static-assets.md)).
+
+- A generated service worker precaches the build, so the app can open offline.
+- A new service worker activates and takes control without asking. An open
+  page is not reloaded and keeps running its old code until the driver reloads
+  or reopens it. An old page can therefore still write and upload after a
+  release.
+- Because the old page can no longer count on fetching its old files, the
+  build fails if the tariff list, tariff form or sync engine leave the startup
+  bundle.
+- The [Worker](../worker/index.ts) handles requests that match no file. A
+  browser page navigation to a path without a file extension, outside
+  `/assets` and `/icons`, gets the app shell. Other misses return 404.
+  Workbox uses the same [path policy](../worker/path-policy.mjs) offline.
+- The build writes the [security headers](../scripts/security-headers.mjs).
+- Development startup removes registered service workers.
+
+Code and tests: [build configuration](../vite.config.ts) ·
+[startup bundle check](../scripts/startup-module-guard.ts)
+([tests](../scripts/startup-module-guard.test.ts)) ·
+[path policy tests](../worker/path-policy.test.ts) ·
+[deployment probe](../scripts/check-worker-assets.mjs) ·
+[development startup](../src/app/bootstrap.ts)
+([tests](../src/app/bootstrap.test.ts))
 
 ## Rules across features
 
