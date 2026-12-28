@@ -32,7 +32,13 @@ export type TariffFormState =
   | { mode: 'edit'; logicalTariffKey: string; target: TariffEditTarget };
 
 /** List position and optional focus destination after returning from a form. */
-export type TariffRestoreRequest = { scrollY: number; focusTariffKey?: string | null; focusAction?: 'add-tariff' };
+export type TariffRestoreRequest = {
+  scrollY: number;
+  focusTariffKey?: string | null;
+  /** Scrolls the focused tariff into view, because saving can move its card. */
+  revealFocus?: boolean;
+  focusAction?: 'add-tariff';
+};
 
 type TariffSurface =
   | { kind: 'none' }
@@ -477,7 +483,7 @@ export function TariffList({
     if (!editButton) return;
     removedVersionIdRef.current = null;
     const restoreTask = window.setTimeout(() => {
-      editButtonElementsRef.current[focusKey]?.focus({ preventScroll: true });
+      editButtonElementsRef.current[focusKey]?.focus({ preventScroll: !restorationRequest.revealFocus });
       onRestorationComplete();
     }, 0);
     return () => window.clearTimeout(restoreTask);

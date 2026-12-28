@@ -139,6 +139,7 @@ describe('Tariffs location', () => {
     expect(history.length).toBe(length)
     expect(controller.getSnapshot().restoreRequest).toEqual({
       scrollY: 410, focusTariffKey: action === 'save' ? 'two' : null,
+      ...(action === 'save' ? { revealFocus: true } : {}),
       ...(action === 'cancel' ? { focusAction: 'add-tariff' } : {}),
     })
     await traverse(() => history.forward())
@@ -251,6 +252,7 @@ describe('Tariffs location', () => {
 
     // Assert
     expect(location.hash).toBe('#tariffs')
+    expect(controller.getSnapshot().restoreRequest).toMatchObject({ focusTariffKey: 'renamed', revealFocus: true })
     await traverse(() => history.back())
     expect(controller.getSnapshot().restoreRequest?.focusTariffKey).toBe('renamed')
     await traverse(() => history.forward())

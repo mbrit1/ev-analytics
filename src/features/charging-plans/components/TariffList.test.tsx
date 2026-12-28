@@ -1214,6 +1214,8 @@ describe('TariffList', () => {
     // Arrange: Render a closed list with a restoration request from the app shell.
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue());
     const onRestorationComplete = vi.fn();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    onTestFinished(() => focus.mockRestore());
     renderTariffList({
       restorationRequest: { scrollY: 640, focusTariffKey: 'p1::lidl' },
       onRestorationComplete,
@@ -1225,6 +1227,22 @@ describe('TariffList', () => {
       expect(screen.getByRole('link', { name: /open tariff ionity lidl/i })).toHaveFocus();
       expect(onRestorationComplete).toHaveBeenCalled();
     });
+    // Focus must not scroll an offscreen card back into view.
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it('lets focus scroll a saved tariff into view', async () => {
+    // Arrange
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    onTestFinished(() => focus.mockRestore());
+
+    // Act
+    renderTariffList({ restorationRequest: { scrollY: 640, focusTariffKey: 'p1::lidl', revealFocus: true } });
+
+    // Assert: Saving can move the card, so the list position alone may not show it.
+    await waitFor(() => expect(screen.getByRole('link', { name: /open tariff ionity lidl/i })).toHaveFocus());
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
+    expect(focus.mock.calls).toEqual([[{ preventScroll: false }]]);
   });
 
   it('returns ordinary create cancellation intent to the shell', async () => {

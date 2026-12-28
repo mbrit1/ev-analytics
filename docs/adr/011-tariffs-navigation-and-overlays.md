@@ -473,6 +473,8 @@ Repeating the same principal leaves the form alone.
   are both active. Back can finish after Cancel has already shown the list.
   The list acknowledges the specific restore request it completed so a late
   completion cannot clear a newer request.
+- Cancel and Back restore the exact list position, even when the focused card
+  is offscreen. Saving can move the card, so focus then scrolls it into view.
 
 ## Preserved Product and Data Contracts
 

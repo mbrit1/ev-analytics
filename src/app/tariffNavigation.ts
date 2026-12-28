@@ -263,7 +263,7 @@ export function createTariffLocation() {
     focusKey = logicalTariffKey
     show('tariffs', { mode: 'closed' }, focusKey == null
       ? { scrollY: 0, focusAction: 'add-tariff' }
-      : { scrollY, focusTariffKey: focusKey })
+      : { scrollY, focusTariffKey: focusKey, revealFocus: true })
   }
 
   function restored(request: Snapshot['restoreRequest']) {
