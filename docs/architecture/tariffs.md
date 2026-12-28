@@ -3,9 +3,10 @@
 [Architecture overview](../architecture.md)
 
 A provider can offer several named tariffs. Each price period is a version
-of its tariff. Tariff creation exposes retained active providers and reuses
-the existing provider identity when a normalized name matches. For conflicts
-detected after upload, see [provider recovery](offline-sync.md#provider-conflict-recovery).
+of its tariff. When a new provider name matches an existing active provider
+after normalization, the save stops. The driver can select that provider
+instead and keep the entered tariff values. For conflicts detected during
+upload, see [provider recovery](offline-sync.md#provider-conflict-recovery).
 
 ## Validity and base fees
 
@@ -148,7 +149,7 @@ result for both the confirmation and the saved change:
 One transaction soft-deletes the version and then extends the earlier one, queued in
 that order. Supabase rejects overlapping versions and receives one change at a time,
 so the reverse order would be refused. Between the two uploads the server briefly has
-a gap. Sessions dated in the removed period and their plan selections stay unchanged,
+a gap. Sessions dated in the removed period and their tariff selections stay unchanged,
 as with retirement.
 
 ## Reusing retired history
@@ -172,5 +173,6 @@ how historical versions are retained.
 
 ## Code and tests
 
+- [Provider choice](../../src/features/charging-plans/components/TariffForm.tsx) · [duplicate recovery tests](../../src/features/charging-plans/components/TariffForm.test.tsx)
 - [Atomic changes](../../src/features/charging-plans/services/tariffTimeline.ts) · [tests](../../src/features/charging-plans/services/tariffTimeline.changes.test.ts)
 - [Timeline rules](../../src/features/charging-plans/model/tariffTimelineRules.ts) · [tests](../../src/features/charging-plans/model/tariffTimelineRules.test.ts)

@@ -4,8 +4,9 @@
 
 ## Session and owner
 
-In production, `useAuth` reads the initial Supabase session and subscribes to
-auth changes. A newer event takes precedence over a late initial lookup.
+In production, `AuthProvider` reads the initial Supabase session and
+subscribes to auth changes. A newer event takes precedence over a late
+initial lookup. Components read the resulting context through `useAuth`.
 [App](../../src/app/App.tsx) gates the domain screens and binds the sync
 runtime to the user ID. Replacing the token for the same owner keeps that
 runtime alive. An owner change invalidates [session drafts](sessions.md#sessions-presentation-and-continuity)
@@ -33,7 +34,7 @@ flowchart TD
 ```
 
 Both header controls call [Auth](../../src/features/auth/hooks/useAuth.tsx).
-The auth hook admits one explicit attempt at a time in this app instance.
+`AuthProvider` admits one explicit attempt at a time in this app instance.
 The [guard](../../src/features/auth/services/signOutGuard.ts) checks the current session and reads
 the entire Dexie outbox directly, repeating both checks immediately before
 execution. Any entry blocks sign-out, including delayed uploads, dependent
@@ -50,7 +51,8 @@ conflict and both current identifiers. Recovery never resumes sign-out.
 Production calls Supabase sign-out with the existing default scope, then drains
 the runtime and calls [clearLocalUserData](../../src/infra/db/db.ts) on success.
 An SDK request that takes longer than ten seconds counts as failed, so the owner
-can keep working. Its late success never clears local data. A cleanup failure
+can keep working. A late success may still end the session, but cannot clear
+local data from that attempt. A cleanup failure
 after SDK sign-out is reported on the login screen and stays visible after
 signing in until the next sign-out attempt.
 Development mocks drain and clear before SDK sign-out. Local cleanup clears

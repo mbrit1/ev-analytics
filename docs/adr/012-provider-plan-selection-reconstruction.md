@@ -13,7 +13,7 @@ Accepted
 Partially implemented. PR [#271](https://github.com/mbrit1/ev-analytics/pull/271)
 supplies deterministic local selection history and transactional session
 correctness on main, including unchanged-pricing historical edits. The current
-[local-history boundary](../architecture/offline-sync.md#local-provider-plan-selection-history)
+[local-history boundary](../architecture/offline-sync.md#local-tariff-selection-history)
 describes those guarantees. Selection hydration, guarded remote replay and
 same-user cross-device convergence remain pending; local correctness does not
 complete Issue #124.
