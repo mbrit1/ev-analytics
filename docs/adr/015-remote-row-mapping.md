@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted on 2026-12-28. Implementation pending.
+Accepted on 2026-12-28. Table names, column lists and upload mappings are shared;
+shared decoding and the related corrections are pending.
 
 ## Context
 

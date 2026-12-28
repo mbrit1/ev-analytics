@@ -4779,4 +4779,115 @@ describe('syncEngine', () => {
       expect(upsert).not.toHaveBeenCalled()
     })
   })
+
+  /** Pins the exact wire format: toEqual on parsed JSON fails on any added, missing or renamed key. */
+  describe('remote wire format', () => {
+    const stamp = new Date('2026-05-21T00:00:00.000Z')
+    const at = stamp.toISOString()
+    const base = { id: 'row-1', user_id: 'user-1', created_at: stamp, updated_at: stamp }
+    const sent = { id: 'row-1', user_id: 'user-1', created_at: at, updated_at: at }
+    const snapshot = { label: 'Ionity', kWhPrice: 0 }
+
+    const provider = { ...base, name: 'Ionity' }
+    const sentProvider = { ...sent, name: 'Ionity' }
+
+    const plan = { ...base, provider_id: 'provider-1', name: 'Plan', valid_from: stamp, monthly_base_fee: 0, session_fee: 0 }
+    const sentPlan = {
+      ...sent, provider_id: 'provider-1', name: 'Plan', valid_from: at, monthly_base_fee: 0, session_fee: 0,
+      ac_price_per_kwh: null, dc_price_per_kwh: null, roaming_ac_price_per_kwh: null,
+      roaming_dc_price_per_kwh: null, affiliation: null, notes: null,
+    }
+
+    const selection = { ...base, provider_id: 'provider-1', tariff_plan_id: 'plan-1', valid_from: stamp, price_snapshot: snapshot }
+    const sentSelection = { ...sent, provider_id: 'provider-1', tariff_plan_id: 'plan-1', valid_from: at, price_snapshot: snapshot }
+
+    const session = {
+      ...base, session_timestamp: stamp, provider_id: 'provider-1', provider_name_snapshot: 'Ionity',
+      charging_type: 'DC', kwh_billed: 0, total_cost: 0, session_mode: 'plan', tariff_plan_id: 'plan-1',
+      applied_session_fee: 0, pricing_context: 'roaming',
+    }
+    const sentSession = {
+      ...sent, session_timestamp: at, provider_id: 'provider-1', provider_name_snapshot: 'Ionity',
+      charging_type: 'DC', kwh_billed: 0, total_cost: 0, session_mode: 'plan', tariff_plan_id: 'plan-1',
+      applied_session_fee: 0, charging_plan_name_snapshot: null, kwh_added: null, ad_hoc_pricing: null,
+      plan_selection_id: null, odometer_km: null, start_soc_percentage: null, end_soc_percentage: null,
+      notes: null, applied_price_per_kwh: null, applied_ac_price_per_kwh: null,
+      applied_dc_price_per_kwh: null, applied_roaming_ac_price_per_kwh: null,
+      applied_roaming_dc_price_per_kwh: null, applied_monthly_base_fee: null,
+    }
+
+    const adHocPricing = { pricePerKwh: null, cpoName: null }
+    const adHoc = {
+      ...base, session_timestamp: stamp, provider_id: null, provider_name_snapshot: 'Cariqa',
+      charging_type: 'AC', kwh_billed: 1.5, total_cost: 100, session_mode: 'ad_hoc', tariff_plan_id: null,
+      plan_selection_id: null, applied_session_fee: 0, pricing_context: 'ad_hoc', ad_hoc_pricing: adHocPricing,
+      kwh_added: 0, odometer_km: 0, start_soc_percentage: 0, end_soc_percentage: 0, notes: '',
+      price_snapshot: snapshot, deleted_at: stamp,
+    }
+    const sentAdHoc = {
+      ...sentSession, provider_id: null, provider_name_snapshot: 'Cariqa', charging_type: 'AC',
+      kwh_billed: 1.5, total_cost: 100, session_mode: 'ad_hoc', tariff_plan_id: null,
+      ad_hoc_pricing: adHocPricing, kwh_added: 0, odometer_km: 0, start_soc_percentage: 0,
+      end_soc_percentage: 0, notes: '', price_snapshot: snapshot, deleted_at: at,
+    }
+
+    it.each([
+      ['a provider without a deletion marker', 'providers', 'providers', provider, sentProvider],
+      ['a deleted provider', 'providers', 'providers', { ...provider, deleted_at: stamp }, { ...sentProvider, deleted_at: at }],
+      ['a tariff without an end date', 'charging_plans', 'charging_plans', plan, sentPlan],
+      [
+        'a deleted tariff with an explicit open end, a free price and typed affiliation',
+        'charging_plans', 'charging_plans',
+        { ...plan, valid_to: null, ac_price_per_kwh: 0, affiliation: 'Club', deleted_at: stamp },
+        { ...sentPlan, valid_to: null, ac_price_per_kwh: 0, affiliation: { $ev_analytics: 'affiliation-text', version: 1, text: 'Club' }, deleted_at: at },
+      ],
+      ['a selection without an end date', 'provider_plan_selections', 'provider_plan_selections', selection, sentSelection],
+      [
+        'a deleted selection with an explicit open end',
+        'provider_plan_selections', 'provider_plan_selections',
+        { ...selection, valid_to: null, deleted_at: stamp },
+        { ...sentSelection, valid_to: null, deleted_at: at },
+      ],
+      ['a plan session with every optional field cleared', 'sessions', 'charging_sessions', session, sentSession],
+      ['a deleted ad-hoc session with zero measurements', 'sessions', 'charging_sessions', adHoc, sentAdHoc],
+    ] as const)('uploads %s', async (_, tableName, remoteTable, payload, expected) => {
+      // Arrange: Queue the payload as an earlier app version would have left it.
+      const upsert = vi.fn<(row: unknown) => Promise<{ error: null }>>(() => Promise.resolve({ error: null }))
+      vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+      const queued = payload as unknown as SyncOutbox['payload']
+      if (tableName === 'sessions') await db.sessions.add(queued as ChargingSession)
+      await db.sync_outbox.add({ table_name: tableName, action: 'UPDATE', payload: queued, timestamp: stamp })
+
+      // Act: Replay it.
+      await processOutbox()
+
+      // Assert: The serialized request names the remote table and holds exactly these keys.
+      expect(supabase.from).toHaveBeenCalledWith(remoteTable)
+      expect(upsert).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(JSON.stringify(upsert.mock.calls[0][0]))).toEqual(expected)
+    })
+
+    it('downloads these columns from each table', async () => {
+      // Arrange: Record every requested column list.
+      const requested: Record<string, string> = {}
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: vi.fn((columns: string) => {
+          requested[table] = columns
+          return Promise.resolve({ data: [], error: null })
+        }),
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act: Load remote data.
+      await initialSync()
+
+      // Assert: The requests are unchanged.
+      const expectedSelects = {
+        providers: 'id, user_id, name, created_at, updated_at, deleted_at',
+        charging_plans: 'id, user_id, provider_id, name, valid_from, valid_to, ac_price_per_kwh, dc_price_per_kwh, roaming_ac_price_per_kwh, roaming_dc_price_per_kwh, monthly_base_fee, session_fee, affiliation, notes, created_at, updated_at, deleted_at',
+        charging_sessions: 'id, user_id, session_timestamp, provider_id, provider_name_snapshot, charging_plan_name_snapshot, charging_type, kwh_billed, kwh_added, total_cost, session_mode, tariff_plan_id, ad_hoc_pricing, plan_selection_id, price_snapshot, odometer_km, start_soc_percentage, end_soc_percentage, notes, applied_price_per_kwh, applied_ac_price_per_kwh, applied_dc_price_per_kwh, applied_roaming_ac_price_per_kwh, applied_roaming_dc_price_per_kwh, applied_monthly_base_fee, applied_session_fee, created_at, updated_at, deleted_at',
+      }
+
+      expect(requested).toEqual(expectedSelects)
+    })
+  })
 })

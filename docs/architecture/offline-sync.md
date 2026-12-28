@@ -138,6 +138,11 @@ protects the owner's latest local version, even while an upload is delayed,
 blocked or awaiting recovery. Other versions continue to refresh. See
 [ADR 005](../adr/005-outbox-sync-strategy.md#tariff-version-reconciliation).
 
+Download, upload and provider conflict recovery take remote table names and
+column lists from [one mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts),
+which also builds every upload payload. Each caller still validates the rows it
+reads. See [ADR 015](../adr/015-remote-row-mapping.md).
+
 A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
 as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
 travels in a JSON wrapper, described in
@@ -291,4 +296,5 @@ A request alone never clears an entry.
 
 - [Upload recovery banner](../../src/app/UploadRecoveryBanner.tsx) · [retry and missing receipt tests](../../src/app/App.uploadRecovery.test.tsx)
 - [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
+- [Remote tables, columns and upload payloads](../../src/features/offline-sync/model/remoteRowMapping.ts) · [wire format tests](../../src/features/offline-sync/services/syncEngine.test.ts)
 - [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)

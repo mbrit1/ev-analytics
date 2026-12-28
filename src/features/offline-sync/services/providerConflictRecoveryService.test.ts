@@ -181,6 +181,74 @@ describe('prepareProviderConflictRecovery', () => {
       .resolves.toMatchObject({ status: 'ready' });
   });
 
+  it('requests these columns from each table it verifies', async () => {
+    // Arrange: a staged graph with every record type, each covered by its queued write.
+    const stagedProvider = buildStagedProvider();
+    const stagedPlan = buildChargingPlan({ id: 'staged-plan', provider_id: stagedProvider.id });
+    const stamp = new Date('2026-08-25T10:00:00.000Z');
+    const selection: ProviderPlanSelection = {
+      id: 'staged-selection',
+      user_id: 'user-1',
+      provider_id: stagedProvider.id,
+      tariff_plan_id: stagedPlan.id,
+      valid_from: stamp,
+      valid_to: null,
+      price_snapshot: { label: 'Ionity', kWhPrice: 79 },
+      created_at: stamp,
+      updated_at: stamp,
+    };
+    const session: Extract<ChargingSession, { session_mode: 'plan' }> = {
+      id: 'staged-session',
+      user_id: 'user-1',
+      provider_id: stagedProvider.id,
+      provider_name_snapshot: 'Ionity',
+      tariff_plan_id: stagedPlan.id,
+      plan_selection_id: null,
+      session_timestamp: stamp,
+      charging_type: 'DC',
+      kwh_billed: 10,
+      total_cost: 790,
+      session_mode: 'plan',
+      applied_session_fee: 0,
+      created_at: stamp,
+      updated_at: stamp,
+    };
+    await db.providers.add(stagedProvider);
+    await db.charging_plans.add(stagedPlan);
+    await db.provider_plan_selections.add(selection);
+    await db.sessions.add(session);
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    await db.sync_outbox.bulkAdd([
+      { table_name: 'charging_plans', action: 'INSERT', payload: stagedPlan, timestamp: stamp },
+      { table_name: 'provider_plan_selections', action: 'INSERT', payload: selection, timestamp: stamp },
+      { table_name: 'sessions', action: 'INSERT', payload: session, timestamp: stamp },
+    ]);
+    const requested: Record<string, string> = {};
+    supabaseMock.from.mockImplementation((table: string) => {
+      const query = createRemoteQuery(
+        table === 'providers' ? [buildStagedProvider({ id: 'canonical-provider' })] : [],
+      );
+      query.select.mockImplementation((...args: unknown[]) => {
+        requested[table] = args[0] as string;
+        return query;
+      });
+      return query;
+    });
+
+    // Act: run the read-only preparation.
+    await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert: recovery asks for the same columns as before.
+    const expectedSelects = {
+      providers: 'id, user_id, name, created_at, updated_at, deleted_at',
+      charging_plans: 'id, user_id, provider_id, name, valid_from, valid_to, ac_price_per_kwh, dc_price_per_kwh, roaming_ac_price_per_kwh, roaming_dc_price_per_kwh, monthly_base_fee, session_fee, affiliation, notes, created_at, updated_at, deleted_at',
+      provider_plan_selections: 'id, user_id, provider_id, tariff_plan_id, valid_from, valid_to, price_snapshot, created_at, updated_at, deleted_at',
+      charging_sessions: 'id, user_id, session_timestamp, provider_id, provider_name_snapshot, charging_plan_name_snapshot, charging_type, kwh_billed, kwh_added, total_cost, session_mode, tariff_plan_id, ad_hoc_pricing, plan_selection_id, price_snapshot, odometer_km, start_soc_percentage, end_soc_percentage, notes, applied_price_per_kwh, applied_ac_price_per_kwh, applied_dc_price_per_kwh, applied_roaming_ac_price_per_kwh, applied_roaming_dc_price_per_kwh, applied_monthly_base_fee, applied_session_fee, created_at, updated_at, deleted_at',
+    };
+
+    expect(requested).toEqual(expectedSelects);
+  });
+
   it('fails closed for a legacy unmarked terminal row even when its old display message matches', async () => {
     // Arrange: old rows have no typed classification and must not be backfilled from copy.
     const stagedProvider = buildStagedProvider();

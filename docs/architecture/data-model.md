@@ -52,17 +52,20 @@ Charging sessions use a mode-discriminated identity contract. Plan sessions requ
 
 ## Adding or changing a field
 
-Sync and recovery list columns by name. A field missing from one list can be
+Sync and recovery request columns by name from
+[one shared list](../../src/features/offline-sync/model/remoteRowMapping.ts)
+per table. A field missing from that list or from the recovery comparison can be
 dropped without a type error. For a charging session, check each row. Other
-records have their own lists in the same files.
+records have their own lists and mappings in the same files.
 
 | Concern | Where |
 | --- | --- |
 | Local type, plus a new Dexie version for an index or backfill | [`db.ts`](../../src/infra/db/db.ts) |
 | Column, constraint and default | [`schema.sql`](../../supabase/schema.sql) |
 | Input, validation and edits | [`SessionForm`](../../src/features/charging-sessions/components/SessionForm.tsx) and [`sessionService`](../../src/features/charging-sessions/services/sessionService.ts). New and repriced receipts are built field by field. |
-| Download columns, row validation and upload payload | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
-| Provider conflict recovery: selected columns and the comparison of local and remote rows | [`providerConflictRecoveryService`](../../src/features/offline-sync/services/providerConflictRecoveryService.ts) and [`providerConflictRecoveryRemoteRows`](../../src/features/offline-sync/services/providerConflictRecoveryRemoteRows.ts) |
+| Remote table name, selected columns and upload payload | [`remoteRowMapping`](../../src/features/offline-sync/model/remoteRowMapping.ts) |
+| Download row validation | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
+| Provider conflict recovery: row validation and the comparison of local and remote rows | [`providerConflictRecoveryService`](../../src/features/offline-sync/services/providerConflictRecoveryService.ts) and [`providerConflictRecoveryRemoteRows`](../../src/features/offline-sync/services/providerConflictRecoveryRemoteRows.ts) |
 | Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
 
 An upsert leaves an omitted column unchanged, so a value the driver can clear

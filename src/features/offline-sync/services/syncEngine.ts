@@ -16,72 +16,18 @@ import {
   isTypedTerminalProviderNameConflict,
   PROVIDER_NAME_CONFLICT_ERROR_MESSAGE,
 } from '../model/syncFailure';
-import { fromRemoteAffiliation, toRemoteAffiliation } from '../model/affiliationWire';
+import { fromRemoteAffiliation } from '../model/affiliationWire';
+import {
+  encodeChargingPlan,
+  encodeChargingSession,
+  encodeProvider,
+  encodeProviderPlanSelection,
+  REMOTE_SELECTS,
+  REMOTE_TABLES,
+} from '../model/remoteRowMapping';
 
 const BASE_RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 15 * 60_000;
-const REMOTE_PROVIDER_COLUMNS = [
-  'id',
-  'user_id',
-  'name',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const;
-const REMOTE_CHARGING_PLAN_COLUMNS = [
-  'id',
-  'user_id',
-  'provider_id',
-  'name',
-  'valid_from',
-  'valid_to',
-  'ac_price_per_kwh',
-  'dc_price_per_kwh',
-  'roaming_ac_price_per_kwh',
-  'roaming_dc_price_per_kwh',
-  'monthly_base_fee',
-  'session_fee',
-  'affiliation',
-  'notes',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const;
-const REMOTE_CHARGING_SESSION_COLUMNS = [
-  'id',
-  'user_id',
-  'session_timestamp',
-  'provider_id',
-  'provider_name_snapshot',
-  'charging_plan_name_snapshot',
-  'charging_type',
-  'kwh_billed',
-  'kwh_added',
-  'total_cost',
-  'session_mode',
-  'tariff_plan_id',
-  'ad_hoc_pricing',
-  'plan_selection_id',
-  'price_snapshot',
-  'odometer_km',
-  'start_soc_percentage',
-  'end_soc_percentage',
-  'notes',
-  'applied_price_per_kwh',
-  'applied_ac_price_per_kwh',
-  'applied_dc_price_per_kwh',
-  'applied_roaming_ac_price_per_kwh',
-  'applied_roaming_dc_price_per_kwh',
-  'applied_monthly_base_fee',
-  'applied_session_fee',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const;
-const REMOTE_PROVIDER_SELECT = REMOTE_PROVIDER_COLUMNS.join(', ');
-const REMOTE_CHARGING_PLAN_SELECT = REMOTE_CHARGING_PLAN_COLUMNS.join(', ');
-const REMOTE_CHARGING_SESSION_SELECT = REMOTE_CHARGING_SESSION_COLUMNS.join(', ');
-
 /** Owner and lifetime of one authenticated sync pass. */
 export interface InitialSyncOptions {
   userId: string;
@@ -392,60 +338,11 @@ function canSupersedeOwnChargingPlanInsert(
     && isEarlierOutboxItem(summary.latestItem, item);
 }
 
-
-type RemoteProviderPayload = Pick<
-  Provider,
-  'id' | 'user_id' | 'name' | 'created_at' | 'updated_at' | 'deleted_at'
->;
 interface RemoteProvider extends Omit<Provider, 'created_at' | 'updated_at' | 'deleted_at'> {
   created_at: Date | string;
   updated_at: Date | string;
   deleted_at?: Date | string | null;
 }
-type RemoteProviderPlanSelectionPayload = Pick<
-  ProviderPlanSelection,
-  | 'id'
-  | 'user_id'
-  | 'provider_id'
-  | 'tariff_plan_id'
-  | 'valid_from'
-  | 'valid_to'
-  | 'price_snapshot'
-  | 'created_at'
-  | 'updated_at'
-  | 'deleted_at'
->;
-type OptionalKeys<T> = T extends unknown
-  ? { [Key in keyof T]-?: undefined extends T[Key] ? Key : never }[keyof T]
-  : never;
-// Derived, so a new optional session field cannot be left out of the upload.
-type ClearableChargingSessionField = Exclude<
-  OptionalKeys<ChargingSession>,
-  'deleted_at' | 'price_snapshot' | 'pricing_context'
->;
-type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context' | ClearableChargingSessionField>
-  & { [Field in ClearableChargingSessionField]: NonNullable<ChargingSession[Field]> | null };
-type ClearableChargingPlanField =
-  | 'ac_price_per_kwh'
-  | 'dc_price_per_kwh'
-  | 'roaming_ac_price_per_kwh'
-  | 'roaming_dc_price_per_kwh'
-  | 'notes';
-type RemoteChargingPlanPayload = Pick<
-  ChargingPlan,
-  | 'id'
-  | 'user_id'
-  | 'provider_id'
-  | 'name'
-  | 'valid_from'
-  | 'valid_to'
-  | 'monthly_base_fee'
-  | 'session_fee'
-  | 'created_at'
-  | 'updated_at'
-  | 'deleted_at'
-> & { [Field in ClearableChargingPlanField]: NonNullable<ChargingPlan[Field]> | null }
-  & { affiliation: object | null };
 interface RemoteChargingPlan extends Omit<
   ChargingPlan,
   'valid_from' | 'valid_to' | 'created_at' | 'updated_at' | 'deleted_at'
@@ -595,94 +492,6 @@ async function applySyncResult(
   return snapshot.tableName === 'sessions'
     ? writeWithOutbox('sessions', options.signal, apply)
     : db.transaction('rw', db.sync_outbox, apply);
-}
-
-// Like tariffs, cleared values are sent as null and deleted_at stays omitted.
-// price_snapshot is never null: the column requires an object.
-function toRemoteChargingSessionPayload(session: ChargingSession): RemoteChargingSessionPayload {
-  return {
-    id: session.id,
-    user_id: session.user_id,
-    session_timestamp: session.session_timestamp,
-    provider_id: session.provider_id,
-    provider_name_snapshot: session.provider_name_snapshot,
-    charging_plan_name_snapshot: session.charging_plan_name_snapshot ?? null,
-    charging_type: session.charging_type,
-    kwh_billed: session.kwh_billed,
-    kwh_added: session.kwh_added ?? null,
-    total_cost: session.total_cost,
-    session_mode: session.session_mode,
-    tariff_plan_id: session.tariff_plan_id,
-    ad_hoc_pricing: session.ad_hoc_pricing ?? null,
-    plan_selection_id: session.plan_selection_id ?? null,
-    price_snapshot: session.price_snapshot,
-    odometer_km: session.odometer_km ?? null,
-    start_soc_percentage: session.start_soc_percentage ?? null,
-    end_soc_percentage: session.end_soc_percentage ?? null,
-    notes: session.notes ?? null,
-    applied_price_per_kwh: session.applied_price_per_kwh ?? null,
-    applied_ac_price_per_kwh: session.applied_ac_price_per_kwh ?? null,
-    applied_dc_price_per_kwh: session.applied_dc_price_per_kwh ?? null,
-    applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh ?? null,
-    applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh ?? null,
-    applied_monthly_base_fee: session.applied_monthly_base_fee ?? null,
-    applied_session_fee: session.applied_session_fee,
-    created_at: session.created_at,
-    updated_at: session.updated_at,
-    deleted_at: session.deleted_at,
-  };
-}
-
-function toRemoteProviderPayload(provider: Provider): RemoteProviderPayload {
-  return {
-    id: provider.id,
-    user_id: provider.user_id,
-    name: provider.name,
-    created_at: provider.created_at,
-    updated_at: provider.updated_at,
-    deleted_at: provider.deleted_at,
-  };
-}
-
-function toRemoteProviderPlanSelectionPayload(
-  selection: ProviderPlanSelection
-): RemoteProviderPlanSelectionPayload {
-  return {
-    id: selection.id,
-    user_id: selection.user_id,
-    provider_id: selection.provider_id,
-    tariff_plan_id: selection.tariff_plan_id,
-    valid_from: selection.valid_from,
-    valid_to: selection.valid_to,
-    price_snapshot: selection.price_snapshot,
-    created_at: selection.created_at,
-    updated_at: selection.updated_at,
-    deleted_at: selection.deleted_at,
-  };
-}
-
-// An upsert leaves omitted columns as they are, so every cleared field is sent as null.
-// deleted_at stays omitted: a null would revive a tariff deleted elsewhere.
-function toRemoteChargingPlanPayload(plan: ChargingPlan): RemoteChargingPlanPayload {
-  return {
-    id: plan.id,
-    user_id: plan.user_id,
-    provider_id: plan.provider_id,
-    name: plan.name,
-    valid_from: plan.valid_from,
-    valid_to: plan.valid_to,
-    ac_price_per_kwh: plan.ac_price_per_kwh ?? null,
-    dc_price_per_kwh: plan.dc_price_per_kwh ?? null,
-    roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh ?? null,
-    roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh ?? null,
-    monthly_base_fee: plan.monthly_base_fee,
-    session_fee: plan.session_fee,
-    affiliation: toRemoteAffiliation(plan.affiliation),
-    notes: plan.notes ?? null,
-    created_at: plan.created_at,
-    updated_at: plan.updated_at,
-    deleted_at: plan.deleted_at,
-  };
 }
 
 function normalizeRemoteChargingPlan(plan: RemoteChargingPlan): ChargingPlan {
@@ -925,22 +734,6 @@ async function applyRemoteSessions(
   return missing
     ? { status: 'failed', failureKind: 'missing_local_session' }
     : { status: 'ready' };
-}
-
-function getInitialSyncSelectColumns(tableName: 'providers' | 'charging_plans' | 'sessions'): string {
-  if (tableName === 'providers') {
-    return REMOTE_PROVIDER_SELECT;
-  }
-
-  if (tableName === 'charging_plans') {
-    return REMOTE_CHARGING_PLAN_SELECT;
-  }
-
-  if (tableName === 'sessions') {
-    return REMOTE_CHARGING_SESSION_SELECT;
-  }
-
-  return '*';
 }
 
 // Guidance and replay must agree on delayed parents, retry and session ordering
@@ -1271,9 +1064,6 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
 /**
  * Syncs a single outbox item to Supabase.
  *
- * Local table names mostly match Supabase table names, except sessions, which
- * are stored remotely in the `charging_sessions` table.
- *
  * @param item - Outbox entry created by a local write operation.
  * @returns Success state and optional error message for retry bookkeeping.
  */
@@ -1284,29 +1074,29 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
     switch (item.table_name) {
       case 'providers': {
         const result = await supabase
-          .from('providers')
-          .upsert(toRemoteProviderPayload(item.payload as Provider));
+          .from(REMOTE_TABLES.providers)
+          .upsert(encodeProvider(item.payload as Provider));
         error = result.error as { message: string; code?: string } | null;
         break;
       }
       case 'charging_plans': {
         const result = await supabase
-          .from('charging_plans')
-          .upsert(toRemoteChargingPlanPayload(item.payload as ChargingPlan));
+          .from(REMOTE_TABLES.charging_plans)
+          .upsert(encodeChargingPlan(item.payload as ChargingPlan));
         error = result.error as { message: string; code?: string } | null;
         break;
       }
       case 'provider_plan_selections': {
         const result = await supabase
-          .from('provider_plan_selections')
-          .upsert(toRemoteProviderPlanSelectionPayload(item.payload as ProviderPlanSelection));
+          .from(REMOTE_TABLES.provider_plan_selections)
+          .upsert(encodeProviderPlanSelection(item.payload as ProviderPlanSelection));
         error = result.error as { message: string; code?: string } | null;
         break;
       }
       case 'sessions': {
         const result = await supabase
-          .from('charging_sessions')
-          .upsert(toRemoteChargingSessionPayload(item.payload as ChargingSession));
+          .from(REMOTE_TABLES.sessions)
+          .upsert(encodeChargingSession(item.payload as ChargingSession));
         error = result.error as { message: string; code?: string } | null;
         break;
       }
@@ -1388,12 +1178,9 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
 
     const table = db[tableName];
     if (typeof table === 'object' && 'bulkPut' in table) {
-      // Supabase keeps charging sessions under a more explicit table name than
-      // the local Dexie store.
-      const supabaseTable = tableName === 'sessions' ? 'charging_sessions' : tableName;
       const { data, error } = await supabase
-        .from(supabaseTable as string)
-        .select(getInitialSyncSelectColumns(tableName)) as {
+        .from(REMOTE_TABLES[tableName])
+        .select(REMOTE_SELECTS[tableName]) as {
           data: Provider[] | RemoteChargingPlan[] | RemoteChargingSession[] | null;
           error: { message: string } | null;
         };
