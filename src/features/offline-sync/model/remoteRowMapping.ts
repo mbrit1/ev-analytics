@@ -1,0 +1,241 @@
+/*
+ * The one place that names the remote tables and columns and turns local rows
+ * into upload payloads. Pure: queries, ownership and errors stay with the callers.
+ * See ADR 015.
+ */
+import type {
+  ChargingPlan,
+  ChargingSession,
+  Provider,
+  ProviderPlanSelection,
+  SyncOutbox,
+} from '../../../infra/db';
+import { toRemoteAffiliation } from './affiliationWire';
+
+/** Remote table of each locally queued table. */
+export const REMOTE_TABLES = {
+  providers: 'providers',
+  charging_plans: 'charging_plans',
+  provider_plan_selections: 'provider_plan_selections',
+  sessions: 'charging_sessions',
+} as const satisfies Record<SyncOutbox['table_name'], string>;
+
+const PROVIDER_COLUMNS = [
+  'id',
+  'user_id',
+  'name',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const satisfies readonly (keyof Provider)[];
+const CHARGING_PLAN_COLUMNS = [
+  'id',
+  'user_id',
+  'provider_id',
+  'name',
+  'valid_from',
+  'valid_to',
+  'ac_price_per_kwh',
+  'dc_price_per_kwh',
+  'roaming_ac_price_per_kwh',
+  'roaming_dc_price_per_kwh',
+  'monthly_base_fee',
+  'session_fee',
+  'affiliation',
+  'notes',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const satisfies readonly (keyof ChargingPlan)[];
+const PROVIDER_PLAN_SELECTION_COLUMNS = [
+  'id',
+  'user_id',
+  'provider_id',
+  'tariff_plan_id',
+  'valid_from',
+  'valid_to',
+  'price_snapshot',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const satisfies readonly (keyof ProviderPlanSelection)[];
+const CHARGING_SESSION_COLUMNS = [
+  'id',
+  'user_id',
+  'session_timestamp',
+  'provider_id',
+  'provider_name_snapshot',
+  'charging_plan_name_snapshot',
+  'charging_type',
+  'kwh_billed',
+  'kwh_added',
+  'total_cost',
+  'session_mode',
+  'tariff_plan_id',
+  'ad_hoc_pricing',
+  'plan_selection_id',
+  'price_snapshot',
+  'odometer_km',
+  'start_soc_percentage',
+  'end_soc_percentage',
+  'notes',
+  'applied_price_per_kwh',
+  'applied_ac_price_per_kwh',
+  'applied_dc_price_per_kwh',
+  'applied_roaming_ac_price_per_kwh',
+  'applied_roaming_dc_price_per_kwh',
+  'applied_monthly_base_fee',
+  'applied_session_fee',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const satisfies readonly (keyof ChargingSession)[];
+
+/** Columns requested when reading each table, keyed by local table name. */
+export const REMOTE_SELECTS: Record<SyncOutbox['table_name'], string> = {
+  providers: PROVIDER_COLUMNS.join(', '),
+  charging_plans: CHARGING_PLAN_COLUMNS.join(', '),
+  provider_plan_selections: PROVIDER_PLAN_SELECTION_COLUMNS.join(', '),
+  sessions: CHARGING_SESSION_COLUMNS.join(', '),
+};
+
+type RemoteProviderPayload = Pick<
+  Provider,
+  'id' | 'user_id' | 'name' | 'created_at' | 'updated_at' | 'deleted_at'
+>;
+type RemoteProviderPlanSelectionPayload = Pick<
+  ProviderPlanSelection,
+  | 'id'
+  | 'user_id'
+  | 'provider_id'
+  | 'tariff_plan_id'
+  | 'valid_from'
+  | 'valid_to'
+  | 'price_snapshot'
+  | 'created_at'
+  | 'updated_at'
+  | 'deleted_at'
+>;
+type OptionalKeys<T> = T extends unknown
+  ? { [Key in keyof T]-?: undefined extends T[Key] ? Key : never }[keyof T]
+  : never;
+// Derived, so a new optional session field cannot be left out of the upload.
+type ClearableChargingSessionField = Exclude<
+  OptionalKeys<ChargingSession>,
+  'deleted_at' | 'price_snapshot' | 'pricing_context'
+>;
+type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context' | ClearableChargingSessionField>
+  & { [Field in ClearableChargingSessionField]: NonNullable<ChargingSession[Field]> | null };
+type ClearableChargingPlanField =
+  | 'ac_price_per_kwh'
+  | 'dc_price_per_kwh'
+  | 'roaming_ac_price_per_kwh'
+  | 'roaming_dc_price_per_kwh'
+  | 'notes';
+type RemoteChargingPlanPayload = Pick<
+  ChargingPlan,
+  | 'id'
+  | 'user_id'
+  | 'provider_id'
+  | 'name'
+  | 'valid_from'
+  | 'valid_to'
+  | 'monthly_base_fee'
+  | 'session_fee'
+  | 'created_at'
+  | 'updated_at'
+  | 'deleted_at'
+> & { [Field in ClearableChargingPlanField]: NonNullable<ChargingPlan[Field]> | null }
+  & { affiliation: object | null };
+
+/** Upload payload of a provider. */
+export function encodeProvider(provider: Provider): RemoteProviderPayload {
+  return {
+    id: provider.id,
+    user_id: provider.user_id,
+    name: provider.name,
+    created_at: provider.created_at,
+    updated_at: provider.updated_at,
+    deleted_at: provider.deleted_at,
+  };
+}
+
+/** Upload payload of a tariff selection. */
+export function encodeProviderPlanSelection(
+  selection: ProviderPlanSelection
+): RemoteProviderPlanSelectionPayload {
+  return {
+    id: selection.id,
+    user_id: selection.user_id,
+    provider_id: selection.provider_id,
+    tariff_plan_id: selection.tariff_plan_id,
+    valid_from: selection.valid_from,
+    valid_to: selection.valid_to,
+    price_snapshot: selection.price_snapshot,
+    created_at: selection.created_at,
+    updated_at: selection.updated_at,
+    deleted_at: selection.deleted_at,
+  };
+}
+
+// An upsert leaves omitted columns as they are, so every cleared field is sent as null.
+// deleted_at stays omitted: a null would revive a tariff deleted elsewhere.
+/** Upload payload of a tariff version. */
+export function encodeChargingPlan(plan: ChargingPlan): RemoteChargingPlanPayload {
+  return {
+    id: plan.id,
+    user_id: plan.user_id,
+    provider_id: plan.provider_id,
+    name: plan.name,
+    valid_from: plan.valid_from,
+    valid_to: plan.valid_to,
+    ac_price_per_kwh: plan.ac_price_per_kwh ?? null,
+    dc_price_per_kwh: plan.dc_price_per_kwh ?? null,
+    roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh ?? null,
+    roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh ?? null,
+    monthly_base_fee: plan.monthly_base_fee,
+    session_fee: plan.session_fee,
+    affiliation: toRemoteAffiliation(plan.affiliation),
+    notes: plan.notes ?? null,
+    created_at: plan.created_at,
+    updated_at: plan.updated_at,
+    deleted_at: plan.deleted_at,
+  };
+}
+
+// Like tariffs, cleared values are sent as null and deleted_at stays omitted.
+// price_snapshot is never null: the column requires an object.
+/** Upload payload of a charging session, stored remotely in `charging_sessions`. */
+export function encodeChargingSession(session: ChargingSession): RemoteChargingSessionPayload {
+  return {
+    id: session.id,
+    user_id: session.user_id,
+    session_timestamp: session.session_timestamp,
+    provider_id: session.provider_id,
+    provider_name_snapshot: session.provider_name_snapshot,
+    charging_plan_name_snapshot: session.charging_plan_name_snapshot ?? null,
+    charging_type: session.charging_type,
+    kwh_billed: session.kwh_billed,
+    kwh_added: session.kwh_added ?? null,
+    total_cost: session.total_cost,
+    session_mode: session.session_mode,
+    tariff_plan_id: session.tariff_plan_id,
+    ad_hoc_pricing: session.ad_hoc_pricing ?? null,
+    plan_selection_id: session.plan_selection_id ?? null,
+    price_snapshot: session.price_snapshot,
+    odometer_km: session.odometer_km ?? null,
+    start_soc_percentage: session.start_soc_percentage ?? null,
+    end_soc_percentage: session.end_soc_percentage ?? null,
+    notes: session.notes ?? null,
+    applied_price_per_kwh: session.applied_price_per_kwh ?? null,
+    applied_ac_price_per_kwh: session.applied_ac_price_per_kwh ?? null,
+    applied_dc_price_per_kwh: session.applied_dc_price_per_kwh ?? null,
+    applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh ?? null,
+    applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh ?? null,
+    applied_monthly_base_fee: session.applied_monthly_base_fee ?? null,
+    applied_session_fee: session.applied_session_fee,
+    created_at: session.created_at,
+    updated_at: session.updated_at,
+    deleted_at: session.deleted_at,
+  };
+}

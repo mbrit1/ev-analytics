@@ -31,32 +31,10 @@ import {
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
 import { fromRemoteAffiliation } from '../model/affiliationWire';
+import { REMOTE_SELECTS, REMOTE_TABLES } from '../model/remoteRowMapping';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
-const PROVIDER_SELECT = 'id, user_id, name, created_at, updated_at, deleted_at';
-const CHARGING_PLAN_SELECT = [
-  'id', 'user_id', 'provider_id', 'name', 'valid_from', 'valid_to',
-  'ac_price_per_kwh', 'dc_price_per_kwh', 'roaming_ac_price_per_kwh',
-  'roaming_dc_price_per_kwh', 'monthly_base_fee', 'session_fee',
-  'affiliation', 'notes', 'created_at', 'updated_at', 'deleted_at',
-].join(', ');
-const PROVIDER_PLAN_SELECTION_SELECT = [
-  'id', 'user_id', 'provider_id', 'tariff_plan_id', 'valid_from', 'valid_to',
-  'price_snapshot', 'created_at', 'updated_at', 'deleted_at',
-].join(', ');
-const CHARGING_SESSION_SELECT = [
-  'id', 'user_id', 'session_timestamp', 'provider_id', 'provider_name_snapshot',
-  'charging_plan_name_snapshot', 'charging_type', 'kwh_billed', 'kwh_added',
-  'total_cost', 'session_mode', 'tariff_plan_id', 'ad_hoc_pricing',
-  'plan_selection_id', 'price_snapshot', 'odometer_km', 'start_soc_percentage',
-  'end_soc_percentage', 'notes', 'applied_price_per_kwh',
-  'applied_ac_price_per_kwh', 'applied_dc_price_per_kwh',
-  'applied_roaming_ac_price_per_kwh', 'applied_roaming_dc_price_per_kwh',
-  'applied_monthly_base_fee', 'applied_session_fee', 'created_at', 'updated_at',
-  'deleted_at',
-].join(', ');
-
 interface LocalGraph {
   providers: Provider[];
   plans: ChargingPlan[];
@@ -160,8 +138,8 @@ export async function prepareProviderConflictRecovery(
   }
 
   const providerResult = await supabase
-    .from('providers')
-    .select(PROVIDER_SELECT)
+    .from(REMOTE_TABLES.providers)
+    .select(REMOTE_SELECTS.providers)
     .is('deleted_at', null) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== input.userId) {
     return blocked();
@@ -181,8 +159,8 @@ export async function prepareProviderConflictRecovery(
   }
 
   const planResult = await supabase
-    .from('charging_plans')
-    .select(CHARGING_PLAN_SELECT)
+    .from(REMOTE_TABLES.charging_plans)
+    .select(REMOTE_SELECTS.charging_plans)
     .eq('provider_id', canonicalProvider.id) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== input.userId) {
     return blocked();
@@ -513,8 +491,8 @@ async function getAuthenticatedUserId(): Promise<string | null> {
 
 async function getRemoteCanonicalProvider(userId: string, providerId: string): Promise<RemoteProvider | null> {
   const result = await supabase
-    .from('providers')
-    .select(PROVIDER_SELECT)
+    .from(REMOTE_TABLES.providers)
+    .select(REMOTE_SELECTS.providers)
     .eq('id', providerId)
     .is('deleted_at', null) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== userId || result.error || !Array.isArray(result.data)) {
@@ -527,8 +505,8 @@ async function getRemoteCanonicalProvider(userId: string, providerId: string): P
 
 async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<ChargingPlan[] | null> {
   const result = await supabase
-    .from('charging_plans')
-    .select(CHARGING_PLAN_SELECT)
+    .from(REMOTE_TABLES.charging_plans)
+    .select(REMOTE_SELECTS.charging_plans)
     .eq('provider_id', providerId) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== userId || result.error) {
     return null;
@@ -548,8 +526,8 @@ async function getRemoteAffectedSelections(
 
   const selectionIds = selections.map((selection) => selection.id).sort();
   const result = await supabase
-    .from('provider_plan_selections')
-    .select(PROVIDER_PLAN_SELECTION_SELECT)
+    .from(REMOTE_TABLES.provider_plan_selections)
+    .select(REMOTE_SELECTS.provider_plan_selections)
     .in('id', selectionIds) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== userId) {
     return { status: 'blocked' };
@@ -582,8 +560,8 @@ async function getRemoteAffectedSessions(
 
   const sessionIds = sessions.map((session) => session.id).sort();
   const result = await supabase
-    .from('charging_sessions')
-    .select(CHARGING_SESSION_SELECT)
+    .from(REMOTE_TABLES.sessions)
+    .select(REMOTE_SELECTS.sessions)
     .in('id', sessionIds) as unknown as { data: unknown; error: unknown };
   if (await getAuthenticatedUserId() !== userId) {
     return { status: 'blocked' };
