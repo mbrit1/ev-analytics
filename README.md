@@ -18,7 +18,7 @@ This app replaces spreadsheet workflows with structured EV charging session trac
 - Private, single-user Supabase backend with default-deny RLS
 - Tariff, provider, and charging plan modeling
 - Monthly charging-session spend and provider-billed energy analytics
-- Lifetime Overall Price, including applicable fixed costs ([calculation semantics](./docs/architecture.md#lifetime-overall-price))
+- Lifetime Overall Price, including applicable fixed costs ([calculation semantics](./docs/architecture/analytics.md#lifetime-overall-price))
 - PWA service worker and mobile-first UX
 
 ## Signing out with offline changes
