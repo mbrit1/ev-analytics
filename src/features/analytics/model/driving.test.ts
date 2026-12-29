@@ -98,6 +98,21 @@ describe('Driving per 100 km', () => {
     }
   })
 
+  it.each([2, 9])('keeps a unique endpoint when two interior charges tie on day %i', day => {
+    // Arrange: Both tied charges fall inside the interval in either order.
+    const first = charge(2, 1000, 40, 40, 1600)
+    const last = charge(9, 1600, 40)
+    const tied = [charge(day, 1200, 40, 20, 800), charge(day, 1200, 50, 30, 1200)]
+
+    // Act
+    for (const order of [tied, [...tied].reverse()]) {
+      const result = createDrivingCalculator([...calibration, first, ...order, last])(november, noPlans)
+
+      // Assert: 90 kWh and 36 euros over 600 km.
+      expect(result).toMatchObject({ status: 'ready', distanceKm: 600, kwhPer100Km: 15, centsPer100Km: 600 })
+    }
+  })
+
   it.each([undefined, 100])('moves inside ambiguous days with missing or tied odometers (%s)', km => {
     // Arrange
     const charges = [

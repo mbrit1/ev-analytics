@@ -64,14 +64,21 @@ function boundaryReadings(rows: ChargingSession[], suspects: Set<ChargingSession
     days.set(day, group)
   }
 
-  return [...days.values()].flatMap(day => {
-    if (!day.every(hasOdometer) || day.some(row => suspects.has(row))) return []
+  let first: Reading | undefined
+  let last: Reading | undefined
+  for (const day of days.values()) {
+    if (!day.every(hasOdometer) || day.some(row => suspects.has(row))) continue
     const readings = day.filter((s): s is Reading => validSoc(s.start_soc_percentage))
-    // A tie matters only where the interval could cut through it.
+    if (!readings.length) continue
+
+    // A tie at one end of the day does not affect a cut at the other end.
     const tied = (s: Reading) => day.some(other => other !== s && other.odometer_km === s.odometer_km)
-    if (readings.length && (tied(readings[0]) || tied(readings[readings.length - 1]))) return []
-    return readings
-  })
+    const earliest = readings[0]
+    const latest = readings[readings.length - 1]
+    if (!first && !tied(earliest)) first = earliest
+    if (first && latest !== first && !tied(latest)) last = latest
+  }
+  return { first, last }
 }
 
 function measuredFees(active: ChargingSession[], history: TariffHistory, first: Date, last: Date) {
@@ -116,10 +123,8 @@ export function createDrivingCalculator(sessions: readonly ChargingSession[]) {
       ambiguous: rows.filter((s): s is WithOdometer => checks.ambiguous.has(s)),
     }
     if (warnings.ambiguous.length) return { ...warnings, status: 'unavailable', reason: 'ambiguous' }
-    const readings = boundaryReadings(rows, checks.suspects)
-    if (readings.length < 2) return { ...warnings, status: 'unavailable', reason: 'readings' }
-    const first = readings[0]
-    const last = readings[readings.length - 1]
+    const { first, last } = boundaryReadings(rows, checks.suspects)
+    if (!first || !last) return { ...warnings, status: 'unavailable', reason: 'readings' }
     const distanceKm = last.odometer_km - first.odometer_km
     if (distanceKm < 500) return { ...warnings, status: 'unavailable', reason: 'distance' }
     if (perPoint === null) return { ...warnings, status: 'unavailable', reason: 'calibration' }

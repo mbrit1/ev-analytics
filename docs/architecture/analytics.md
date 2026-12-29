@@ -60,9 +60,10 @@ is available in both windows. A session read failure suppresses stale results.
 
 A reading needs both an odometer and a start SoC. Sort by local calendar
 day, then odometer. The first and last eligible readings **inside the window**
-must be at least 500 km apart. A day with any missing or discarded odometer,
-or a tie at a boundary reading, cannot supply an endpoint. Its charges still
-count when it lies between the endpoints. A missing start SoC alone does
+must be at least 500 km apart. A day with any missing or discarded odometer
+cannot supply an endpoint. A tied odometer rules out only the endpoint it
+would make ambiguous. Ties inside the interval still count, including on
+the first or last day. A missing start SoC alone does
 not prevent ordering a session by its odometer.
 
 [Odometer checks](../../src/features/analytics/model/drivingOdometers.ts)
