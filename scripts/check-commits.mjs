@@ -26,32 +26,39 @@ const attribution = [
 // A key with a colon counts whatever its name; without one, only known keys do.
 const referenceKey = /^(?:[a-z]+(?:[- ][a-z]+)*\s*:(?!\/\/)|(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|see|issues?|related(?: to)?|part of|link|reviewed-on)\s)/i
 // Issue, URL, commit or ticket. Tokens are tested one at a time to avoid backtracking.
-const reference = /^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:https?|HTTPS?):\/\/\S+|[0-9a-fA-F]{7,40}|[A-Z][A-Z0-9]*-\d+)\.?$/
+const reference = /^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|[Hh][Tt][Tt][Pp][Ss]?:\/\/\S+|[0-9a-fA-F]{7,40}|[A-Z][A-Z0-9]*-\d+)\.?$/
 
-function onlyReferences(text) {
-  return text.split(/[\s,;&]+/)
-    .every(token => !token || token.toLowerCase() === 'and' || reference.test(token))
-}
-
-function isMetadata(text) {
-  // A list marker does not turn a reference into an explanation.
-  const line = text.replace(/^[-*+]\s+/, '')
-  if (!line) return false
-  if (attribution.some(pattern => pattern.test(line)) || onlyReferences(line)) return true
-  const key = referenceKey.exec(line)
-  return key !== null && onlyReferences(line.slice(key[0].length))
+function isReferenceList(text) {
+  // Each reference may have its own label, even without punctuation
+  // between entries (for example, "Refs: #1 closes #2").
+  const entries = text.split(/[\s,;&]+/)
+  let label = []
+  for (const token of entries) {
+    if (!token || (!label.length && token.toLowerCase() === 'and')) continue
+    // Strip a compact label such as Refs:#1 without splitting URL ports.
+    const value = token.replace(referenceKey, '')
+    if (!reference.test(value)) {
+      label.push(token)
+      continue
+    }
+    if (value !== token) label.push(token.slice(0, -value.length))
+    if (label.length && (label.join(' ') + ' ').replace(referenceKey, '').trim()) return false
+    label = []
+  }
+  // An empty heading can introduce an explanation on the next line.
+  return !label.join(' ').replace(referenceKey, '').trim()
 }
 
 function explains(lines) {
-  let inMetadata = false
+  let inAttribution = false
   return lines.some(line => {
-    // An indented line continues the metadata line above it.
-    if (inMetadata && /^\s+\S/.test(line)) return false
     const text = line.trim()
-    const metadata = isMetadata(text)
-    // A heading such as "Why:" may introduce an indented explanation.
-    inMetadata = metadata && (!text.endsWith(':') || attribution.some(pattern => pattern.test(text)))
-    return !metadata && text !== ''
+    const item = text.replace(/^[-*+]\s+/, '')
+    // Only attribution fields can wrap onto an indented identity line.
+    // A new list item always starts its own field or explanation.
+    if (inAttribution && /^\s+\S/.test(line) && item === text) return false
+    inAttribution = attribution.some(pattern => pattern.test(item))
+    return !inAttribution && item !== '' && !isReferenceList(item)
   })
 }
 
