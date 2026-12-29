@@ -1,6 +1,6 @@
 /*
- * The one place that names the remote tables and columns and turns local rows
- * into upload payloads. Pure: queries, ownership and errors stay with the callers.
+ * Pure: remote tables, selected columns, provider decoding and upload payloads.
+ * Callers handle queries, ownership policy and error reporting.
  * See ADR 015.
  */
 import type {
@@ -10,6 +10,7 @@ import type {
   ProviderPlanSelection,
   SyncOutbox,
 } from '../../../infra/db';
+import { getProviderNameValidationError } from '../../../shared/lib/providerName';
 import { toRemoteAffiliation } from './affiliationWire';
 
 /** Remote table of each locally queued table. */
@@ -113,6 +114,112 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
     if (Object.hasOwn(row, key)) fields[key] = (row as Record<string, unknown>)[key];
   }
   return fields;
+}
+
+/**
+ * Parse remote date metadata without coercing numbers or null. Does not reject
+ * impossible calendar days, which JavaScript rolls into the next month.
+ */
+export function asDate(value: unknown): Date | null {
+  if (typeof value !== 'string' && !(value instanceof Date)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Require a parseable date during tariff and session hydration. */
+export function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
+  const parsed = asDate(value);
+  if (!parsed) throw new Error(`Invalid ${recordName} ${fieldName}`);
+  return parsed;
+}
+
+function decodeDate(value: unknown): Date | null {
+  const date = asDate(value);
+  if (!date || typeof value !== 'string') return date;
+
+  // Only ISO strings are accepted, so the calendar day can be checked: JS rolls
+  // February 30 into March. Check it alone because applying the timestamp's
+  // offset can legitimately change the day.
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
+  return day && asDate(day)?.toISOString().slice(0, 10) === day ? date : null;
+}
+
+type RemoteTable = keyof typeof REMOTE_COLUMNS;
+type RemoteField = (typeof REMOTE_COLUMNS)[RemoteTable][number];
+type Malformed = {
+  status: 'malformed';
+  entity: RemoteTable;
+  category: 'invalid-batch' | 'duplicate-id' | 'invalid-row' | 'invalid-id' | 'invalid-name' | 'invalid-date';
+  field?: RemoteField;
+};
+type Decoded<T> = { status: 'decoded'; value: T } | Malformed;
+
+function malformed(entity: RemoteTable, category: Malformed['category'], field?: RemoteField): Malformed {
+  return { status: 'malformed', entity, category, field };
+}
+
+function isIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value;
+}
+
+/** Decode selected provider fields without carrying extra columns into Dexie. */
+export function decodeProvider(value: unknown): Decoded<Provider> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return malformed('providers', 'invalid-row');
+  const row = value as Record<string, unknown>;
+  if (!isIdentifier(row.user_id)) return malformed('providers', 'invalid-id', 'user_id');
+  if (!isIdentifier(row.id)) return malformed('providers', 'invalid-id', 'id');
+  if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
+    return malformed('providers', 'invalid-name', 'name');
+  }
+  const createdAt = decodeDate(row.created_at);
+  const updatedAt = decodeDate(row.updated_at);
+  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
+  if (!createdAt) return malformed('providers', 'invalid-date', 'created_at');
+  if (!updatedAt) return malformed('providers', 'invalid-date', 'updated_at');
+  if (deletedAt === null) return malformed('providers', 'invalid-date', 'deleted_at');
+  return {
+    status: 'decoded',
+    value: {
+      id: row.id,
+      user_id: row.user_id,
+      name: row.name,
+      created_at: createdAt,
+      updated_at: updatedAt,
+      deleted_at: deletedAt,
+    },
+  };
+}
+
+// Validate ownership before caller-directed filtering. IDs must be unique
+// across the entire response, even when a foreign row will be skipped.
+function decodeBatch<T>(
+  entity: RemoteTable,
+  data: unknown,
+  decode: (fields: Record<string, unknown>) => Decoded<T>,
+  includeOwner: (owner: string) => boolean,
+): Decoded<Array<{ row: T; fields: Record<string, unknown> }>> {
+  if (!Array.isArray(data)) return malformed(entity, 'invalid-batch');
+  const seen = new Set<string>();
+  const rows = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return malformed(entity, 'invalid-row');
+    const fields = selectRemoteFields(entity, raw);
+    if (!isIdentifier(fields.user_id)) return malformed(entity, 'invalid-id', 'user_id');
+    if (typeof fields.id === 'string') {
+      if (seen.has(fields.id)) return malformed(entity, 'duplicate-id', 'id');
+      seen.add(fields.id);
+    }
+    if (!includeOwner(fields.user_id)) continue;
+    const result = decode(fields);
+    if (result.status === 'malformed') return result;
+    rows.push({ row: result.value, fields });
+  }
+  return { status: 'decoded', value: rows };
+}
+
+/** Keep original selected fields alongside each row for recovery review. */
+export function decodeProviders(data: unknown, includeOwner: (owner: string) => boolean = () => true) {
+  return decodeBatch('providers', data, decodeProvider, includeOwner);
 }
 
 type RemoteProviderPayload = Pick<

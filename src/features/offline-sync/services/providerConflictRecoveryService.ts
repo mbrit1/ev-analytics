@@ -1,3 +1,4 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import {
   evaluateProviderRebindTariffConflicts,
   getProviderNameValidationError,
@@ -26,14 +27,19 @@ import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
-  asDate,
   selectReviewRows,
   type ReviewedRows,
   toRemotePlanModeSessions,
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
 import { fromRemoteAffiliation } from '../model/affiliationWire';
-import { REMOTE_SELECTS, REMOTE_TABLES, selectRemoteFields } from '../model/remoteRowMapping';
+import {
+  asDate,
+  decodeProviders,
+  REMOTE_SELECTS,
+  REMOTE_TABLES,
+} from '../model/remoteRowMapping';
+import { settleRemoteQuery } from './remoteQuery';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
@@ -49,15 +55,6 @@ interface StagedProviderGraph extends Omit<LocalGraph, 'providers'> {
   sessions: Array<Extract<ChargingSession, { session_mode: 'plan' }>>;
 }
 
-interface RemoteProvider {
-  id: string;
-  user_id: string;
-  name: string;
-  created_at: string | Date;
-  updated_at: string | Date;
-  deleted_at?: string | Date | null;
-}
-
 type RemoteAffectedRows<T> =
   | ({ status: 'ready' } & ReviewedRows<T>)
   | { status: 'blocked' }
@@ -67,7 +64,7 @@ interface ProviderConflictRecoveryReviewInput {
   authenticatedUserId: string;
   terminalOutbox: SyncOutbox & { id: number; payload: Provider };
   stagedProvider: Provider;
-  canonicalProvider: RemoteProvider;
+  canonicalProviderFields: Record<string, unknown>;
   local: StagedProviderGraph;
   canonicalPlans: ReviewedRows<ChargingPlan>;
   remoteSelections: ReviewedRows<ProviderPlanSelection>;
@@ -81,7 +78,7 @@ function buildProviderConflictRecoveryReviewVersion(
     authenticatedUserId: input.authenticatedUserId,
     terminalOutbox: input.terminalOutbox,
     stagedProvider: input.stagedProvider,
-    canonicalProvider: selectRemoteFields('providers', input.canonicalProvider),
+    canonicalProvider: input.canonicalProviderFields,
     local: {
       plans: sortRows(input.local.plans),
       selections: sortRows(input.local.selections),
@@ -110,9 +107,9 @@ export type ProviderConflictRecoveryConfirmation =
 export async function prepareProviderConflictRecovery(
   input: PrepareProviderConflictRecoveryInput,
 ): Promise<ProviderConflictRecoveryPreparation> {
-  if (!isRecoveryInput(input) || await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
+  if (!isRecoveryInput(input)) return blocked();
+  const initialAuthFailure = await getRecoveryAuthFailure(input.userId);
+  if (initialAuthFailure) return initialAuthFailure;
 
   const completed = await db.provider_reconciliations.get(input.terminalOutboxId);
   if (completed?.user_id === input.userId) {
@@ -137,40 +134,18 @@ export async function prepareProviderConflictRecovery(
     return blocked();
   }
 
-  const providerResult = await supabase
-    .from(REMOTE_TABLES.providers)
-    .select(REMOTE_SELECTS.providers)
-    .is('deleted_at', null) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
-  if (providerResult.error) {
-    return retryable();
-  }
+  const providers = await getRemoteProviders(input.userId);
+  if (providers.status !== 'ready') return providers;
+  const canonicalLookup = findCanonicalProvider(providers.rows, stagedProvider);
+  if (canonicalLookup.status === 'blocked') return canonicalLookup;
+  const canonicalProvider = canonicalLookup.row;
 
-  const canonicalLookup = findCanonicalProvider(providerResult.data, stagedProvider, input.userId);
-  if (canonicalLookup.status === 'blocked') {
-    return blocked(canonicalLookup.reason);
-  }
-  const canonicalProvider = canonicalLookup.provider;
+  const authFailureBeforePlans = await getRecoveryAuthFailure(input.userId);
+  if (authFailureBeforePlans) return authFailureBeforePlans;
 
-  if (await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
-
-  const planResult = await supabase
-    .from(REMOTE_TABLES.charging_plans)
-    .select(REMOTE_SELECTS.charging_plans)
-    .eq('provider_id', canonicalProvider.id) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
-  if (planResult.error) {
-    return retryable();
-  }
-
-  const canonicalPlans = toRemoteChargingPlans(planResult.data, input.userId, canonicalProvider.id);
-  if (!canonicalPlans || !hasCompatibleCanonicalLocalGraph(
+  const canonicalPlans = await getRemoteCanonicalPlans(input.userId, canonicalProvider.id);
+  if (canonicalPlans.status === 'retryable-error') return retryable();
+  if (canonicalPlans.status === 'blocked' || !hasCompatibleCanonicalLocalGraph(
     localGraph,
     canonicalProvider,
     canonicalPlans.decodedRows,
@@ -220,7 +195,7 @@ export async function prepareProviderConflictRecovery(
     authenticatedUserId: input.userId,
     terminalOutbox,
     stagedProvider,
-    canonicalProvider,
+    canonicalProviderFields: canonicalLookup.fields,
     local: inspection,
     canonicalPlans,
     remoteSelections,
@@ -277,20 +252,18 @@ export async function confirmProviderConflictRecovery(
       return blocked();
     }
 
-    const canonicalProvider = await getRemoteCanonicalProvider(
-      descriptor.userId,
-      descriptor.canonicalProviderId,
-    );
-    if (!canonicalProvider) {
-      return blocked();
-    }
+    const providers = await getRemoteProviders(descriptor.userId, descriptor.canonicalProviderId);
+    if (providers.status !== 'ready') return providers;
+    if (providers.rows.length !== 1) return blocked();
+    const [{ row: canonicalProvider, fields: canonicalProviderFields }] = providers.rows;
+    if (canonicalProvider.id !== descriptor.canonicalProviderId || canonicalProvider.deleted_at) return blocked();
+
     const canonicalPlans = await getRemoteCanonicalPlans(
       descriptor.userId,
       descriptor.canonicalProviderId,
     );
-    if (!canonicalPlans) {
-      return retryable();
-    }
+    if (canonicalPlans.status === 'retryable-error') return retryable();
+    if (canonicalPlans.status === 'blocked') return blocked();
     const [reviewedSelections, reviewedSessions, reviewedOutbox] = await Promise.all([
       db.provider_plan_selections.bulkGet([...descriptor.affectedRowIds.selectionIds]),
       db.sessions.bulkGet([...descriptor.affectedRowIds.sessionIds]),
@@ -326,9 +299,8 @@ export async function confirmProviderConflictRecovery(
     if (remoteSessions.status === 'blocked') {
       return blocked();
     }
-    if (await getAuthenticatedUserId() !== descriptor.userId) {
-      return blocked();
-    }
+    const finalAuthFailure = await getRecoveryAuthFailure(descriptor.userId);
+    if (finalAuthFailure) return finalAuthFailure;
 
     return await db.transaction(
       'rw',
@@ -384,7 +356,7 @@ export async function confirmProviderConflictRecovery(
           authenticatedUserId: descriptor.userId,
           terminalOutbox,
           stagedProvider,
-          canonicalProvider,
+          canonicalProviderFields,
           local: inspection,
           canonicalPlans,
           remoteSelections,
@@ -422,7 +394,7 @@ export async function confirmProviderConflictRecovery(
           return blocked();
         }
 
-        await db.providers.put(toLocalProvider(canonicalProvider));
+        await db.providers.put(canonicalProvider);
         await db.charging_plans.bulkPut(reboundPlans);
         await db.provider_plan_selections.bulkPut(reboundSelections);
         await db.sessions.bulkPut(reboundSessions);
@@ -466,38 +438,54 @@ function isRecoveryInput(input: PrepareProviderConflictRecoveryInput): boolean {
     && input.terminalOutboxId > 0;
 }
 
-async function getAuthenticatedUserId(): Promise<string | null> {
+// A network outage prevents verification but does not prove a change of owner.
+async function getRecoveryAuthFailure(
+  userId: string,
+): Promise<ReturnType<typeof blocked> | ReturnType<typeof retryable> | undefined> {
   try {
     const { data, error } = await supabase.auth.getUser();
-    return error || typeof data.user?.id !== 'string' ? null : data.user.id;
-  } catch {
-    return null;
+    if (isAuthRetryableFetchError(error)) return retryable();
+    if (error || data.user?.id !== userId) return blocked();
+  } catch (error) {
+    return isAuthRetryableFetchError(error) ? retryable() : blocked();
   }
 }
 
-async function getRemoteCanonicalProvider(userId: string, providerId: string): Promise<RemoteProvider | null> {
-  const result = await supabase
-    .from(REMOTE_TABLES.providers)
-    .select(REMOTE_SELECTS.providers)
-    .eq('id', providerId)
-    .is('deleted_at', null) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId || result.error || !Array.isArray(result.data)) {
-    return null;
+type ReviewedProvider = { row: Provider; fields: Record<string, unknown> };
+
+async function getRemoteProviders(userId: string, providerId?: string): Promise<
+  | { status: 'ready'; rows: ReviewedProvider[] }
+  | ReturnType<typeof blocked>
+  | ReturnType<typeof retryable>
+> {
+  const query = supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers);
+  const scoped = providerId === undefined ? query : query.eq('id', providerId);
+  const response = await settleRemoteQuery(scoped.is('deleted_at', null));
+  const authFailure = await getRecoveryAuthFailure(userId);
+  if (authFailure) return authFailure;
+  if (response.failed) return retryable();
+
+  const providers = decodeProviders(response.data);
+  if (providers.status === 'malformed') {
+    const { entity, field, category } = providers;
+    console.error({ entity, field, category });
+    return blocked();
   }
-  const matches = result.data.filter(isRemoteProvider)
-    .filter((provider) => provider.id === providerId && provider.user_id === userId && !provider.deleted_at);
-  return matches.length === 1 ? matches[0] : null;
+  if (providers.value.some(({ row }) => row.user_id !== userId)) return blocked();
+  return { status: 'ready', rows: providers.value };
 }
 
-async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<ReviewedRows<ChargingPlan> | null> {
-  const result = await supabase
+async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<RemoteAffectedRows<ChargingPlan>> {
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.charging_plans)
     .select(REMOTE_SELECTS.charging_plans)
-    .eq('provider_id', providerId) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId || result.error) {
-    return null;
-  }
-  return toRemoteChargingPlans(result.data, userId, providerId);
+    .eq('provider_id', providerId));
+  const authFailure = await getRecoveryAuthFailure(userId);
+  if (authFailure) return authFailure;
+  if (result.failed) return { status: 'retryable-error' };
+
+  const plans = toRemoteChargingPlans(result.data, userId, providerId);
+  return plans ? { status: 'ready', ...plans } : { status: 'blocked' };
 }
 
 async function getRemoteAffectedSelections(
@@ -511,14 +499,13 @@ async function getRemoteAffectedSelections(
   }
 
   const selectionIds = selections.map((selection) => selection.id).sort();
-  const result = await supabase
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.provider_plan_selections)
     .select(REMOTE_SELECTS.provider_plan_selections)
-    .in('id', selectionIds) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId) {
-    return { status: 'blocked' };
-  }
-  if (result.error) {
+    .in('id', selectionIds));
+  const authFailure = await getRecoveryAuthFailure(userId);
+  if (authFailure) return authFailure;
+  if (result.failed) {
     return { status: 'retryable-error' };
   }
 
@@ -545,14 +532,13 @@ async function getRemoteAffectedSessions(
   }
 
   const sessionIds = sessions.map((session) => session.id).sort();
-  const result = await supabase
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.sessions)
     .select(REMOTE_SELECTS.sessions)
-    .in('id', sessionIds) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId) {
-    return { status: 'blocked' };
-  }
-  if (result.error) {
+    .in('id', sessionIds));
+  const authFailure = await getRecoveryAuthFailure(userId);
+  if (authFailure) return authFailure;
+  if (result.failed) {
     return { status: 'retryable-error' };
   }
 
@@ -729,7 +715,7 @@ async function readLocalGraph(): Promise<LocalGraph> {
 
 function hasCompatibleCanonicalLocalGraph(
   graph: LocalGraph,
-  canonical: RemoteProvider,
+  canonical: Provider,
   remotePlans: ChargingPlan[],
   userId: string,
 ): boolean {
@@ -776,35 +762,12 @@ function toCanonicalRemotePlanShape(plan: ChargingPlan): Record<string, unknown>
   };
 }
 
-function matchesRemoteProvider(local: Provider, remote: RemoteProvider, userId: string): boolean {
-  const remoteCreatedAt = asDate(remote.created_at);
-  const remoteUpdatedAt = asDate(remote.updated_at);
-  const remoteDeletedAt = remote.deleted_at == null ? undefined : asDate(remote.deleted_at);
-  return remoteCreatedAt !== null
-    && remoteUpdatedAt !== null
-    && (remote.deleted_at == null || remoteDeletedAt !== null)
-    && local.user_id === userId
+function matchesRemoteProvider(local: Provider, remote: Provider, userId: string): boolean {
+  return local.user_id === userId
     && local.name === remote.name
-    && local.created_at.getTime() === remoteCreatedAt.getTime()
-    && local.updated_at.getTime() === remoteUpdatedAt.getTime()
-    && (local.deleted_at?.getTime() ?? undefined) === (remoteDeletedAt?.getTime() ?? undefined);
-}
-
-function toLocalProvider(remote: RemoteProvider): Provider {
-  const createdAt = asDate(remote.created_at);
-  const updatedAt = asDate(remote.updated_at);
-  const deletedAt = remote.deleted_at == null ? undefined : asDate(remote.deleted_at);
-  if (!createdAt || !updatedAt || (remote.deleted_at != null && !deletedAt)) {
-    throw new Error('Canonical provider has invalid date metadata');
-  }
-  return {
-    id: remote.id,
-    user_id: remote.user_id,
-    name: remote.name,
-    created_at: createdAt,
-    updated_at: updatedAt,
-    deleted_at: deletedAt ?? undefined,
-  };
+    && local.created_at.getTime() === remote.created_at.getTime()
+    && local.updated_at.getTime() === remote.updated_at.getTime()
+    && local.deleted_at?.getTime() === remote.deleted_at?.getTime();
 }
 
 function inspectLocalGraph(
@@ -853,40 +816,18 @@ function referencesProvider(item: SyncOutbox, providerId: string): boolean {
 }
 
 function findCanonicalProvider(
-  data: unknown,
+  providers: ReviewedProvider[],
   staged: Provider,
-  userId: string,
-): { status: 'ready'; provider: RemoteProvider } | { status: 'blocked'; reason: ProviderConflictBlockReason } {
-  if (!Array.isArray(data) || getProviderNameValidationError(staged.name) || data.some((row) => !isRemoteProvider(row))) {
-    return { status: 'blocked', reason: 'malformed-graph' };
-  }
+): ({ status: 'ready' } & ReviewedProvider) | ReturnType<typeof blocked> {
+  if (getProviderNameValidationError(staged.name)) return blocked();
   const normalizedStagedName = normalizedProviderName(staged.name);
-  const matchingRows = data
-    .filter((provider) => !getProviderNameValidationError(provider.name))
-    .filter((provider) => normalizedProviderName(provider.name) === normalizedStagedName);
-  if (matchingRows.some((provider) => provider.user_id !== userId)) {
-    return { status: 'blocked', reason: 'malformed-graph' };
-  }
-  const candidates = matchingRows.filter((provider) => !provider.deleted_at);
-  const distinct = new Map(candidates.map((provider) => [provider.id, provider]));
-  if (distinct.size === 0) return { status: 'blocked', reason: 'no-canonical-match' };
-  if (distinct.size > 1) return { status: 'blocked', reason: 'multiple-canonical-matches' };
+  const candidates = providers.filter(({ row }) =>
+    !row.deleted_at && normalizedProviderName(row.name) === normalizedStagedName);
+  if (candidates.length === 0) return blocked('no-canonical-match');
+  if (candidates.length > 1) return blocked('multiple-canonical-matches');
 
-  const canonical = distinct.values().next().value as RemoteProvider;
-  return canonical.id === staged.id
-    ? { status: 'blocked', reason: 'malformed-graph' }
-    : { status: 'ready', provider: canonical };
-}
-
-function isRemoteProvider(value: unknown): value is RemoteProvider {
-  if (!value || typeof value !== 'object') return false;
-  const provider = value as Record<string, unknown>;
-  return typeof provider.id === 'string'
-    && typeof provider.user_id === 'string'
-    && typeof provider.name === 'string'
-    && asDate(provider.created_at) !== null
-    && asDate(provider.updated_at) !== null
-    && (provider.deleted_at === undefined || provider.deleted_at === null || asDate(provider.deleted_at) !== null);
+  const [canonical] = candidates;
+  return canonical.row.id === staged.id ? blocked() : { status: 'ready', ...canonical };
 }
 
 function normalizedProviderName(name: string): string {

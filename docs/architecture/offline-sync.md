@@ -112,6 +112,12 @@ own transactions, so a stale writer cannot recreate a staged reference. The
 full recovery contract, including blocked and retryable outcomes, is in
 [ADR 010](../adr/010-provider-conflict-reconciliation.md).
 
+Preparation and confirmation check the entire provider response before using a
+match. A malformed row, a foreign owner or a changed account blocks recovery
+without changing local data. A network failure during a provider request or
+an authentication check allows a retry. A missing session blocks recovery.
+Two distinct active providers matching the same name are a separate ambiguity.
+
 Preparation and both confirmation checks compare the original values and key
 presence of the selected server fields. A timestamp written differently or a
 missing field returned as `null` requires a fresh review. Extra columns are
@@ -130,8 +136,14 @@ required after recovery has been used.
 
 Initial hydration pulls `providers`, `charging_plans`, and remote `charging_sessions` without clearing local tables or the outbox. The engine handles remote error responses, validation and local write failures per table. There is no general multi-writer merge.
 
-Provider refresh applies only the authenticated owner's rows. After download,
-one abortable transaction checks local ownership and the outbox before writing.
+Provider refresh requires an array, which may be empty. It checks each owner
+ID before skipping foreign rows and rejects repeated IDs across the response,
+even on identical rows. A malformed owned row fails the provider table before
+any write. Tariffs and sessions can still refresh. Provider download diagnostics
+identify only the table, failure category and relevant field. Recovery logs the
+same diagnostic when a provider response is malformed.
+
+One abortable transaction checks local ownership and the outbox before writing.
 It skips IDs held by another owner or covered by this owner's queued provider
 writes, even if the local row is missing. Other IDs can refresh, including a
 canonical provider with the same name. Tariff references stay unchanged until
@@ -147,8 +159,8 @@ blocked or awaiting recovery. Other versions continue to refresh. See
 
 Download, upload and provider conflict recovery take remote table names and
 column lists from [one mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts),
-which also builds every upload payload. Each caller still validates the rows it
-reads. See [ADR 015](../adr/015-remote-row-mapping.md).
+which also builds every upload payload. Download and recovery share the
+provider decoder. Other records still use caller-specific validation. See [ADR 015](../adr/015-remote-row-mapping.md).
 
 A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
 as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
@@ -303,5 +315,6 @@ A request alone never clears an entry.
 
 - [Upload recovery banner](../../src/app/UploadRecoveryBanner.tsx) · [retry and missing receipt tests](../../src/app/App.uploadRecovery.test.tsx)
 - [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
+- [Provider round trips and validation](../../src/features/offline-sync/model/remoteRowMapping.test.ts)
 - [Remote tables, columns and upload payloads](../../src/features/offline-sync/model/remoteRowMapping.ts) · [wire format tests](../../src/features/offline-sync/services/syncEngine.test.ts)
 - [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)

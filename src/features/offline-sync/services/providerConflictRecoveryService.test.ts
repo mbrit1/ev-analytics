@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js';
 import 'fake-indexeddb/auto';
 import {
   db,
@@ -818,6 +819,30 @@ describe('prepareProviderConflictRecovery', () => {
     expect(await db.provider_reconciliations.count()).toBe(0);
   });
 
+  it.each([
+    ['duplicate', buildStagedProvider({ id: 'canonical-provider' })],
+    ['padded ID', buildStagedProvider({ id: ' other' })],
+    ['invalid name', buildStagedProvider({ id: 'other', name: ' ' })],
+    ['foreign owner', buildStagedProvider({ id: 'other', name: 'Other', user_id: 'other' })],
+    ['missing owner', { id: 'other' }],
+    ['invalid timestamp', buildStagedProvider({ id: 'other', updated_at: new Date(NaN) })],
+  ])('blocks a valid provider match beside a row with %s', async (_label, invalid) => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    supabaseMock.from.mockReturnValueOnce(createRemoteQuery([
+      buildStagedProvider({ id: 'canonical-provider' }), invalid,
+    ]));
+
+    // Act
+    const result = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
   it('blocks a malformed remote canonical row without changing local state', async () => {
     // Arrange: an RLS-visible row missing required canonical identity data is not a usable match.
     const stagedProvider = buildStagedProvider();
@@ -1080,6 +1105,12 @@ describe('confirmProviderConflictRecovery', () => {
     installImmediateWebLocks();
   });
 
+  async function expectConflictIntact(terminalOutboxId: number) {
+    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
+    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  }
+
   it('replaces the no-reference staged provider only with durable completion evidence', async () => {
     // Arrange: only a typed terminal insert and its staged provider require reconciliation.
     const stagedProvider = buildStagedProvider();
@@ -1170,6 +1201,132 @@ describe('confirmProviderConflictRecovery', () => {
     expect(await db.provider_reconciliations.count()).toBe(0);
   });
 
+  it.each([
+    ['null response', null],
+    ['non-array response', {}],
+    ['invalid sibling', [buildStagedProvider({ id: 'canonical-provider' }), { id: 'other' }]],
+    ['invalid name', [buildStagedProvider({ id: 'canonical-provider' }), buildStagedProvider({ name: '' })]],
+    ['duplicate', [buildStagedProvider({ id: 'canonical-provider' }), buildStagedProvider({ id: 'canonical-provider' })]],
+  ])('blocks %s on the final provider read without rewriting the graph', async (_label, data) => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    const descriptor = await prepareReadyReview(terminalOutboxId);
+    supabaseMock.from
+      .mockReturnValueOnce(createRemoteQuery([buildStagedProvider({ id: 'canonical-provider' })]))
+      .mockReturnValueOnce(createRemoteQuery([]))
+      .mockReturnValueOnce(createRemoteQuery(data));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    onTestFinished(() => consoleError.mockRestore());
+
+    // Act
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(Object.keys(consoleError.mock.calls[0][0] as object).sort()).toEqual(['category', 'entity', 'field']);
+    expect(consoleError.mock.calls[0][0]).toMatchObject({ entity: 'providers' });
+    await expectConflictIntact(terminalOutboxId);
+  });
+
+  it('blocks a malformed tariff row that first appears on the final plan read', async () => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    const descriptor = await prepareReadyReview(terminalOutboxId);
+    const provider = buildStagedProvider({ id: 'canonical-provider' });
+    supabaseMock.from
+      .mockReturnValueOnce(createRemoteQuery([provider]))
+      .mockReturnValueOnce(createRemoteQuery([]))
+      .mockReturnValueOnce(createRemoteQuery([provider]))
+      .mockReturnValueOnce(createRemoteQuery([{ id: 'broken' }]));
+
+    // Act
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    await expectConflictIntact(terminalOutboxId);
+  });
+
+  it.each([
+    ['preparation', 'charging_plans', 1],
+    ['preparation', 'provider_plan_selections', 1],
+    ['preparation', 'charging_sessions', 1],
+    ['confirmation', 'charging_plans', 3],
+    ['confirmation', 'provider_plan_selections', 3],
+    ['confirmation', 'charging_sessions', 3],
+  ] as const)('keeps a rejected %s read of %s retryable', async (phase, table, failingRead) => {
+    // Arrange
+    const { terminalOutboxId, remote } = await seedStagedGraph();
+    const queued = await db.sync_outbox.toArray();
+    let reads = 0;
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
+      if (name === table && ++reads === failingRead) {
+        return createRemoteQueryFromResult(Promise.reject(new Error('private request details')));
+      }
+      return createRemoteQuery([remote[name]]);
+    });
+    const descriptor = phase === 'confirmation' ? await prepareReadyReview(terminalOutboxId) : undefined;
+
+    // Act
+    const result = descriptor
+      ? await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor)
+      : await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result.status).toBe('retryable-error');
+    expect(reads).toBe(failingRead);
+    expect(await db.sync_outbox.toArray()).toEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
+  it.each([
+    ['preparation', 'rejected', 'retryable-error'],
+    ['confirmation', 'returned', 'retryable-error'],
+    ['confirmation', 'rejected', 'retryable-error'],
+    ['confirmation', 'account changed', 'blocked'],
+    ['confirmation', 'signed out', 'blocked'],
+    ['confirmation', 'auth offline', 'retryable-error'],
+    ['preparation', 'auth offline', 'retryable-error'],
+  ] as const)('handles a %s provider request failure (%s)', async (phase, failure, status) => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    const descriptor = phase === 'confirmation' ? await prepareReadyReview(terminalOutboxId) : undefined;
+    if (descriptor) {
+      supabaseMock.from
+        .mockReturnValueOnce(createRemoteQuery([buildStagedProvider({ id: 'canonical-provider' })]))
+        .mockReturnValueOnce(createRemoteQuery([]));
+    }
+    supabaseMock.from.mockImplementationOnce(() => {
+      if (failure === 'account changed') {
+        supabaseMock.auth.getUser.mockResolvedValue({ data: { user: { id: 'other' } }, error: null });
+      }
+      if (failure === 'auth offline' || failure === 'signed out') {
+        supabaseMock.auth.getUser.mockResolvedValueOnce({
+          data: { user: null },
+          error: failure === 'auth offline'
+            ? new AuthRetryableFetchError('private request details', 0)
+            : new AuthSessionMissingError(),
+        });
+      }
+      const error = new Error('private request details');
+      return failure === 'rejected' ? createRemoteQueryFromResult(Promise.reject(error)) : createRemoteQuery(null, error);
+    });
+
+    // Act
+    const result = descriptor
+      ? await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor)
+      : await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result.status).toBe(status);
+    expect(JSON.stringify(result)).not.toContain('private request details');
+    await expectConflictIntact(terminalOutboxId);
+  });
+
   it('confirms unchanged selected fields despite extra columns and preserves completion evidence', async () => {
     // Arrange
     const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
@@ -1190,6 +1347,7 @@ describe('confirmProviderConflictRecovery', () => {
 
     // Assert
     expect(result.status).toBe('reconciled');
+    expect(await db.providers.toArray()).toStrictEqual([{ ...remote.providers, deleted_at: undefined }]);
     const rebound = { provider_id: 'canonical-provider' };
     expect(await db.charging_plans.toArray()).toEqual([{ ...stagedPlan, ...rebound }]);
     expect(await db.provider_plan_selections.toArray()).toEqual([{ ...selection, ...rebound }]);
@@ -1208,6 +1366,29 @@ describe('confirmProviderConflictRecovery', () => {
     });
     await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor))
       .resolves.toEqual({ status: 'already-reconciled' });
+  });
+
+  it('blocks an account change during the last read after provider verification', async () => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    const descriptor = await prepareReadyReview(terminalOutboxId);
+    let planReads = 0;
+    supabaseMock.from.mockImplementation((table: string) => {
+      if (table === 'providers') return createRemoteQuery([buildStagedProvider({ id: 'canonical-provider' })]);
+      if (++planReads === 2) {
+        supabaseMock.auth.getUser.mockResolvedValue({ data: { user: { id: 'other' } }, error: null });
+      }
+      return createRemoteQuery([]);
+    });
+
+    // Act
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
+
+    // Assert
+    expect(result.status).toBe('blocked');
+    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
+    expect(await db.provider_reconciliations.count()).toBe(0);
   });
 
   it('blocks confirmation when the authenticated user changes after the final remote preflight', async () => {

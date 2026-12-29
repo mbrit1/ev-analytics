@@ -1,5 +1,5 @@
 import type { ChargingSession, ProviderPlanSelection } from '../../../infra/db';
-import { selectRemoteFields } from '../model/remoteRowMapping';
+import { asDate, selectRemoteFields } from '../model/remoteRowMapping';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
 
 /** Selected fields before date conversion or other domain normalization. */
@@ -224,14 +224,4 @@ function isTariffPriceSnapshot(value: unknown): value is ProviderPlanSelection['
     && typeof snapshot.kWhPrice === 'number'
     && (snapshot.sessionFee === undefined || typeof snapshot.sessionFee === 'number')
     && (snapshot.blockingFee === undefined || typeof snapshot.blockingFee === 'number');
-}
-
-function isDateLike(value: unknown): value is string | Date {
-  return (typeof value === 'string' && !Number.isNaN(Date.parse(value))) || value instanceof Date;
-}
-
-export function asDate(value: unknown): Date | null {
-  if (!isDateLike(value)) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
 }
