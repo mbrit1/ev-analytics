@@ -293,6 +293,7 @@ describe('charging session mapping', () => {
     ['charging_plan_name_snapshot', 42], ['charging_type', 'slow'], ['session_mode', 'unknown'],
     ['total_cost', NaN], ['kwh_billed', Infinity], ['applied_session_fee', -Infinity],
     ['session_timestamp', '2026-02-29T12:00:00Z'], ['created_at', null], ['updated_at', new Date(NaN)],
+    ['session_timestamp', '2026-02-28T24:00:00Z'],
     ['session_timestamp', '2026-02-01junk'], ['updated_at', '2026-02-011'],
     ['created_at', '2026-02-01 10:00:00+25:00'], ['deleted_at', '2026-02-01 (invalid)'],
     ['deleted_at', 'invalid'], ['price_snapshot', []], ['price_snapshot', 'private'],

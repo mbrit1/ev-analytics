@@ -129,7 +129,7 @@ function asDate(value: unknown): Date | null {
 
 // Accept a calendar date or an ISO/Postgres timestamp. Never let the
 // runtime reinterpret trailing text or extra day digits as another date.
-const remoteDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+const remoteDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
 
 function decodeDate(value: unknown): Date | null {
   if (typeof value !== 'string') return asDate(value);

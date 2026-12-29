@@ -70,10 +70,12 @@ records have their own lists and mappings in the same files.
 
 Download and recovery share decoders for providers, tariff versions and sessions.
 Recovery also decodes tariff selections. The decoders check identifiers,
-names, required amounts and pricing sources. They discard extra columns and
-accept Date objects, `YYYY-MM-DD` dates and complete ISO or PostgreSQL
-timestamps. They reject impossible calendar days and stray text. Offsets and
-fractional seconds remain in the original review fields.
+names, dates, required amounts and tariff selection price snapshots. Session
+decoding also checks the charging type, session mode, plan links and ad-hoc
+pricing, and that any price snapshot is an object. The decoders discard extra
+columns and accept Date objects, `YYYY-MM-DD` dates and complete ISO or
+PostgreSQL timestamps. They reject impossible calendar days, hour 24 and stray
+text. Offsets and fractional seconds remain in the original review fields.
 A missing or null deletion marker becomes
 `undefined`, so a later upload omits it. A missing or null tariff end date becomes
 `null`. Cleared optional prices, notes and affiliation become `undefined`.
