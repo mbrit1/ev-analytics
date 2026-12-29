@@ -1,5 +1,4 @@
 import type { ChargingSession, ProviderPlanSelection } from '../../../infra/db';
-import { asDate, selectRemoteFields } from '../model/remoteRowMapping';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
 
 /** Selected fields before date conversion or other domain normalization. */
@@ -9,22 +8,6 @@ export type RemoteReviewRow = Record<string, unknown> & { id: string };
 export interface ReviewedRows<T> {
   decodedRows: T[];
   reviewRows: RemoteReviewRow[];
-}
-
-/** Keep the same rows for decoding and stale-review checks. */
-function selectReviewRows(
-  table: 'sessions',
-  data: unknown,
-): RemoteReviewRow[] | null {
-  if (!Array.isArray(data)) return null;
-  const rows: RemoteReviewRow[] = [];
-  for (const value of data) {
-    if (!value || typeof value !== 'object') return null;
-    const fields = selectRemoteFields(table, value);
-    if (typeof fields.id !== 'string') return null;
-    rows.push({ ...fields, id: fields.id });
-  }
-  return rows;
 }
 
 export function areCompatibleRemoteSelections(
@@ -55,52 +38,6 @@ function toCanonicalRemoteSelectionShape(selection: ProviderPlanSelection): Reco
     updated_at: selection.updated_at,
     deleted_at: selection.deleted_at ?? null,
   };
-}
-
-export function toRemotePlanModeSessions(
-  data: unknown,
-  userId: string,
-): ReviewedRows<Extract<ChargingSession, { session_mode: 'plan' }>> | null {
-  const reviewRows = selectReviewRows('sessions', data);
-  if (!reviewRows) return null;
-  const sessions: Array<Extract<ChargingSession, { session_mode: 'plan' }>> = [];
-  for (const raw of reviewRows) {
-    if (raw.user_id !== userId || raw.session_mode !== 'plan'
-      || typeof raw.provider_id !== 'string'
-      || typeof raw.tariff_plan_id !== 'string' || typeof raw.provider_name_snapshot !== 'string'
-      || (raw.charging_type !== 'AC' && raw.charging_type !== 'DC')
-      || typeof raw.kwh_billed !== 'number' || typeof raw.total_cost !== 'number'
-      || typeof raw.applied_session_fee !== 'number'
-      || (raw.plan_selection_id != null && typeof raw.plan_selection_id !== 'string')
-      || (raw.charging_plan_name_snapshot != null && typeof raw.charging_plan_name_snapshot !== 'string')) {
-      return null;
-    }
-    const sessionTimestamp = asDate(raw.session_timestamp);
-    const createdAt = asDate(raw.created_at);
-    const updatedAt = asDate(raw.updated_at);
-    const deletedAt = raw.deleted_at == null ? raw.deleted_at : asDate(raw.deleted_at);
-    if (!sessionTimestamp || !createdAt || !updatedAt || (raw.deleted_at != null && !deletedAt)) {
-      return null;
-    }
-    sessions.push({
-      ...raw,
-      id: raw.id,
-      user_id: userId,
-      session_mode: 'plan',
-      provider_id: raw.provider_id,
-      tariff_plan_id: raw.tariff_plan_id,
-      provider_name_snapshot: raw.provider_name_snapshot,
-      charging_type: raw.charging_type,
-      kwh_billed: raw.kwh_billed,
-      total_cost: raw.total_cost,
-      applied_session_fee: raw.applied_session_fee,
-      session_timestamp: sessionTimestamp,
-      created_at: createdAt,
-      updated_at: updatedAt,
-      deleted_at: deletedAt as Date | undefined,
-    } as Extract<ChargingSession, { session_mode: 'plan' }>);
-  }
-  return { decodedRows: sessions, reviewRows };
 }
 
 export function areCompatibleRemoteSessions(

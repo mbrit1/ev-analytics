@@ -1144,6 +1144,45 @@ describe('confirmProviderConflictRecovery', () => {
   });
 
   it.each([
+    ['preparation', 1],
+    ['confirmation preflight', 2],
+    ['confirmation final read', 3],
+  ] as const)('blocks contradictory session pricing at %s without changing the graph', async (_phase, invalidRead) => {
+    // Arrange
+    const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
+    const queued = await db.sync_outbox.toArray();
+    let reads = 0;
+    supabaseMock.from.mockImplementation((table: keyof typeof remote) => {
+      if (table === 'charging_sessions' && ++reads === invalidRead) {
+        return createRemoteQuery([{ ...remote[table], ad_hoc_pricing: { pricePerKwh: 79 } }]);
+      }
+      return createRemoteQuery([remote[table]]);
+    });
+    const descriptor = invalidRead > 1 ? await prepareReadyReview(terminalOutboxId) : undefined;
+
+    // Act
+    const result = descriptor
+      ? await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor)
+      : await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    expect(reads).toBe(invalidRead);
+    expect(log).toHaveBeenCalledExactlyOnceWith({
+      entity: 'sessions', field: 'ad_hoc_pricing', category: 'invalid-snapshot',
+    });
+    expect(await db.providers.toArray()).toStrictEqual([buildStagedProvider()]);
+    expect(await db.charging_plans.toArray()).toStrictEqual([stagedPlan]);
+    expect(await db.provider_plan_selections.toArray()).toStrictEqual([selection]);
+    expect(await db.sessions.toArray()).toStrictEqual([session]);
+    expect(await db.sync_outbox.toArray()).toStrictEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
+  it.each([
+    ['session omitted to null', 'charging_sessions', {}, { odometer_km: null }],
     ['provider microseconds', 'providers', { updated_at: '2026-08-25T10:00:00.000001Z' }, { updated_at: '2026-08-25T10:00:00.000002Z' }],
     ['tariff microseconds', 'charging_plans', { updated_at: '2026-08-25T10:00:00.000001Z' }, { updated_at: '2026-08-25T10:00:00.000002Z' }],
     ['selection offset', 'provider_plan_selections', { valid_from: '2026-08-25T10:00:00Z' }, { valid_from: '2026-08-25T12:00:00+02:00' }],

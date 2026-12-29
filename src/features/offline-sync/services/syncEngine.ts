@@ -24,7 +24,7 @@ import {
   decodeProviders,
   decodeChargingPlans,
   type Decoded,
-  normalizeRemoteChargingSession,
+  decodeChargingSessions,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
@@ -550,11 +550,9 @@ async function refreshCatalog<T extends Provider | ChargingPlan>(
 }
 
 async function applyRemoteSessions(
-  rows: unknown[],
+  sessions: ChargingSession[],
   { userId, signal }: InitialSyncOptions,
 ): Promise<InitialSyncResult['sessions']> {
-  // Validate the entire response before opening a local transaction.
-  const sessions = rows.map(normalizeRemoteChargingSession).filter(row => row.user_id === userId);
   const missing = await writeWithOutbox('sessions', signal, async () => {
     const { eligible, missing } = await readRefreshState('sessions', userId, sessions);
     if (eligible.length) await db.sessions.bulkPut(eligible);
@@ -988,25 +986,25 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
 }
 
 async function refreshSessions(options: InitialSyncOptions): Promise<InitialSyncResult['sessions']> {
-  const { data, error } = await supabase
-    .from(REMOTE_TABLES.sessions)
-    .select(REMOTE_SELECTS.sessions) as {
-      data: unknown;
-      error: { message: string } | null;
-    };
-
+  const response = await settleRemoteQuery(
+    supabase.from(REMOTE_TABLES.sessions).select(REMOTE_SELECTS.sessions));
   if (options.signal?.aborted) return { status: 'aborted' };
-
-  if (error) {
-    console.error('Error pulling data for sessions:', error.message);
+  if (response.failed) {
+    console.error({ entity: 'sessions', category: 'network' });
     return { status: 'failed', failureKind: 'network' };
   }
 
+  // A malformed foreign receipt invalidates the response too.
+  const decoded = decodeChargingSessions(response.data);
+  if (decoded.status === 'malformed') {
+    reportMalformedRows(decoded);
+    return { status: 'failed', failureKind: 'invalid_data' };
+  }
+  const sessions = decoded.value.map(({ row }) => row).filter(row => row.user_id === options.userId);
   try {
-    return await applyRemoteSessions((data ?? []) as unknown[], options);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Error hydrating data for sessions:', message);
+    return await applyRemoteSessions(sessions, options);
+  } catch {
+    console.error({ entity: 'sessions', category: 'write' });
     return { status: 'failed', failureKind: 'invalid_data' };
   }
 }

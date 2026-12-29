@@ -2,10 +2,9 @@
 
 ## Status
 
-Accepted on 2026-12-28. Table names, column lists and upload mappings are shared,
-and recovery detects stale reviews as described below. Providers, tariff versions and
-tariff selections use shared decoding and batch validation. Shared session
-decoding is pending.
+Accepted on 2026-12-28. All four tables use shared column lists, decoders,
+batch validation and upload mappings. Recovery detects stale reviews using the
+original selected fields.
 
 ## Context
 

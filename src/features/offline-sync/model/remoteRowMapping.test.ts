@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { ChargingSession } from '../../../infra/db';
 import {
+  decodeChargingSession, encodeChargingSession,
   decodeProvider, decodeChargingPlans, decodeProviderPlanSelections,
   encodeProvider, encodeChargingPlan, encodeProviderPlanSelection,
 } from './remoteRowMapping';
@@ -193,4 +195,107 @@ describe('tariff mapping', () => {
     // Assert
     expect(result).toStrictEqual({ status: 'malformed', entity: 'provider_plan_selections', field, category });
   });
+});
+
+const receipt = {
+  id: 'receipt', user_id: 'owner', provider_name_snapshot: 'Original provider',
+  charging_type: 'DC', kwh_billed: 1.5, total_cost: 90, applied_session_fee: 0,
+  kwh_added: 0, start_soc_percentage: 0, applied_dc_price_per_kwh: 60,
+} as const;
+const plan = {
+  session_mode: 'plan', provider_id: 'provider', tariff_plan_id: 'tariff',
+  plan_selection_id: 'selection', charging_plan_name_snapshot: 'Old tariff',
+  price_snapshot: { label: 'Old tariff', kWhPrice: 60, sessionFee: 0 },
+} as const;
+const adHoc = {
+  session_mode: 'ad_hoc' as const, provider_id: null, tariff_plan_id: null, plan_selection_id: null,
+  charging_plan_name_snapshot: null,
+  ad_hoc_pricing: { pricePerKwh: null, pricePerSession: 0, otherFees: [{ label: 'Parking', amount: 90 }] },
+};
+const wireReceipt = {
+  ...receipt, session_timestamp: timestamp, created_at: timestamp, updated_at: timestamp,
+  odometer_km: null, end_soc_percentage: null, notes: null, applied_price_per_kwh: null,
+  applied_ac_price_per_kwh: null, applied_roaming_ac_price_per_kwh: null,
+  applied_roaming_dc_price_per_kwh: null, applied_monthly_base_fee: null,
+};
+const localReceipt = { ...receipt, session_timestamp: date, created_at: date, updated_at: date };
+
+/** Both pricing modes preserve the recorded prices, links and zero readings. */
+describe('charging session mapping', () => {
+  it.each([
+    {
+      mode: 'plan',
+      local: { ...localReceipt, ...plan, pricing_context: 'roaming' },
+      expected: { ...localReceipt, ...plan },
+      sent: { ...wireReceipt, ...plan, ad_hoc_pricing: null },
+    },
+    {
+      mode: 'ad_hoc',
+      local: { ...localReceipt, ...adHoc, pricing_context: 'ad_hoc', deleted_at: date },
+      expected: { ...localReceipt, ...adHoc, pricing_context: 'ad_hoc', deleted_at: date },
+      sent: { ...wireReceipt, ...adHoc, deleted_at: timestamp },
+    },
+  ] satisfies Array<{ mode: string; local: ChargingSession; expected: ChargingSession; sent: object }>)(
+    'round-trips $mode history and serializes only writable fields',
+    ({ local, expected, sent }) => {
+      // Arrange
+      const remote = { ...{ deleted_at: null, price_snapshot: null }, ...sent, pricing_context: 'wrong', extra: 1 };
+
+      // Act
+      const decoded = decodeChargingSession(remote);
+      const roundTrip = decodeChargingSession(encodeChargingSession(local));
+
+      // Assert
+      expect(decoded).toEqual({ status: 'decoded', value: expected });
+      expect(roundTrip).toEqual(decoded);
+      if (decoded.status !== 'decoded') throw new Error('Expected a valid receipt');
+      expect(JSON.parse(JSON.stringify(encodeChargingSession(decoded.value)))).toStrictEqual(sent);
+    },
+  );
+
+  it('retains the empty database snapshot and a nullable plan selection', () => {
+    // Arrange
+    const row = { ...wireReceipt, ...plan, plan_selection_id: null, price_snapshot: {} };
+
+    // Act
+    const result = decodeChargingSession(row);
+
+    // Assert
+    expect(result).toMatchObject({ status: 'decoded', value: { plan_selection_id: null, price_snapshot: {} } });
+    if (result.status !== 'decoded') throw new Error('Expected a valid receipt');
+    expect(encodeChargingSession(result.value).price_snapshot).toStrictEqual({});
+  });
+
+  it.each([
+    ['id', ' '], ['user_id', 'owner '], ['provider_id', ' provider'], ['tariff_plan_id', ''],
+    ['plan_selection_id', 'selection '], ['provider_name_snapshot', ' Ionity'],
+    ['charging_plan_name_snapshot', 42], ['charging_type', 'slow'], ['session_mode', 'unknown'],
+    ['total_cost', NaN], ['kwh_billed', Infinity], ['applied_session_fee', -Infinity],
+    ['session_timestamp', '2026-02-29T12:00:00Z'], ['created_at', null], ['updated_at', new Date(NaN)],
+    ['deleted_at', 'invalid'], ['price_snapshot', []], ['price_snapshot', 'private'],
+    ['ad_hoc_pricing', { pricePerKwh: 10 }],
+  ] as const)('rejects invalid plan field %s (%#)', (field, invalid) => {
+    // Arrange
+    const row = { ...wireReceipt, ...plan, [field]: invalid };
+
+    // Act
+    const result = decodeChargingSession(row);
+
+    // Assert
+    expect(result).toStrictEqual({ status: 'malformed', entity: 'sessions', field, category: expect.any(String) });
+  });
+
+  it.each(['provider_id', 'tariff_plan_id', 'plan_selection_id', 'ad_hoc_pricing'] as const)(
+    'requires an explicit ad-hoc %s',
+    (field) => {
+      // Arrange
+      const row = { ...wireReceipt, ...adHoc, [field]: undefined };
+
+      // Act
+      const result = decodeChargingSession(row);
+
+      // Assert
+      expect(result).toMatchObject({ status: 'malformed', field });
+    },
+  );
 });

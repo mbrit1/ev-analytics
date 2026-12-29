@@ -28,11 +28,11 @@ import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
   type ReviewedRows,
-  toRemotePlanModeSessions,
 } from './providerConflictRecoveryRemoteRows';
 import {
   decodeProviders,
   decodeChargingPlans,
+  decodeChargingSessions,
   decodeProviderPlanSelections,
   type Decoded,
   REMOTE_SELECTS,
@@ -474,7 +474,7 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
   return { status: 'ready', rows: providers.value };
 }
 
-function reviewedTariffs<T extends ChargingPlan | ProviderPlanSelection>(
+function reviewedRows<T extends ChargingPlan | ProviderPlanSelection | ChargingSession>(
   batch: Decoded<Array<{ row: T; fields: Record<string, unknown> }>>,
   userId: string,
 ): ReviewedRows<T> | null {
@@ -498,7 +498,7 @@ async function getRemoteCanonicalPlans(userId: string, providerId: string): Prom
   if (authFailure) return authFailure;
   if (result.failed) return { status: 'retryable-error' };
 
-  const plans = reviewedTariffs(decodeChargingPlans(result.data), userId);
+  const plans = reviewedRows(decodeChargingPlans(result.data), userId);
   if (!plans || plans.decodedRows.some(plan => plan.provider_id !== providerId)) return { status: 'blocked' };
   return { status: 'ready', ...plans };
 }
@@ -524,7 +524,7 @@ async function getRemoteAffectedSelections(
     return { status: 'retryable-error' };
   }
 
-  const remoteSelections = reviewedTariffs(decodeProviderPlanSelections(result.data), userId);
+  const remoteSelections = reviewedRows(decodeProviderPlanSelections(result.data), userId);
   if (!remoteSelections || !areCompatibleRemoteSelections(
     selections,
     remoteSelections.decodedRows,
@@ -557,16 +557,18 @@ async function getRemoteAffectedSessions(
     return { status: 'retryable-error' };
   }
 
-  const remoteSessions = toRemotePlanModeSessions(result.data, userId);
-  if (!remoteSessions || !areCompatibleRemoteSessions(
+  const remoteSessions = reviewedRows(decodeChargingSessions(result.data), userId);
+  if (!remoteSessions) return { status: 'blocked' };
+  const { decodedRows, reviewRows } = remoteSessions;
+  if (!decodedRows.every(row => row.session_mode === 'plan') || !areCompatibleRemoteSessions(
     sessions,
-    remoteSessions.decodedRows,
+    decodedRows,
     canonicalProviderId,
     getDurableOutboxCoverage(sessions, outbox, 'sessions'),
   )) {
     return { status: 'blocked' };
   }
-  return { status: 'ready', ...remoteSessions };
+  return { status: 'ready', decodedRows, reviewRows };
 }
 
 function getDurableOutboxCoverage<T extends { id: string; user_id: string }>(

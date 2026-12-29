@@ -4,6 +4,7 @@
  * See ADR 015.
  */
 import type {
+  AdHocPricingSnapshot,
   ChargingPlan,
   ChargingSession,
   Provider,
@@ -108,7 +109,7 @@ export const REMOTE_SELECTS: Record<SyncOutbox['table_name'], string> = {
 };
 
 /** Preserve original values and absent keys for the columns in the SELECT. */
-export function selectRemoteFields(table: SyncOutbox['table_name'], row: object): Record<string, unknown> {
+function selectRemoteFields(table: SyncOutbox['table_name'], row: object): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   for (const key of REMOTE_COLUMNS[table]) {
     if (Object.hasOwn(row, key)) fields[key] = (row as Record<string, unknown>)[key];
@@ -120,17 +121,10 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
  * Parse remote date metadata without coercing numbers or null. Does not reject
  * impossible calendar days, which JavaScript rolls into the next month.
  */
-export function asDate(value: unknown): Date | null {
+function asDate(value: unknown): Date | null {
   if (typeof value !== 'string' && !(value instanceof Date)) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/** Require a parseable date during session hydration. */
-export function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
-  const parsed = asDate(value);
-  if (!parsed) throw new Error(`Invalid ${recordName} ${fieldName}`);
-  return parsed;
 }
 
 function decodeDate(value: unknown): Date | null {
@@ -159,11 +153,11 @@ function malformed(entity: RemoteTable, category: Malformed['category'], field?:
   return { status: 'malformed', entity, category, field };
 }
 
-function isIdentifier(value: unknown): value is string {
+function isTrimmedNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value;
 }
 
-// Audit columns are shared by every catalog record; a missing deletion marker stays undefined.
+// Audit columns are shared by every remote record; a missing deletion marker stays undefined.
 function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
   const createdAt = decodeDate(row.created_at);
   const updatedAt = decodeDate(row.updated_at);
@@ -181,8 +175,8 @@ function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
 export function decodeProvider(value: unknown): Decoded<Provider> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return malformed('providers', 'invalid-row');
   const row = value as Record<string, unknown>;
-  if (!isIdentifier(row.user_id)) return malformed('providers', 'invalid-id', 'user_id');
-  if (!isIdentifier(row.id)) return malformed('providers', 'invalid-id', 'id');
+  if (!isTrimmedNonBlankString(row.user_id)) return malformed('providers', 'invalid-id', 'user_id');
+  if (!isTrimmedNonBlankString(row.id)) return malformed('providers', 'invalid-id', 'id');
   if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
     return malformed('providers', 'invalid-name', 'name');
   }
@@ -213,7 +207,7 @@ function decodeBatch<T>(
   for (const raw of data) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return malformed(entity, 'invalid-row');
     const fields = selectRemoteFields(entity, raw);
-    if (!isIdentifier(fields.user_id)) return malformed(entity, 'invalid-id', 'user_id');
+    if (!isTrimmedNonBlankString(fields.user_id)) return malformed(entity, 'invalid-id', 'user_id');
     if (typeof fields.id === 'string') {
       if (seen.has(fields.id)) return malformed(entity, 'duplicate-id', 'id');
       seen.add(fields.id);
@@ -232,9 +226,9 @@ export function decodeProviders(data: unknown, includeOwner: (owner: string) => 
 }
 
 function decodeTariffFields(entity: 'charging_plans' | 'provider_plan_selections', row: Record<string, unknown>) {
-  if (!isIdentifier(row.id)) return malformed(entity, 'invalid-id', 'id');
-  if (!isIdentifier(row.user_id)) return malformed(entity, 'invalid-id', 'user_id');
-  if (!isIdentifier(row.provider_id)) return malformed(entity, 'invalid-id', 'provider_id');
+  if (!isTrimmedNonBlankString(row.id)) return malformed(entity, 'invalid-id', 'id');
+  if (!isTrimmedNonBlankString(row.user_id)) return malformed(entity, 'invalid-id', 'user_id');
+  if (!isTrimmedNonBlankString(row.provider_id)) return malformed(entity, 'invalid-id', 'provider_id');
   const validFrom = decodeDate(row.valid_from);
   const validTo = row.valid_to == null ? null : decodeDate(row.valid_to);
   if (!validFrom) return malformed(entity, 'invalid-date', 'valid_from');
@@ -298,7 +292,7 @@ function isTariffPriceSnapshot(value: unknown): value is ProviderPlanSelection['
 function decodeProviderPlanSelection(row: Record<string, unknown>): Decoded<ProviderPlanSelection> {
   const common = decodeTariffFields('provider_plan_selections', row);
   if (common.status === 'malformed') return common;
-  if (!isIdentifier(row.tariff_plan_id)) {
+  if (!isTrimmedNonBlankString(row.tariff_plan_id)) {
     return malformed('provider_plan_selections', 'invalid-id', 'tariff_plan_id');
   }
   if (!isTariffPriceSnapshot(row.price_snapshot)) {
@@ -315,146 +309,137 @@ export function decodeProviderPlanSelections(data: unknown) {
   return decodeBatch('provider_plan_selections', data, decodeProviderPlanSelection, () => true);
 }
 
-interface RemoteChargingSession extends Record<string, unknown> {
-  session_timestamp: Date | string;
-  provider_id: string | null;
-  provider_name_snapshot: string;
-  session_mode: 'plan' | 'ad_hoc';
-  tariff_plan_id: string | null;
-  ad_hoc_pricing?: unknown;
-  plan_selection_id?: string | null;
-  created_at: Date | string;
-  updated_at: Date | string;
-  deleted_at?: Date | string | null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isNonBlankTrimmedString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.trim() === value;
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
 function isIntegerCents(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
+  return typeof value === 'number' && Number.isInteger(value);
 }
 
-function isOptionalNullableIntegerCents(value: unknown): boolean {
-  return value == null || isIntegerCents(value);
-}
-
-function isOptionalNullableString(value: unknown): boolean {
+function isOptionalNullableString(value: unknown): value is string | null | undefined {
   return value == null || typeof value === 'string';
 }
 
 function isAdHocOtherFee(value: unknown): boolean {
   return isRecord(value)
-    && isNonBlankTrimmedString(value.label)
+    && isTrimmedNonBlankString(value.label)
     && isIntegerCents(value.amount)
     && (value.notes === undefined || typeof value.notes === 'string');
 }
 
-function getAdHocPricingSnapshotError(value: Record<string, unknown>): string | undefined {
-  if (value.pricePerKwh !== null && !isIntegerCents(value.pricePerKwh)) {
-    return 'Ad-hoc charging session has an invalid price-per-kWh snapshot';
-  }
-  if (!isOptionalNullableIntegerCents(value.pricePerMinute)) {
-    return 'Ad-hoc charging session has an invalid price-per-minute snapshot';
-  }
-  if (!isOptionalNullableIntegerCents(value.pricePerSession)) {
-    return 'Ad-hoc charging session has an invalid session-fee snapshot';
-  }
-  if (value.cpoName != null && !isNonBlankTrimmedString(value.cpoName)) {
-    return 'Ad-hoc charging session has an invalid CPO snapshot';
-  }
-  if (value.otherFees !== undefined && (!Array.isArray(value.otherFees) || !value.otherFees.every(isAdHocOtherFee))) {
-    return 'Ad-hoc charging session has invalid other-fee snapshots';
-  }
-  if (!isOptionalNullableString(value.receiptUrl)) {
-    return 'Ad-hoc charging session has an invalid receipt URL snapshot';
-  }
-  if (!isOptionalNullableString(value.notes)) {
-    return 'Ad-hoc charging session has invalid pricing notes';
-  }
+function isAdHocPricing(value: unknown): value is AdHocPricingSnapshot {
+  return isRecord(value)
+    && (value.pricePerKwh === null || isIntegerCents(value.pricePerKwh))
+    && (value.pricePerMinute == null || isIntegerCents(value.pricePerMinute))
+    && (value.pricePerSession == null || isIntegerCents(value.pricePerSession))
+    && (value.cpoName == null || isTrimmedNonBlankString(value.cpoName))
+    && (value.otherFees === undefined || (Array.isArray(value.otherFees) && value.otherFees.every(isAdHocOtherFee)))
+    && isOptionalNullableString(value.receiptUrl)
+    && isOptionalNullableString(value.notes);
 }
 
-function parseRemoteChargingSession(value: unknown): RemoteChargingSession {
-  if (!isRecord(value)) {
-    throw new Error('Invalid charging session row');
-  }
-
-  if (
-    !isNonBlankTrimmedString(value.id)
-    || !isNonBlankTrimmedString(value.user_id)
-    || !isNonBlankTrimmedString(value.provider_name_snapshot)
-    || (value.charging_type !== 'AC' && value.charging_type !== 'DC')
-    || typeof value.kwh_billed !== 'number'
-    || !Number.isFinite(value.kwh_billed)
-    || typeof value.total_cost !== 'number'
-    || !Number.isFinite(value.total_cost)
-    || typeof value.applied_session_fee !== 'number'
-    || !Number.isFinite(value.applied_session_fee)
-  ) {
-    throw new Error('Invalid charging session base fields');
-  }
-
-  parseRemoteDate(value.session_timestamp, 'session_timestamp');
-  parseRemoteDate(value.created_at, 'created_at');
-  parseRemoteDate(value.updated_at, 'updated_at');
-  if (value.deleted_at != null) {
-    parseRemoteDate(value.deleted_at, 'deleted_at');
-  }
-
-  if (value.session_mode === 'plan') {
-    if (!isNonBlankTrimmedString(value.provider_id)) {
-      throw new Error('Plan charging session requires a provider id');
-    }
-    if (!isNonBlankTrimmedString(value.tariff_plan_id)) {
-      throw new Error('Plan charging session requires a tariff plan id');
-    }
-    if (value.ad_hoc_pricing != null) {
-      throw new Error('Plan charging session cannot include ad-hoc pricing');
-    }
-    if (value.plan_selection_id != null && !isNonBlankTrimmedString(value.plan_selection_id)) {
-      throw new Error('Plan charging session has an invalid plan selection id');
-    }
-  } else if (value.session_mode === 'ad_hoc') {
-    if (value.provider_id !== null) {
-      throw new Error('Ad-hoc charging session cannot include a provider id');
-    }
-    if (value.tariff_plan_id !== null || value.plan_selection_id !== null) {
-      throw new Error('Ad-hoc charging session cannot include plan linkage');
-    }
-    if (!isRecord(value.ad_hoc_pricing)) {
-      throw new Error('Ad-hoc charging session requires pricing details');
-    }
-    const pricingError = getAdHocPricingSnapshotError(value.ad_hoc_pricing);
-    if (pricingError) {
-      throw new Error(pricingError);
-    }
-  } else {
-    throw new Error('Invalid charging session mode');
-  }
-
-  return value as RemoteChargingSession;
+/** Validate every session before callers apply owner and mode policy. */
+export function decodeChargingSessions(data: unknown) {
+  return decodeBatch('sessions', data, decodeSessionFields, () => true);
 }
 
-/** Validate and normalize a downloaded session before local application. */
-export function normalizeRemoteChargingSession(value: unknown): ChargingSession {
-  const session = parseRemoteChargingSession(value);
-  const normalized = {
-    ...session,
-    session_timestamp: parseRemoteDate(session.session_timestamp, 'session_timestamp'),
-    created_at: parseRemoteDate(session.created_at, 'created_at'),
-    updated_at: parseRemoteDate(session.updated_at, 'updated_at'),
-    deleted_at: session.deleted_at == null
-      ? undefined
-      : parseRemoteDate(session.deleted_at, 'deleted_at'),
-    pricing_context: session.session_mode === 'ad_hoc' ? 'ad_hoc' : undefined,
+/** Decode both pricing modes using the same rules for download and recovery. */
+export function decodeChargingSession(value: unknown): Decoded<ChargingSession> {
+  if (!isRecord(value)) return malformed('sessions', 'invalid-row');
+  return decodeSessionFields(selectRemoteFields('sessions', value));
+}
+
+function decodeSessionFields(row: Record<string, unknown>): Decoded<ChargingSession> {
+  if (!isTrimmedNonBlankString(row.id)) return malformed('sessions', 'invalid-id', 'id');
+  if (!isTrimmedNonBlankString(row.user_id)) return malformed('sessions', 'invalid-id', 'user_id');
+  if (!isTrimmedNonBlankString(row.provider_name_snapshot)) return malformed('sessions', 'invalid-name', 'provider_name_snapshot');
+  if (!isOptionalNullableString(row.charging_plan_name_snapshot)) {
+    return malformed('sessions', 'invalid-name', 'charging_plan_name_snapshot');
+  }
+  if (row.charging_type !== 'AC' && row.charging_type !== 'DC') {
+    return malformed('sessions', 'invalid-row', 'charging_type');
+  }
+  if (!isFiniteNumber(row.kwh_billed)) return malformed('sessions', 'invalid-number', 'kwh_billed');
+  if (!isFiniteNumber(row.total_cost)) return malformed('sessions', 'invalid-number', 'total_cost');
+  if (!isFiniteNumber(row.applied_session_fee)) return malformed('sessions', 'invalid-number', 'applied_session_fee');
+
+  // Older receipts can carry the database default {}, without selection pricing fields.
+  if (row.price_snapshot != null && !isRecord(row.price_snapshot)) {
+    return malformed('sessions', 'invalid-snapshot', 'price_snapshot');
+  }
+  const timestamp = decodeDate(row.session_timestamp);
+  if (!timestamp) return malformed('sessions', 'invalid-date', 'session_timestamp');
+  const audit = decodeAuditDates('sessions', row);
+  if (audit.status === 'malformed') return audit;
+
+  // Keep optional historical values as recorded and leave the review fields untouched.
+  const optional = row as Partial<ChargingSession>;
+  const common = {
+    id: row.id,
+    user_id: row.user_id,
+    ...audit.value,
+    session_timestamp: timestamp,
+    provider_name_snapshot: row.provider_name_snapshot,
+    charging_plan_name_snapshot: row.charging_plan_name_snapshot,
+    charging_type: row.charging_type,
+    kwh_billed: row.kwh_billed,
+    total_cost: row.total_cost,
+    applied_session_fee: row.applied_session_fee,
+    price_snapshot: optional.price_snapshot ?? undefined,
+    kwh_added: optional.kwh_added ?? undefined,
+    odometer_km: optional.odometer_km ?? undefined,
+    start_soc_percentage: optional.start_soc_percentage ?? undefined,
+    end_soc_percentage: optional.end_soc_percentage ?? undefined,
+    notes: optional.notes ?? undefined,
+    applied_price_per_kwh: optional.applied_price_per_kwh ?? undefined,
+    applied_ac_price_per_kwh: optional.applied_ac_price_per_kwh ?? undefined,
+    applied_dc_price_per_kwh: optional.applied_dc_price_per_kwh ?? undefined,
+    applied_roaming_ac_price_per_kwh: optional.applied_roaming_ac_price_per_kwh ?? undefined,
+    applied_roaming_dc_price_per_kwh: optional.applied_roaming_dc_price_per_kwh ?? undefined,
+    applied_monthly_base_fee: optional.applied_monthly_base_fee ?? undefined,
+  } as const;
+
+  if (row.session_mode === 'plan') {
+    if (!isTrimmedNonBlankString(row.provider_id)) return malformed('sessions', 'invalid-id', 'provider_id');
+    if (!isTrimmedNonBlankString(row.tariff_plan_id)) return malformed('sessions', 'invalid-id', 'tariff_plan_id');
+    if (row.plan_selection_id != null && !isTrimmedNonBlankString(row.plan_selection_id)) {
+      return malformed('sessions', 'invalid-id', 'plan_selection_id');
+    }
+    if (row.ad_hoc_pricing != null) return malformed('sessions', 'invalid-snapshot', 'ad_hoc_pricing');
+    return {
+      status: 'decoded',
+      value: {
+        ...common,
+        session_mode: 'plan',
+        provider_id: row.provider_id,
+        tariff_plan_id: row.tariff_plan_id,
+        plan_selection_id: row.plan_selection_id,
+        pricing_context: undefined,
+      },
+    };
+  }
+  if (row.session_mode !== 'ad_hoc') return malformed('sessions', 'invalid-row', 'session_mode');
+  for (const key of ['provider_id', 'tariff_plan_id', 'plan_selection_id'] as const) {
+    if (row[key] !== null) return malformed('sessions', 'invalid-id', key);
+  }
+  if (!isAdHocPricing(row.ad_hoc_pricing)) return malformed('sessions', 'invalid-snapshot', 'ad_hoc_pricing');
+  return {
+    status: 'decoded',
+    value: {
+      ...common,
+      session_mode: 'ad_hoc',
+      provider_id: null,
+      tariff_plan_id: null,
+      plan_selection_id: null,
+      ad_hoc_pricing: row.ad_hoc_pricing,
+      pricing_context: 'ad_hoc',
+    },
   };
-
-  return normalized as ChargingSession;
 }
 
 type RemoteProviderPayload = Pick<
