@@ -16,6 +16,26 @@ function git(...args) {
   return result.stdout
 }
 
+// Lines that attribute or link a change without explaining it. Git's own trailer
+// parser is unsuitable: it also reads "Reason: ..." as a trailer and reports only
+// the last block.
+const reference = String.raw`(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/\S+|[0-9a-f]{7,40})`
+const metadata = [
+  /^(?:[a-z0-9-]+-by|cc|change-id)\s*:/i,
+  /^\(cherry picked from commit [0-9a-f]+\)$/i,
+  new RegExp(String.raw`^(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?)(?:\s*:\s*|\s+)${reference}(?:[\s,]+${reference})*\.?$`, 'i'),
+]
+
+function explains(lines) {
+  let inMetadata = false
+  return lines.some(line => {
+    // An indented line continues the metadata line above it.
+    if (inMetadata && /^\s+\S/.test(line)) return false
+    inMetadata = metadata.some(pattern => pattern.test(line.trim()))
+    return !inMetadata && line.trim() !== ''
+  })
+}
+
 const [range, ...extra] = process.argv.slice(2)
 const refs = range?.split('..')
 if (extra.length || refs?.length !== 2 || refs.some(ref => !/^[a-z0-9_][a-z0-9_./~^-]*$/i.test(ref))) {
@@ -24,26 +44,21 @@ if (extra.length || refs?.length !== 2 || refs.some(ref => !/^[a-z0-9_][a-z0-9_.
 const [base, head] = refs.map(ref =>
   git('-c', 'core.warnAmbiguousRefs=true', 'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim()
 )
-// Ask Git which lines are trailers. NUL separates each message and its
-// trailer block without treating blank lines inside the body as boundaries.
-const log = git('log', '--no-show-signature', '-z', '--format=%h%n%B%x00%(trailers:only)', `${base}..${head}`, '--')
+// NUL ends each message without treating its blank lines as boundaries.
+const log = git('log', '--no-show-signature', '-z', '--format=%h%n%B', `${base}..${head}`, '--')
 if (!log) invalidRange()
-const fields = log.split('\0')
-const count = (fields.length - 1) / 2
+const messages = log.split('\0').slice(0, -1)
 
-for (let i = 0; i < count; i++) {
-  const [id, subject, separator, ...lines] = fields[2 * i].split(/\r?\n/)
-  // Git reformats trailer spacing, so compare the non-whitespace content.
-  const trailers = fields[2 * i + 1].replace(/\s/g, '')
-  const body = lines.join('').replace(/\s/g, '')
+for (const message of messages) {
+  const [id, subject, separator, ...body] = message.split(/\r?\n/)
   if (!/^[a-z][a-z0-9-]*(\([^()\s]+\))?!?: \S/i.test(subject)) {
     console.error(`${id} requires a Conventional Commit subject.`)
     process.exitCode = 1
   }
-  if (separator?.trim() || !body || body === trailers) {
+  if (separator?.trim() || !explains(body)) {
     console.error(`${id} requires a blank line and a nonempty body.`)
     process.exitCode = 1
   }
 }
 
-console.log(`Checked ${count} commit${count === 1 ? '' : 's'}.`)
+console.log(`Checked ${messages.length} commit${messages.length === 1 ? '' : 's'}.`)

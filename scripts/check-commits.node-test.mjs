@@ -114,6 +114,48 @@ describe('commit message check', () => {
     assert.equal(result.status, 0, result.stderr)
   })
 
+  it('rejects bodies made only of attribution and issue references', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    const bodies = [
+      'Refs: #1\n\nSigned-off-by: Test <test@example.invalid>',
+      'Co-Authored-By: Test <test@example.invalid>\n\nSigned-off-by: Test <test@example.invalid>',
+      '(cherry picked from commit 0a7d6aa)\nSigned-off-by: Test <test@example.invalid>',
+      'Refs #466',
+      'Fixes #466, #467',
+      'Closes: owner/repo#1\nResolves: https://example.invalid/issues/2',
+      'Reviewed-by: Test\n <test@example.invalid>',
+    ]
+    const ids = bodies.map(body => commit(`fix: handle input\n\n${body}`))
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 1)
+    for (const id of ids) assert.match(result.stderr, new RegExp(id + '.*body'))
+  })
+
+  it('accepts explanations that resemble trailers or surround them', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    const bodies = [
+      'Reason: offline edits were lost.',
+      'Why: the retry dropped edits.\nImpact: drivers lost sessions.',
+      'Fixes: the crash when the queue is empty.',
+      'Refs: #1\n\nKeep the queued edit after a retry.',
+      'BREAKING CHANGE: an owner is now required.\n\nRefs: #1',
+      'Bumps a tool.\n\n---\nupdated-dependencies:\n- dependency-name: tool\n...\n\nSigned-off-by: bot <bot@example.invalid>',
+    ]
+    for (const body of bodies) commit(`fix: handle input\n\n${body}`)
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr)
+  })
+
   it('rejects a tag shadowing the destination branch', (t) => {
     // Arrange
     const { commit, check, git } = history(t)

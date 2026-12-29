@@ -129,7 +129,8 @@ base=$(git rev-parse --verify refs/remotes/origin/main^{commit}) &&
 
 The first check requires a subject like `fix(sync): preserve offline edits`
 and a body after a blank line. The scope and breaking-change marker (`!`)
-are optional. Git trailers alone do not explain a change. Reviewers assess
+are optional. Sign-offs and other `-by` lines, `Cc`, `Change-Id`, cherry-pick
+notes and bare issue references do not explain a change. Reviewers assess
 the explanation. The second check protects [publication privacy](#github-publication-privacy).
 PR CI checks the actual base-to-head range, excluding the synthetic merge commit.
 For an invalid existing commit, obtain authorization before rewriting history.
