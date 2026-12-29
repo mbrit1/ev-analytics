@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const checker = fileURLToPath(new URL('./check-commits.mjs', import.meta.url))
+
+function history(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'commit-check-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  // A caller running under a Git hook may have exported its own repository.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+  const git = (...args) => execFileSync('git', [
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', ...args,
+  ], { cwd, env, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  function commit(message) {
+    git('commit', '--allow-empty', '--cleanup=verbatim', '-m', message)
+    return git('rev-parse', '--short', 'HEAD')
+  }
+  commit('Existing history outside the range')
+  git('tag', 'base')
+  return {
+    commit,
+    check: (...args) => spawnSync(process.execPath, [checker, ...args], { cwd, env, encoding: 'utf8' }),
+  }
+}
+
+/** Validate the actual Git range and process exit status used locally and in CI. */
+describe('commit message check', () => {
+  it('accepts unscoped, scoped and breaking changes with explanatory bodies', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    commit('docs: clarify review scope\n\nReviewers need the same baseline.')
+    commit('chore(deps-dev): update tooling\n\nKeep CI compatible with Node.')
+    commit('feat(sync)!: require an owner\n\nAvoid accidental cross-account writes.')
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /3 commits/)
+  })
+
+  it('identifies every invalid commit below a valid tip without printing its text', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    const missing = commit('fix: sensitive details')
+    const invalid = commit('chore(deps)(deps): sensitive details\n\nWhy this changed.')
+    const whitespace = commit('test: blank body\n\n   \t')
+    const unseparated = commit('docs: missing separator\nExplanation.')
+    commit('fix(review): address feedback\n\nMake the edge case visible.')
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 1)
+    for (const id of [missing, whitespace, unseparated]) {
+      assert.match(result.stderr, new RegExp(id + '.*body'))
+    }
+    assert.match(result.stderr, new RegExp(invalid + '.*subject'))
+    assert.doesNotMatch(result.stdout + result.stderr, /sensitive details/)
+  })
+
+  it('fails closed on missing, ambiguous, empty or unreadable ranges', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    commit('docs: explain ranges\n\nCover every outgoing commit.')
+
+    // Act
+    for (const args of [[], ['HEAD'], ['base...HEAD'], ['..HEAD'], ['base..'],
+      ['HEAD..HEAD'], ['HEAD..base'], ['missing..HEAD'], ['--all..HEAD'], ['base..HEAD', 'extra']]) {
+      const result = check(...args)
+
+      // Assert
+      assert.equal(result.status, 2, args.join(' '))
+      assert.match(result.stderr, /BASE\.\.HEAD/)
+    }
+  })
+
+  it('does not count Git trailers alone as an explanatory body', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    commit('fix: handle missing data\n\nSigned-off-by: Test <test@example.invalid>')
+    commit('docs: clarify the contract\n\nExplain the fallback.\n\nRefs: #1')
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 1)
+    assert.equal(result.stderr.trim().split('\n').length, 1)
+    assert.match(result.stderr, /body/)
+  })
+})

@@ -113,6 +113,23 @@ Data-entry workflows must remain practical one-handed and in poor connectivity. 
 3. Use Conventional Commits, for example `feat(sync): implement offline outbox queue`.
 4. Include a commit body that explains the motivation and meaningful trade-offs rather than repeating the diff.
 
+Before pushing, check every outgoing commit against the verified destination
+base. For a branch targeting an up-to-date `origin/main`, use the following
+sequence after obtaining publication authorization.
+
+```bash
+npm run commits:check -- origin/main..HEAD &&
+  npm run --silent github:check -- --commits origin/main..HEAD &&
+  git push --set-upstream origin HEAD
+```
+
+The first check requires a subject like `fix(sync): preserve offline edits`
+and a body after a blank line. The scope and breaking-change marker (`!`)
+are optional. Git trailers alone do not explain a change. Reviewers assess
+the explanation. The second check protects [publication privacy](#github-publication-privacy).
+PR CI checks the actual base-to-head range, excluding the synthetic merge commit.
+For an invalid existing commit, obtain authorization before rewriting history.
+
 Do not commit directly to `main`. Automated coding agents may create local commits under the [authorization rules in AGENTS.md](AGENTS.md#working-rules). Agents still need explicit human authorization to push, open a pull request, merge, rewrite existing commit history, or deploy.
 
 Dependabot automation may approve and enable squash auto-merge only for non-draft grouped npm development patch pull requests targeting `main` that change existing root `package.json` or `package-lock.json` files. GitHub's configured merge requirements, including signed-commit checks, still apply. This exception does not authorize agents to publish or merge their own changes.
