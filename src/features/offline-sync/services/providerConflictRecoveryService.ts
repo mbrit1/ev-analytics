@@ -28,7 +28,7 @@ import {
   areCompatibleRemoteSessions,
   asDate,
   selectReviewRows,
-  type RemoteReviewRow,
+  type ReviewedRows,
   toRemotePlanModeSessions,
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
@@ -56,11 +56,6 @@ interface RemoteProvider {
   created_at: string | Date;
   updated_at: string | Date;
   deleted_at?: string | Date | null;
-}
-
-interface ReviewedRows<T> {
-  rows: T[];
-  reviewRows: RemoteReviewRow[];
 }
 
 type RemoteAffectedRows<T> =
@@ -178,20 +173,20 @@ export async function prepareProviderConflictRecovery(
   if (!canonicalPlans || !hasCompatibleCanonicalLocalGraph(
     localGraph,
     canonicalProvider,
-    canonicalPlans.rows,
+    canonicalPlans.decodedRows,
     input.userId,
   )) {
     return blocked();
   }
   const tariffConflict = evaluateProviderRebindTariffConflicts({
     stagedPlans: inspection.plans.filter((stagedPlan) => {
-      const canonicalPlan = canonicalPlans.rows.find((plan) => plan.id === stagedPlan.id);
+      const canonicalPlan = canonicalPlans.decodedRows.find((plan) => plan.id === stagedPlan.id);
       return canonicalPlan === undefined || !matchesRemoteChargingPlan(
         { ...stagedPlan, provider_id: canonicalProvider.id },
         canonicalPlan,
       );
     }),
-    canonicalPlans: canonicalPlans.rows,
+    canonicalPlans: canonicalPlans.decodedRows,
   });
   if (tariffConflict.kind !== 'safe') {
     return blocked('tariff-ambiguity');
@@ -373,12 +368,12 @@ export async function confirmProviderConflictRecovery(
 
         if (!areCompatibleRemoteSelections(
           inspection.selections,
-          remoteSelections.rows,
+          remoteSelections.decodedRows,
           descriptor.canonicalProviderId,
           getDurableOutboxCoverage(inspection.selections, inspection.outbox, 'provider_plan_selections'),
         ) || !areCompatibleRemoteSessions(
           inspection.sessions,
-          remoteSessions.rows,
+          remoteSessions.decodedRows,
           descriptor.canonicalProviderId,
           getDurableOutboxCoverage(inspection.sessions, inspection.outbox, 'sessions'),
         )) {
@@ -512,7 +507,7 @@ async function getRemoteAffectedSelections(
   outbox: readonly SyncOutbox[],
 ): Promise<RemoteAffectedRows<ProviderPlanSelection>> {
   if (selections.length === 0) {
-    return { status: 'ready', rows: [], reviewRows: [] };
+    return { status: 'ready', decodedRows: [], reviewRows: [] };
   }
 
   const selectionIds = selections.map((selection) => selection.id).sort();
@@ -527,18 +522,16 @@ async function getRemoteAffectedSelections(
     return { status: 'retryable-error' };
   }
 
-  const reviewRows = selectReviewRows('provider_plan_selections', result.data);
-  if (!reviewRows) return { status: 'blocked' };
-  const remoteSelections = toRemoteProviderPlanSelections(reviewRows, userId);
+  const remoteSelections = toRemoteProviderPlanSelections(result.data, userId);
   if (!remoteSelections || !areCompatibleRemoteSelections(
     selections,
-    remoteSelections,
+    remoteSelections.decodedRows,
     canonicalProviderId,
     getDurableOutboxCoverage(selections, outbox, 'provider_plan_selections'),
   )) {
     return { status: 'blocked' };
   }
-  return { status: 'ready', rows: remoteSelections, reviewRows };
+  return { status: 'ready', ...remoteSelections };
 }
 
 async function getRemoteAffectedSessions(
@@ -548,7 +541,7 @@ async function getRemoteAffectedSessions(
   outbox: readonly SyncOutbox[],
 ): Promise<RemoteAffectedRows<Extract<ChargingSession, { session_mode: 'plan' }>>> {
   if (sessions.length === 0) {
-    return { status: 'ready', rows: [], reviewRows: [] };
+    return { status: 'ready', decodedRows: [], reviewRows: [] };
   }
 
   const sessionIds = sessions.map((session) => session.id).sort();
@@ -563,18 +556,16 @@ async function getRemoteAffectedSessions(
     return { status: 'retryable-error' };
   }
 
-  const reviewRows = selectReviewRows('sessions', result.data);
-  if (!reviewRows) return { status: 'blocked' };
-  const remoteSessions = toRemotePlanModeSessions(reviewRows, userId);
+  const remoteSessions = toRemotePlanModeSessions(result.data, userId);
   if (!remoteSessions || !areCompatibleRemoteSessions(
     sessions,
-    remoteSessions,
+    remoteSessions.decodedRows,
     canonicalProviderId,
     getDurableOutboxCoverage(sessions, outbox, 'sessions'),
   )) {
     return { status: 'blocked' };
   }
-  return { status: 'ready', rows: remoteSessions, reviewRows };
+  return { status: 'ready', ...remoteSessions };
 }
 
 function getDurableOutboxCoverage<T extends { id: string; user_id: string }>(
@@ -936,7 +927,7 @@ function toRemoteChargingPlans(data: unknown, userId: string, providerId: string
       deleted_at: deletedAt as Date | undefined,
     } as ChargingPlan);
   }
-  return { rows: plans, reviewRows };
+  return { decodedRows: plans, reviewRows };
 }
 
 function isProvider(value: unknown): value is Provider {

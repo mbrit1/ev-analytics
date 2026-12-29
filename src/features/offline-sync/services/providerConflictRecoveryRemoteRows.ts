@@ -5,6 +5,12 @@ import { createCanonicalSerialization } from '../model/canonicalSerialization';
 /** Selected fields before date conversion or other domain normalization. */
 export type RemoteReviewRow = Record<string, unknown> & { id: string };
 
+/** Domain rows for compatibility checks, with the selected values they were decoded from. */
+export interface ReviewedRows<T> {
+  decodedRows: T[];
+  reviewRows: RemoteReviewRow[];
+}
+
 /** Keep the same rows for decoding and stale-review checks. */
 export function selectReviewRows(
   table: 'charging_plans' | 'provider_plan_selections' | 'sessions',
@@ -21,9 +27,11 @@ export function selectReviewRows(
   return rows;
 }
 
-export function toRemoteProviderPlanSelections(data: RemoteReviewRow[], userId: string): ProviderPlanSelection[] | null {
+export function toRemoteProviderPlanSelections(data: unknown, userId: string): ReviewedRows<ProviderPlanSelection> | null {
+  const reviewRows = selectReviewRows('provider_plan_selections', data);
+  if (!reviewRows) return null;
   const selections: ProviderPlanSelection[] = [];
-  for (const raw of data) {
+  for (const raw of reviewRows) {
     if (raw.user_id !== userId
       || typeof raw.provider_id !== 'string' || typeof raw.tariff_plan_id !== 'string'
       || !isTariffPriceSnapshot(raw.price_snapshot)) {
@@ -51,7 +59,7 @@ export function toRemoteProviderPlanSelections(data: RemoteReviewRow[], userId: 
       deleted_at: deletedAt as Date | undefined,
     });
   }
-  return selections;
+  return { decodedRows: selections, reviewRows };
 }
 
 export function areCompatibleRemoteSelections(
@@ -85,11 +93,13 @@ function toCanonicalRemoteSelectionShape(selection: ProviderPlanSelection): Reco
 }
 
 export function toRemotePlanModeSessions(
-  data: RemoteReviewRow[],
+  data: unknown,
   userId: string,
-): Array<Extract<ChargingSession, { session_mode: 'plan' }>> | null {
+): ReviewedRows<Extract<ChargingSession, { session_mode: 'plan' }>> | null {
+  const reviewRows = selectReviewRows('sessions', data);
+  if (!reviewRows) return null;
   const sessions: Array<Extract<ChargingSession, { session_mode: 'plan' }>> = [];
-  for (const raw of data) {
+  for (const raw of reviewRows) {
     if (raw.user_id !== userId || raw.session_mode !== 'plan'
       || typeof raw.provider_id !== 'string'
       || typeof raw.tariff_plan_id !== 'string' || typeof raw.provider_name_snapshot !== 'string'
@@ -125,7 +135,7 @@ export function toRemotePlanModeSessions(
       deleted_at: deletedAt as Date | undefined,
     } as Extract<ChargingSession, { session_mode: 'plan' }>);
   }
-  return sessions;
+  return { decodedRows: sessions, reviewRows };
 }
 
 export function areCompatibleRemoteSessions(
