@@ -521,32 +521,47 @@ async function applyRemoteCatalogRows<
   return { status: applied ? 'ready' : 'aborted' };
 }
 
-async function refreshCatalog<T extends Provider | ChargingPlan>(
-  tableName: 'providers' | 'charging_plans',
-  table: Table<T, string>,
-  decode: (data: unknown, includeOwner: (owner: string) => boolean) => Decoded<Array<{ row: T }>>,
-  options: InitialSyncOptions,
-): Promise<InitialSyncResult['providers']> {
+// Every table reports query, validation and write failures the same way. Each
+// caller decides which decoded rows belong to the owner and how to apply them.
+async function refreshTable<Row, Applied>(
+  tableName: InitialSyncTable,
+  decode: (data: unknown) => Decoded<Array<{ row: Row }>>,
+  apply: (rows: Row[]) => Promise<Applied>,
+  { signal }: InitialSyncOptions,
+): Promise<Applied | InitialSyncResult['providers']> {
   const response = await settleRemoteQuery(
     supabase.from(REMOTE_TABLES[tableName]).select(REMOTE_SELECTS[tableName]));
-  if (options.signal?.aborted) return { status: 'aborted' };
+  if (signal?.aborted) return { status: 'aborted' };
   if (response.failed) {
     console.error({ entity: tableName, category: 'network' });
     return { status: 'failed', failureKind: 'network' };
   }
 
-  const batch = decode(response.data, owner => owner === options.userId);
+  const batch = decode(response.data);
   if (batch.status === 'malformed') {
     reportMalformedRows(batch);
     return { status: 'failed', failureKind: 'invalid_data' };
   }
   try {
-    return await applyRemoteCatalogRows(
-      tableName, table, batch.value.map(({ row }) => row), options);
+    return await apply(batch.value.map(({ row }) => row));
   } catch {
     console.error({ entity: tableName, category: 'write' });
     return { status: 'failed', failureKind: 'invalid_data' };
   }
+}
+
+function refreshCatalog<T extends Provider | ChargingPlan>(
+  tableName: 'providers' | 'charging_plans',
+  table: Table<T, string>,
+  decode: (data: unknown, includeOwner: (owner: string) => boolean) => Decoded<Array<{ row: T }>>,
+  options: InitialSyncOptions,
+): Promise<InitialSyncResult['providers']> {
+  return refreshTable(
+    tableName,
+    data => decode(data, owner => owner === options.userId),
+    rows => applyRemoteCatalogRows(tableName, table, rows, options),
+    options,
+  );
 }
 
 async function applyRemoteSessions(
@@ -985,28 +1000,15 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
   }
 }
 
-async function refreshSessions(options: InitialSyncOptions): Promise<InitialSyncResult['sessions']> {
-  const response = await settleRemoteQuery(
-    supabase.from(REMOTE_TABLES.sessions).select(REMOTE_SELECTS.sessions));
-  if (options.signal?.aborted) return { status: 'aborted' };
-  if (response.failed) {
-    console.error({ entity: 'sessions', category: 'network' });
-    return { status: 'failed', failureKind: 'network' };
-  }
-
-  // A malformed foreign receipt invalidates the response too.
-  const decoded = decodeChargingSessions(response.data);
-  if (decoded.status === 'malformed') {
-    reportMalformedRows(decoded);
-    return { status: 'failed', failureKind: 'invalid_data' };
-  }
-  const sessions = decoded.value.map(({ row }) => row).filter(row => row.user_id === options.userId);
-  try {
-    return await applyRemoteSessions(sessions, options);
-  } catch {
-    console.error({ entity: 'sessions', category: 'write' });
-    return { status: 'failed', failureKind: 'invalid_data' };
-  }
+function refreshSessions(options: InitialSyncOptions): Promise<InitialSyncResult['sessions']> {
+  // A malformed foreign receipt invalidates the response too, so filter by
+  // owner only after the whole batch has been validated.
+  return refreshTable(
+    'sessions',
+    decodeChargingSessions,
+    rows => applyRemoteSessions(rows.filter(row => row.user_id === options.userId), options),
+    options,
+  );
 }
 
 // Every hydrated table names its own refresh, so a new one cannot be stored as

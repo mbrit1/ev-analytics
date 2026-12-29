@@ -162,6 +162,10 @@ function malformed(entity: RemoteTable, category: Malformed['category'], field?:
   return { status: 'malformed', entity, category, field };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isTrimmedNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value;
 }
@@ -181,9 +185,8 @@ function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
 }
 
 /** Decode selected provider fields without carrying extra columns into Dexie. */
-export function decodeProvider(value: unknown): Decoded<Provider> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return malformed('providers', 'invalid-row');
-  const row = value as Record<string, unknown>;
+export function decodeProvider(row: unknown): Decoded<Provider> {
+  if (!isRecord(row)) return malformed('providers', 'invalid-row');
   if (!isTrimmedNonBlankString(row.user_id)) return malformed('providers', 'invalid-id', 'user_id');
   if (!isTrimmedNonBlankString(row.id)) return malformed('providers', 'invalid-id', 'id');
   if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
@@ -214,7 +217,7 @@ function decodeBatch<T>(
   const seen = new Set<string>();
   const rows = [];
   for (const raw of data) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return malformed(entity, 'invalid-row');
+    if (!isRecord(raw)) return malformed(entity, 'invalid-row');
     const fields = selectRemoteFields(entity, raw);
     if (!isTrimmedNonBlankString(fields.user_id)) return malformed(entity, 'invalid-id', 'user_id');
     if (typeof fields.id === 'string') {
@@ -316,10 +319,6 @@ function decodeProviderPlanSelection(row: Record<string, unknown>): Decoded<Prov
 /** Recovery requires all selections, including their original review fields. */
 export function decodeProviderPlanSelections(data: unknown) {
   return decodeBatch('provider_plan_selections', data, decodeProviderPlanSelection, () => true);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFiniteNumber(value: unknown): value is number {
