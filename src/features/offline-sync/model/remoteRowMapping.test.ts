@@ -27,6 +27,18 @@ describe('provider mapping', () => {
     if (decoded.status !== 'decoded') throw new Error('Expected a valid provider');
     expect(JSON.parse(JSON.stringify(encodeProvider(decoded.value)))).toStrictEqual({ ...wire, ...sent });
   });
+
+  it('accepts a leap day with an offset across a UTC day boundary', () => {
+    // Arrange
+    const row = { ...wire, created_at: '2024-02-29T23:30:00.123456-02:00' };
+
+    // Act
+    const result = decodeProvider(row);
+
+    // Assert
+    expect(result).toMatchObject({ status: 'decoded', value: { created_at: new Date('2024-03-01T01:30:00.123Z') } });
+  });
+
   it.each([
     ['id', ' padded', 'invalid-id'],
     ['id', '', 'invalid-id'],
@@ -36,6 +48,9 @@ describe('provider mapping', () => {
     ['name', 'private\nname', 'invalid-name'],
     ['name', 'x'.repeat(121), 'invalid-name'],
     ['name', 7, 'invalid-name'],
+    ['created_at', '2026-02-30T00:00:00Z', 'invalid-date'],
+    ['updated_at', '2025-02-29T23:30:00.123456-02:00', 'invalid-date'],
+    ['deleted_at', '2026-04-31', 'invalid-date'],
     ['created_at', new Date(NaN), 'invalid-date'],
     ['updated_at', 'invalid timestamp', 'invalid-date'],
     ['deleted_at', 0, 'invalid-date'],

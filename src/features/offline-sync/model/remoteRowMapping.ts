@@ -1,6 +1,6 @@
 /*
- * The one place that names the remote tables and columns and turns local rows
- * into upload payloads. Pure: queries, ownership and errors stay with the callers.
+ * Remote tables, selected columns, provider decoding and upload payloads.
+ * Callers handle queries, ownership policy and error reporting.
  * See ADR 015.
  */
 import type {
@@ -116,29 +116,29 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
   return fields;
 }
 
-function isDateLike(value: unknown): value is string | Date {
-  return (typeof value === 'string' && !Number.isNaN(Date.parse(value))) || value instanceof Date;
-}
-
-/** Parse date metadata for recovery. */
+/** Parse remote date metadata without coercing numbers or null. */
 export function asDate(value: unknown): Date | null {
-  if (!isDateLike(value)) return null;
+  if (typeof value !== 'string' && !(value instanceof Date)) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** Require a parseable date during hydration. */
+/** Require a parseable date during tariff and session hydration. */
 export function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
-  if (!(typeof value === 'string' || value instanceof Date)) {
-    throw new Error(`Invalid ${recordName} ${fieldName}`);
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(`Invalid ${recordName} ${fieldName}`);
-  }
-
+  const parsed = asDate(value);
+  if (!parsed) throw new Error(`Invalid ${recordName} ${fieldName}`);
   return parsed;
+}
+
+function decodeDate(value: unknown): Date | null {
+  const date = asDate(value);
+  if (!date || typeof value !== 'string') return date;
+
+  // JS can roll February 30 into March. Check the calendar portion alone
+  // because applying the timestamp's offset can legitimately change the day.
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(value.trim())?.[0];
+  if (day && asDate(day)?.toISOString().slice(0, 10) !== day) return null;
+  return date;
 }
 
 type RemoteTable = keyof typeof REMOTE_COLUMNS;
@@ -168,9 +168,9 @@ export function decodeProvider(value: unknown): Decoded<Provider> {
   if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
     return malformed('providers', 'invalid-name', 'name');
   }
-  const createdAt = asDate(row.created_at);
-  const updatedAt = asDate(row.updated_at);
-  const deletedAt = row.deleted_at == null ? undefined : asDate(row.deleted_at);
+  const createdAt = decodeDate(row.created_at);
+  const updatedAt = decodeDate(row.updated_at);
+  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
   if (!createdAt) return malformed('providers', 'invalid-date', 'created_at');
   if (!updatedAt) return malformed('providers', 'invalid-date', 'updated_at');
   if (deletedAt === null) return malformed('providers', 'invalid-date', 'deleted_at');
