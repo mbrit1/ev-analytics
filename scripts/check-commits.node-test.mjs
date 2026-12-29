@@ -126,6 +126,9 @@ describe('commit message check', () => {
       'Closes: owner/repo#1\nResolves: https://example.invalid/issues/2',
       'Reviewed-by: Test\n <test@example.invalid>',
       'Issue: #466',
+      'Refs:\n  #1\n  #2',
+      'Refs:\n  - #1\n  - #2',
+      'Reviewed-by:\n Test <test@example.invalid>',
       'Bug: #466',
       'Ticket: ABC-12',
       'Follow-up: #466',
@@ -159,6 +162,8 @@ describe('commit message check', () => {
     const { commit, check } = history(t)
     const bodies = [
       'Reason: offline edits were lost.',
+      'Changes:\n  - keep queued edits after a retry\n\nCo-Authored-By: Test <test@example.invalid>',
+      'Why:\n  the retry dropped edits.\n\nRefs: #1',
       'Bug: retries drop queued edits.',
       'Why: the retry dropped edits.\nImpact: drivers lost sessions.',
       'Fixes: the crash when the queue is empty.',

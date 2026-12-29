@@ -33,7 +33,9 @@ function onlyReferences(text) {
     .every(token => !token || token.toLowerCase() === 'and' || reference.test(token))
 }
 
-function isMetadata(line) {
+function isMetadata(text) {
+  // A list marker does not turn a reference into an explanation.
+  const line = text.replace(/^[-*+]\s+/, '')
   if (!line) return false
   if (attribution.some(pattern => pattern.test(line)) || onlyReferences(line)) return true
   const key = referenceKey.exec(line)
@@ -45,8 +47,11 @@ function explains(lines) {
   return lines.some(line => {
     // An indented line continues the metadata line above it.
     if (inMetadata && /^\s+\S/.test(line)) return false
-    inMetadata = isMetadata(line.trim())
-    return !inMetadata && line.trim() !== ''
+    const text = line.trim()
+    const metadata = isMetadata(text)
+    // A heading such as "Why:" may introduce an indented explanation.
+    inMetadata = metadata && (!text.endsWith(':') || attribution.some(pattern => pattern.test(text)))
+    return !metadata && text !== ''
   })
 }
 
