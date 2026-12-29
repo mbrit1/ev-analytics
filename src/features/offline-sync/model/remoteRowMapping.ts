@@ -116,16 +116,6 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
   return fields;
 }
 
-/** Provider as returned by the remote catalog. */
-export interface RemoteProvider {
-  id: string;
-  user_id: string;
-  name: string;
-  created_at: string | Date;
-  updated_at: string | Date;
-  deleted_at?: string | Date | null;
-}
-
 function isDateLike(value: unknown): value is string | Date {
   return (typeof value === 'string' && !Number.isNaN(Date.parse(value))) || value instanceof Date;
 }
@@ -149,18 +139,6 @@ export function parseRemoteDate(value: unknown, fieldName: string, recordName = 
   }
 
   return parsed;
-}
-
-/** Check the provider shape during recovery. */
-export function isRemoteProvider(value: unknown): value is RemoteProvider {
-  if (!value || typeof value !== 'object') return false;
-  const provider = value as Record<string, unknown>;
-  return typeof provider.id === 'string'
-    && typeof provider.user_id === 'string'
-    && typeof provider.name === 'string'
-    && asDate(provider.created_at) !== null
-    && asDate(provider.updated_at) !== null
-    && (provider.deleted_at === undefined || provider.deleted_at === null || asDate(provider.deleted_at) !== null);
 }
 
 type RemoteTable = keyof typeof REMOTE_COLUMNS;
@@ -239,24 +217,6 @@ function decodeBatch<T>(
 /** Keep original selected fields alongside each row for recovery review. */
 export function decodeProviders(data: unknown, includeOwner: (owner: string) => boolean = () => true) {
   return decodeBatch('providers', data, decodeProvider, includeOwner);
-}
-
-/** Project a verified canonical provider before writing it locally. */
-export function toLocalProvider(remote: RemoteProvider): Provider {
-  const createdAt = asDate(remote.created_at);
-  const updatedAt = asDate(remote.updated_at);
-  const deletedAt = remote.deleted_at == null ? undefined : asDate(remote.deleted_at);
-  if (!createdAt || !updatedAt || (remote.deleted_at != null && !deletedAt)) {
-    throw new Error('Canonical provider has invalid date metadata');
-  }
-  return {
-    id: remote.id,
-    user_id: remote.user_id,
-    name: remote.name,
-    created_at: createdAt,
-    updated_at: updatedAt,
-    deleted_at: deletedAt ?? undefined,
-  };
 }
 
 type RemoteProviderPayload = Pick<
