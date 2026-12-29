@@ -312,6 +312,10 @@ function App() {
                 <AnalyticsPage
                   onAddSession={handleAddSessionFromAnalytics}
                   onReviewTariffs={handleReviewTariffsFromAnalytics}
+                  onReviewSession={sessionId => {
+                    handleTabChange('sessions')
+                    setHistoryRestoreRequest({ type: 'session', sessionId })
+                  }}
                 />
               ) : activeTab === 'tariffs' ? (
                 <TariffList

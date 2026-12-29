@@ -12,7 +12,7 @@ import {
   useOverallChargingPrice,
   type OverallChargingPriceQueryState,
 } from '../hooks/useOverallChargingPrice'
-import { AnalyticsPage } from './AnalyticsPage'
+import { AnalyticsPage as AnalyticsRoute, type AnalyticsPageProps } from './AnalyticsPage'
 import { formatAnalyticsPeriodRange } from './analyticsPeriodLabels'
 
 vi.mock('../hooks/useMonthlySessionSpend', () => ({
@@ -24,6 +24,10 @@ vi.mock('../hooks/useOverallChargingPrice', () => ({
 vi.mock('../hooks/useAnalyticsLayoutMode', () => ({
   useAnalyticsLayoutMode: vi.fn(),
 }))
+
+function AnalyticsPage(props: Omit<AnalyticsPageProps, 'onReviewSession'>) {
+  return <AnalyticsRoute {...props} onReviewSession={vi.fn()} />
+}
 
 const monthlyResult = {
   totalSessionSpendCents: 0,
@@ -52,6 +56,7 @@ const emptyMonthlyQuery = {
   result: monthlyResult,
   previousResult: monthlyResult,
   comparison: emptyComparison,
+  driving: null,
   providerBreakdown: emptyProviderBreakdown,
   isProviderBreakdownLoading: false,
   isLoading: false,
@@ -79,7 +84,7 @@ const readyOverallPrice: OverallChargingPriceQueryState = {
  * focus recovery, technical error handling, and local-date rollover behavior.
  */
 describe('AnalyticsPage', () => {
-  it('keeps only the provider slab loading while tariff history is read', () => {
+  it('keeps Driving and providers loading while tariff history is read', () => {
     // Arrange: Sessions are ready before the tariff history.
     vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, isProviderBreakdownLoading: true })
 
@@ -87,6 +92,7 @@ describe('AnalyticsPage', () => {
     render(<AnalyticsPage onAddSession={vi.fn()} />)
 
     // Assert
+    expect(screen.getByText('Loading driving data…')).toBeVisible()
     expect(screen.getByText('Loading billing providers')).toBeInTheDocument()
     expect(screen.getAllByRole('status')).toHaveLength(1)
   })
@@ -232,6 +238,7 @@ describe('AnalyticsPage', () => {
       ]
       return {
         result: calculateMonthlySessionSpend(sessions, period),
+        driving: null,
         providerBreakdown: calculateBillingProviderBreakdown(sessions, period),
         previousResult: monthlyResult,
         comparison: emptyComparison,
@@ -356,6 +363,7 @@ describe('AnalyticsPage', () => {
       })
       return {
         result,
+        driving: null,
         providerBreakdown: calculateBillingProviderBreakdown(sessions, period),
         previousResult,
         comparison: comparePreviousPeriod(result, previousResult, period, previousPeriod),
@@ -494,6 +502,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useMonthlySessionSpend).mockImplementation((period) => {
       return {
         result: monthlyResult,
+        driving: null,
         providerBreakdown: calculateBillingProviderBreakdown([], period),
         isLoading: false,
         isProviderBreakdownLoading: false,
@@ -548,6 +557,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useAnalyticsLayoutMode).mockReturnValue('sidebar')
     vi.mocked(useMonthlySessionSpend).mockImplementation((period) => ({
       result: monthlyResult,
+      driving: null,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
       isProviderBreakdownLoading: false,
@@ -603,6 +613,7 @@ describe('AnalyticsPage', () => {
     vi.setSystemTime(new Date(2026, 6, 15, 12))
     vi.mocked(useMonthlySessionSpend).mockImplementation((period) => ({
       result: monthlyResult,
+      driving: null,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
       isProviderBreakdownLoading: false,
@@ -797,6 +808,7 @@ describe('AnalyticsPage', () => {
       return {
         result: current,
         previousResult: prior,
+        driving: null,
         providerBreakdown: emptyProviderBreakdown,
         comparison: { status: 'compared', spending: { status: 'percentage', percentage: 25 }, energy: { status: 'percentage', percentage: 10 }, priceDifferenceEurPerKwh: 0.03 },
         isLoading: false,
@@ -843,6 +855,7 @@ describe('AnalyticsPage', () => {
     // Act / Assert
     expect(screen.getByRole('alert')).toHaveTextContent('Unable to load the summary.')
     expect(screen.getByText('Period comparison unavailable.')).toBeVisible()
+    expect(screen.getByText('Driving data unavailable.')).toBeVisible()
     expect(screen.getByText('Billing provider data unavailable.')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Lifetime overall price' })).toHaveTextContent('0,60')
@@ -852,4 +865,118 @@ describe('AnalyticsPage', () => {
     expect(screen.getByText('0 charging sessions')).toBeInTheDocument()
   })
 
+  const measured = {
+    status: 'ready' as const, firstDate: new Date(2026, 10, 2), lastDate: new Date(2026, 10, 29),
+    distanceKm: 1000, centsPer100Km: 820, kwhPer100Km: 20.5, suspects: [], ambiguous: [],
+  }
+
+  it.each(['sidebar', 'bottom-dock'] as const)('leads with measured Driving and explains the inputs on %s', async mode => {
+    // Arrange
+    vi.mocked(useAnalyticsLayoutMode).mockReturnValue(mode)
+    const previous = { ...measured, centsPer100Km: 865, kwhPer100Km: 21.7 }
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected: measured, previous } })
+    const user = userEvent.setup()
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const driving = screen.getByRole('region', { name: 'Driving' })
+    // Assert
+    expect(driving.compareDocumentPosition(screen.getByRole('region', { name: 'Selected-period analytics' })))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(driving).toHaveTextContent('Driving cost incl. base fees')
+    expect(driving).toHaveTextContent('8,20 € / 100 km')
+    expect(driving).toHaveTextContent('20,5 kWh / 100 km')
+    expect(driving).toHaveTextContent('−0,45 €')
+    expect(driving).toHaveTextContent('−1,2 kWh')
+    expect(driving).toHaveTextContent('Based on 1.000 km from 2 Nov to 29 Nov')
+    const info = within(driving).getByRole('button', { name: 'Driving calculations' })
+    await user.click(info)
+    const surface = screen.getByRole(mode === 'sidebar' ? 'region' : 'dialog', { name: 'Driving calculations' })
+    expect(surface).toHaveTextContent(/every charge.*home.*free charging/i)
+    expect(surface).toHaveTextContent(/cannot detect missing charges/i)
+    await user.keyboard('{Escape}')
+    expect(info).toHaveFocus()
+  })
+
+  it.each([
+    ['readings', 'Add odometer and start SoC to at least two sessions'],
+    ['distance', 'Not enough distance yet'],
+    ['calibration', 'Add start and end SoC to more sessions'],
+    ['charges', 'Some sessions have no valid energy or cost'],
+    ['ambiguous', 'Check the odometer values of these sessions'],
+  ] as const)('explains unavailable %s in place of both metrics', (reason, message) => {
+    // Arrange
+    const selected = { status: 'unavailable' as const, reason, suspects: [], ambiguous: [] }
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected, previous: measured } })
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    const driving = screen.getByRole('region', { name: 'Driving' })
+    expect(driving).toHaveTextContent(message)
+    expect(driving).not.toHaveTextContent(/previous period|€|kWh/)
+  })
+
+  it('keeps only comparable changes, and consumption when the current fee fails', () => {
+    // Arrange
+    const partial = { ...measured, centsPer100Km: null, kwhPer100Km: 20.7 }
+    const query = vi.mocked(useMonthlySessionSpend)
+    query.mockReturnValue({ ...emptyMonthlyQuery, driving: { selected: partial, previous: measured } })
+    // Act
+    const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    const card = screen.getByRole('region', { name: 'Driving' })
+    expect(card).toHaveTextContent('Base fee unavailable')
+    expect(card).toHaveTextContent('20,7 kWh / 100 km')
+    expect(card).toHaveTextContent('+0,2 kWh')
+    expect(card).not.toHaveTextContent('€')
+    // Act: Only the previous cost is missing.
+    query.mockReturnValue({ ...emptyMonthlyQuery, driving: { selected: measured, previous: partial } })
+    rerender(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    expect(card).toHaveTextContent('8,20 € / 100 km')
+    expect(card).toHaveTextContent('−0,2 kWh')
+    expect(card).not.toHaveTextContent(/[−+]\d+,\d+ €/)
+    // Act: Neither comparison is supported.
+    query.mockReturnValue({ ...emptyMonthlyQuery, driving: { selected: measured,
+      previous: { status: 'unavailable', reason: 'distance', suspects: [], ambiguous: [] } } })
+    rerender(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    expect(card).not.toHaveTextContent(/previous period/i)
+  })
+
+  it('separates a definite typo from two readings with equally good repairs', () => {
+    // Arrange
+    const row = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
+      id, user_id: 'driver', session_timestamp: new Date(2026, 10, 4), odometer_km,
+      provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
+      session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
+      created_at: new Date(), updated_at: new Date(),
+    })
+    const selected = {
+      status: 'unavailable' as const, reason: 'ambiguous' as const,
+      suspects: [row('typo', 99999)], ambiguous: [row('first', 1000), row('second', 500)],
+    }
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected, previous: measured } })
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    const suspect = within(screen.getByRole('list', { name: '1 odometer value looks wrong' }))
+    expect(suspect.getAllByRole('button')).toHaveLength(1)
+    expect(suspect.getByRole('button', { name: /99.999 km/ })).toBeVisible()
+    const ambiguous = within(screen.getByRole('list', { name: 'Check the odometer values of these sessions' }))
+    expect(ambiguous.getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('rounds the change after subtraction, including a half-tenth and a half-cent', () => {
+    // Arrange: Individually displayed costs would differ by zero.
+    const selected = { ...measured, centsPer100Km: 702.5, kwhPer100Km: 20.15 }
+    const previous = { ...measured, centsPer100Km: 703, kwhPer100Km: 20.1 }
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected, previous } })
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    const card = screen.getByRole('region', { name: 'Driving' })
+    expect(card).toHaveTextContent('7,03 € / 100 km')
+    expect(card).toHaveTextContent('−0,01 €')
+    expect(card).toHaveTextContent('+0,1 kWh')
+  })
 })

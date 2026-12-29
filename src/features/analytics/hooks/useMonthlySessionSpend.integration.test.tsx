@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db, type ChargingPlan, type ChargingSession } from '../../../infra/db'
+import { saveSession } from '../../charging-sessions'
 import { createAnalyticsPeriod, createPreviousAnalyticsPeriod } from '../model/analyticsPeriods'
 import { useMonthlySessionSpend } from './useMonthlySessionSpend'
 
@@ -337,4 +338,33 @@ describe('selected-period summary local reactivity', () => {
     expect(await db.sync_outbox.count()).toBe(1)
   })
 
+  it('updates both driving periods from local snapshots while an offline save is still queued', async () => {
+    // Arrange: An equal-length June comparison starts on 2 May. Keep other owners and deleted sessions out.
+    const period = createAnalyticsPeriod({ kind: 'month', month: { year: 2026, month: 5 } }, new Date(2026, 6, 1))
+    const row = (month: number, day: number, km: number, soc: number, kwh: number) =>
+      createSession(String(km), 'analytics-owner', new Date(2026, month, day, 12), kwh * 40, {
+        odometer_km: km, start_soc_percentage: soc, kwh_billed: kwh, ad_hoc_pricing: { pricePerKwh: 40 },
+      })
+    await db.sessions.bulkPut([
+      ...[1, 2, 3, 4, 5].map(day => createSession('sample-' + day, 'analytics-owner', new Date(2026, 2, day), 1200,
+        { start_soc_percentage: 20, end_soc_percentage: 60, kwh_billed: 30 })),
+      row(4, 1, 0, 60, 300), row(4, 2, 500, 40, 190), row(4, 30, 1500, 60, 30),
+      row(5, 2, 1600, 60, 190), { ...row(5, 3, 1800, 40, 50), user_id: 'someone-else' },
+      { ...row(5, 4, 2000, 20, 50), deleted_at: new Date() },
+    ])
+    const { result } = renderHook(() => useMonthlySessionSpend(period, createPreviousAnalyticsPeriod(period)))
+    await waitFor(() => expect(result.current.isProviderBreakdownLoading).toBe(false))
+    expect(result.current.driving?.selected).toMatchObject({ status: 'unavailable', reason: 'readings' })
+
+    // Act: No sync runtime is running.
+    await act(() => saveSession({ mode: 'new', session: row(5, 20, 2600, 40, 50) }))
+
+    // Assert: Charging still includes the final receipt. Driving stops just before it.
+    await waitFor(() => expect(result.current.driving?.selected).toMatchObject({
+      status: 'ready', centsPer100Km: 820, kwhPer100Km: 20.5,
+    }))
+    expect(result.current.driving?.previous).toMatchObject({ status: 'ready', centsPer100Km: 700, kwhPer100Km: 17.5 })
+    expect(result.current.result.totalSessionSpendCents).toBe(9600)
+    expect(await db.sync_outbox.count()).toBe(1)
+  })
 })
