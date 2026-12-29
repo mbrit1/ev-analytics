@@ -1,5 +1,5 @@
 /*
- * Pure: remote tables, selected columns, provider decoding and upload payloads.
+ * Pure: remote tables, selected columns, catalog decoding and upload payloads.
  * Callers handle queries, ownership policy and error reporting.
  * See ADR 015.
  */
@@ -11,7 +11,7 @@ import type {
   SyncOutbox,
 } from '../../../infra/db';
 import { getProviderNameValidationError } from '../../../shared/lib/providerName';
-import { toRemoteAffiliation } from './affiliationWire';
+import { fromRemoteAffiliation, toRemoteAffiliation } from './affiliationWire';
 
 /** Remote table of each locally queued table. */
 export const REMOTE_TABLES = {
@@ -126,7 +126,7 @@ export function asDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** Require a parseable date during tariff and session hydration. */
+/** Require a parseable date during session hydration. */
 export function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
   const parsed = asDate(value);
   if (!parsed) throw new Error(`Invalid ${recordName} ${fieldName}`);
@@ -149,10 +149,11 @@ type RemoteField = (typeof REMOTE_COLUMNS)[RemoteTable][number];
 type Malformed = {
   status: 'malformed';
   entity: RemoteTable;
-  category: 'invalid-batch' | 'duplicate-id' | 'invalid-row' | 'invalid-id' | 'invalid-name' | 'invalid-date';
+  category: 'invalid-batch' | 'duplicate-id' | 'invalid-row' | 'invalid-id' | 'invalid-name' | 'invalid-date' | 'invalid-number' | 'invalid-snapshot';
   field?: RemoteField;
 };
-type Decoded<T> = { status: 'decoded'; value: T } | Malformed;
+/** Result of validating a remote row or batch. */
+export type Decoded<T> = { status: 'decoded'; value: T } | Malformed;
 
 function malformed(entity: RemoteTable, category: Malformed['category'], field?: RemoteField): Malformed {
   return { status: 'malformed', entity, category, field };
@@ -160,6 +161,20 @@ function malformed(entity: RemoteTable, category: Malformed['category'], field?:
 
 function isIdentifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value;
+}
+
+// Audit columns are shared by every catalog record; a missing deletion marker stays undefined.
+function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
+  const createdAt = decodeDate(row.created_at);
+  const updatedAt = decodeDate(row.updated_at);
+  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
+  if (!createdAt) return malformed(entity, 'invalid-date', 'created_at');
+  if (!updatedAt) return malformed(entity, 'invalid-date', 'updated_at');
+  if (deletedAt === null) return malformed(entity, 'invalid-date', 'deleted_at');
+  return {
+    status: 'decoded' as const,
+    value: { created_at: createdAt, updated_at: updatedAt, deleted_at: deletedAt },
+  };
 }
 
 /** Decode selected provider fields without carrying extra columns into Dexie. */
@@ -171,21 +186,15 @@ export function decodeProvider(value: unknown): Decoded<Provider> {
   if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
     return malformed('providers', 'invalid-name', 'name');
   }
-  const createdAt = decodeDate(row.created_at);
-  const updatedAt = decodeDate(row.updated_at);
-  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
-  if (!createdAt) return malformed('providers', 'invalid-date', 'created_at');
-  if (!updatedAt) return malformed('providers', 'invalid-date', 'updated_at');
-  if (deletedAt === null) return malformed('providers', 'invalid-date', 'deleted_at');
+  const audit = decodeAuditDates('providers', row);
+  if (audit.status === 'malformed') return audit;
   return {
     status: 'decoded',
     value: {
       id: row.id,
       user_id: row.user_id,
       name: row.name,
-      created_at: createdAt,
-      updated_at: updatedAt,
-      deleted_at: deletedAt,
+      ...audit.value,
     },
   };
 }
@@ -220,6 +229,90 @@ function decodeBatch<T>(
 /** Keep original selected fields alongside each row for recovery review. */
 export function decodeProviders(data: unknown, includeOwner: (owner: string) => boolean = () => true) {
   return decodeBatch('providers', data, decodeProvider, includeOwner);
+}
+
+function decodeTariffFields(entity: 'charging_plans' | 'provider_plan_selections', row: Record<string, unknown>) {
+  if (!isIdentifier(row.id)) return malformed(entity, 'invalid-id', 'id');
+  if (!isIdentifier(row.user_id)) return malformed(entity, 'invalid-id', 'user_id');
+  if (!isIdentifier(row.provider_id)) return malformed(entity, 'invalid-id', 'provider_id');
+  const validFrom = decodeDate(row.valid_from);
+  const validTo = row.valid_to == null ? null : decodeDate(row.valid_to);
+  if (!validFrom) return malformed(entity, 'invalid-date', 'valid_from');
+  if (row.valid_to != null && !validTo) return malformed(entity, 'invalid-date', 'valid_to');
+  const audit = decodeAuditDates(entity, row);
+  if (audit.status === 'malformed') return audit;
+  return {
+    status: 'decoded' as const,
+    value: {
+      id: row.id, user_id: row.user_id, provider_id: row.provider_id,
+      valid_from: validFrom, valid_to: validTo,
+      ...audit.value,
+    },
+  };
+}
+
+function decodeChargingPlan(row: Record<string, unknown>): Decoded<ChargingPlan> {
+  const common = decodeTariffFields('charging_plans', row);
+  if (common.status === 'malformed') return common;
+  // The tariff name is optional in the form, so an empty one is a valid row.
+  if (typeof row.name !== 'string') return malformed('charging_plans', 'invalid-name', 'name');
+  if (typeof row.monthly_base_fee !== 'number' || !Number.isFinite(row.monthly_base_fee)) {
+    return malformed('charging_plans', 'invalid-number', 'monthly_base_fee');
+  }
+  if (typeof row.session_fee !== 'number' || !Number.isFinite(row.session_fee)) {
+    return malformed('charging_plans', 'invalid-number', 'session_fee');
+  }
+  // Historical optional fields retain their original values apart from top-level nulls.
+  const optional = row as Partial<ChargingPlan>;
+  return {
+    status: 'decoded',
+    value: {
+      ...common.value,
+      name: row.name,
+      monthly_base_fee: row.monthly_base_fee,
+      session_fee: row.session_fee,
+      ac_price_per_kwh: optional.ac_price_per_kwh ?? undefined,
+      dc_price_per_kwh: optional.dc_price_per_kwh ?? undefined,
+      roaming_ac_price_per_kwh: optional.roaming_ac_price_per_kwh ?? undefined,
+      roaming_dc_price_per_kwh: optional.roaming_dc_price_per_kwh ?? undefined,
+      notes: optional.notes ?? undefined,
+      affiliation: fromRemoteAffiliation(optional.affiliation ?? undefined),
+    },
+  };
+}
+
+/** Decode the complete tariff response before applying any owned versions. */
+export function decodeChargingPlans(data: unknown, includeOwner: (owner: string) => boolean = () => true) {
+  return decodeBatch('charging_plans', data, decodeChargingPlan, includeOwner);
+}
+
+function isTariffPriceSnapshot(value: unknown): value is ProviderPlanSelection['price_snapshot'] {
+  if (!value || typeof value !== 'object') return false;
+  const snapshot = value as Record<string, unknown>;
+  return typeof snapshot.label === 'string'
+    && Number.isFinite(snapshot.kWhPrice)
+    && (snapshot.sessionFee === undefined || typeof snapshot.sessionFee === 'number')
+    && (snapshot.blockingFee === undefined || typeof snapshot.blockingFee === 'number');
+}
+
+function decodeProviderPlanSelection(row: Record<string, unknown>): Decoded<ProviderPlanSelection> {
+  const common = decodeTariffFields('provider_plan_selections', row);
+  if (common.status === 'malformed') return common;
+  if (!isIdentifier(row.tariff_plan_id)) {
+    return malformed('provider_plan_selections', 'invalid-id', 'tariff_plan_id');
+  }
+  if (!isTariffPriceSnapshot(row.price_snapshot)) {
+    return malformed('provider_plan_selections', 'invalid-snapshot', 'price_snapshot');
+  }
+  return {
+    status: 'decoded',
+    value: { ...common.value, tariff_plan_id: row.tariff_plan_id, price_snapshot: row.price_snapshot },
+  };
+}
+
+/** Recovery requires all selections, including their original review fields. */
+export function decodeProviderPlanSelections(data: unknown) {
+  return decodeBatch('provider_plan_selections', data, decodeProviderPlanSelection, () => true);
 }
 
 type RemoteProviderPayload = Pick<

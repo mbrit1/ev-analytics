@@ -16,17 +16,19 @@ import {
   isTypedTerminalProviderNameConflict,
   PROVIDER_NAME_CONFLICT_ERROR_MESSAGE,
 } from '../model/syncFailure';
-import { fromRemoteAffiliation } from '../model/affiliationWire';
 import {
   encodeChargingPlan,
   encodeChargingSession,
   encodeProvider,
   encodeProviderPlanSelection,
   decodeProviders,
+  decodeChargingPlans,
+  type Decoded,
   parseRemoteDate,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { reportMalformedRows } from './reportMalformedRows';
 import { settleRemoteQuery } from './remoteQuery';
 
 const BASE_RETRY_DELAY_MS = 60_000;
@@ -341,17 +343,6 @@ function canSupersedeOwnChargingPlanInsert(
     && isEarlierOutboxItem(summary.latestItem, item);
 }
 
-interface RemoteChargingPlan extends Omit<
-  ChargingPlan,
-  'valid_from' | 'valid_to' | 'created_at' | 'updated_at' | 'deleted_at'
-> {
-  valid_from: Date | string;
-  valid_to?: Date | string | null;
-  created_at: Date | string;
-  updated_at: Date | string;
-  deleted_at?: Date | string | null;
-  valid_period?: unknown;
-}
 interface RemoteChargingSession extends Record<string, unknown> {
   session_timestamp: Date | string;
   provider_id: string | null;
@@ -490,24 +481,6 @@ async function applySyncResult(
   return snapshot.tableName === 'sessions'
     ? writeWithOutbox('sessions', options.signal, apply)
     : db.transaction('rw', db.sync_outbox, apply);
-}
-
-function normalizeRemoteChargingPlan(plan: RemoteChargingPlan): ChargingPlan {
-  const localPlan = { ...plan };
-  delete localPlan.valid_period;
-  return {
-    ...localPlan,
-    affiliation: fromRemoteAffiliation(plan.affiliation),
-    valid_from: parseRemoteDate(plan.valid_from, 'valid_from', 'charging plan'),
-    valid_to: plan.valid_to == null
-      ? null
-      : parseRemoteDate(plan.valid_to, 'valid_to', 'charging plan'),
-    created_at: parseRemoteDate(plan.created_at, 'created_at', 'charging plan'),
-    updated_at: parseRemoteDate(plan.updated_at, 'updated_at', 'charging plan'),
-    deleted_at: plan.deleted_at == null
-      ? undefined
-      : parseRemoteDate(plan.deleted_at, 'deleted_at', 'charging plan'),
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -689,26 +662,30 @@ async function applyRemoteCatalogRows<
   return { status: applied ? 'ready' : 'aborted' };
 }
 
-async function refreshProviders(options: InitialSyncOptions): Promise<InitialSyncResult['providers']> {
+async function refreshCatalog<T extends Provider | ChargingPlan>(
+  tableName: 'providers' | 'charging_plans',
+  table: Table<T, string>,
+  decode: (data: unknown, includeOwner: (owner: string) => boolean) => Decoded<Array<{ row: T }>>,
+  options: InitialSyncOptions,
+): Promise<InitialSyncResult['providers']> {
   const response = await settleRemoteQuery(
-    supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers));
+    supabase.from(REMOTE_TABLES[tableName]).select(REMOTE_SELECTS[tableName]));
   if (options.signal?.aborted) return { status: 'aborted' };
   if (response.failed) {
-    console.error({ entity: 'providers', category: 'network' });
+    console.error({ entity: tableName, category: 'network' });
     return { status: 'failed', failureKind: 'network' };
   }
 
-  const providers = decodeProviders(response.data, owner => owner === options.userId);
-  if (providers.status === 'malformed') {
-    const { entity, field, category } = providers;
-    console.error({ entity, field, category });
+  const batch = decode(response.data, owner => owner === options.userId);
+  if (batch.status === 'malformed') {
+    reportMalformedRows(batch);
     return { status: 'failed', failureKind: 'invalid_data' };
   }
   try {
     return await applyRemoteCatalogRows(
-      'providers', db.providers, providers.value.map(({ row }) => row), options);
+      tableName, table, batch.value.map(({ row }) => row), options);
   } catch {
-    console.error({ entity: 'providers', category: 'write' });
+    console.error({ entity: tableName, category: 'write' });
     return { status: 'failed', failureKind: 'invalid_data' };
   }
 }
@@ -1151,6 +1128,41 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
   }
 }
 
+async function refreshSessions(options: InitialSyncOptions): Promise<InitialSyncResult['sessions']> {
+  const { data, error } = await supabase
+    .from(REMOTE_TABLES.sessions)
+    .select(REMOTE_SELECTS.sessions) as {
+      data: unknown;
+      error: { message: string } | null;
+    };
+
+  if (options.signal?.aborted) return { status: 'aborted' };
+
+  if (error) {
+    console.error('Error pulling data for sessions:', error.message);
+    return { status: 'failed', failureKind: 'network' };
+  }
+
+  try {
+    return await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Error hydrating data for sessions:', message);
+    return { status: 'failed', failureKind: 'invalid_data' };
+  }
+}
+
+// Every hydrated table names its own refresh, so a new one cannot be stored as
+// another. Entries run in this order.
+const TABLE_REFRESHES: Record<
+  InitialSyncTable,
+  (options: InitialSyncOptions) => Promise<InitialSyncResult[InitialSyncTable]>
+> = {
+  providers: options => refreshCatalog('providers', db.providers, decodeProviders, options),
+  charging_plans: options => refreshCatalog('charging_plans', db.charging_plans, decodeChargingPlans, options),
+  sessions: refreshSessions,
+};
+
 /**
  * Performs an initial pull of all user data from Supabase to Dexie.
  *
@@ -1159,62 +1171,16 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
  * Typically called on app startup or after login.
  */
 export async function initialSync(options: InitialSyncOptions): Promise<InitialSyncResult> {
-  const tables = ['providers', 'charging_plans', 'sessions'] as const;
   const result: InitialSyncResult = {
     providers: { status: 'aborted' },
     charging_plans: { status: 'aborted' },
     sessions: { status: 'aborted' },
   };
 
-  for (const tableName of tables) {
-    if (options.signal?.aborted) {
-      return result;
-    }
-
-    const table = db[tableName];
-    if (typeof table === 'object' && 'bulkPut' in table) {
-      if (tableName === 'providers') {
-        result.providers = await refreshProviders(options);
-        continue;
-      }
-      const { data, error } = await supabase
-        .from(REMOTE_TABLES[tableName])
-        .select(REMOTE_SELECTS[tableName]) as {
-          data: unknown;
-          error: { message: string } | null;
-        };
-
-      if (options.signal?.aborted) {
-        return result;
-      }
-
-      if (error) {
-        // Continue with the remaining tables so one failed pull does not block
-        // all locally cached data from refreshing.
-        console.error(`Error pulling data for ${tableName}:`, error.message);
-        result[tableName] = { status: 'failed', failureKind: 'network' };
-        continue;
-      }
-
-      try {
-        if (tableName === 'sessions') {
-          result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
-          continue;
-        }
-        if (tableName === 'charging_plans') {
-          const plans = ((data ?? []) as RemoteChargingPlan[])
-            .filter(row => row.user_id === options.userId).map(normalizeRemoteChargingPlan);
-          result.charging_plans = await applyRemoteCatalogRows('charging_plans', db.charging_plans, plans, options);
-          continue;
-        }
-      } catch (err) {
-        // A malformed or unwritable table response must not block the other
-        // independently hydrated domain tables.
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`Error hydrating data for ${tableName}:`, message);
-        result[tableName] = { status: 'failed', failureKind: 'invalid_data' };
-      }
-    }
+  // A failed table reports its own outcome, so the remaining ones still refresh.
+  for (const tableName of Object.keys(TABLE_REFRESHES) as InitialSyncTable[]) {
+    if (options.signal?.aborted) break;
+    result[tableName] = await TABLE_REFRESHES[tableName](options);
   }
 
   return result;

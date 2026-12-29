@@ -27,18 +27,18 @@ import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
-  selectReviewRows,
   type ReviewedRows,
   toRemotePlanModeSessions,
-  toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
-import { fromRemoteAffiliation } from '../model/affiliationWire';
 import {
-  asDate,
   decodeProviders,
+  decodeChargingPlans,
+  decodeProviderPlanSelections,
+  type Decoded,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { reportMalformedRows } from './reportMalformedRows';
 import { settleRemoteQuery } from './remoteQuery';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
@@ -467,12 +467,26 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
 
   const providers = decodeProviders(response.data);
   if (providers.status === 'malformed') {
-    const { entity, field, category } = providers;
-    console.error({ entity, field, category });
+    reportMalformedRows(providers);
     return blocked();
   }
   if (providers.value.some(({ row }) => row.user_id !== userId)) return blocked();
   return { status: 'ready', rows: providers.value };
+}
+
+function reviewedTariffs<T extends ChargingPlan | ProviderPlanSelection>(
+  batch: Decoded<Array<{ row: T; fields: Record<string, unknown> }>>,
+  userId: string,
+): ReviewedRows<T> | null {
+  if (batch.status === 'malformed') {
+    reportMalformedRows(batch);
+    return null;
+  }
+  if (batch.value.some(({ row }) => row.user_id !== userId)) return null;
+  return {
+    decodedRows: batch.value.map(({ row }) => row),
+    reviewRows: batch.value.map(({ row, fields }) => ({ ...fields, id: row.id })),
+  };
 }
 
 async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<RemoteAffectedRows<ChargingPlan>> {
@@ -484,8 +498,9 @@ async function getRemoteCanonicalPlans(userId: string, providerId: string): Prom
   if (authFailure) return authFailure;
   if (result.failed) return { status: 'retryable-error' };
 
-  const plans = toRemoteChargingPlans(result.data, userId, providerId);
-  return plans ? { status: 'ready', ...plans } : { status: 'blocked' };
+  const plans = reviewedTariffs(decodeChargingPlans(result.data), userId);
+  if (!plans || plans.decodedRows.some(plan => plan.provider_id !== providerId)) return { status: 'blocked' };
+  return { status: 'ready', ...plans };
 }
 
 async function getRemoteAffectedSelections(
@@ -509,7 +524,7 @@ async function getRemoteAffectedSelections(
     return { status: 'retryable-error' };
   }
 
-  const remoteSelections = toRemoteProviderPlanSelections(result.data, userId);
+  const remoteSelections = reviewedTariffs(decodeProviderPlanSelections(result.data), userId);
   if (!remoteSelections || !areCompatibleRemoteSelections(
     selections,
     remoteSelections.decodedRows,
@@ -832,43 +847,6 @@ function findCanonicalProvider(
 
 function normalizedProviderName(name: string): string {
   return normalizeProviderName(name).toLocaleLowerCase();
-}
-
-function toRemoteChargingPlans(data: unknown, userId: string, providerId: string): ReviewedRows<ChargingPlan> | null {
-  const reviewRows = selectReviewRows('charging_plans', data);
-  if (!reviewRows) return null;
-  const plans: ChargingPlan[] = [];
-  for (const raw of reviewRows) {
-    if (raw.user_id !== userId || raw.provider_id !== providerId
-      || typeof raw.name !== 'string'
-      || typeof raw.monthly_base_fee !== 'number' || typeof raw.session_fee !== 'number') {
-      return null;
-    }
-    const validFrom = asDate(raw.valid_from);
-    const createdAt = asDate(raw.created_at);
-    const updatedAt = asDate(raw.updated_at);
-    const validTo = raw.valid_to == null ? raw.valid_to : asDate(raw.valid_to);
-    const deletedAt = raw.deleted_at == null ? raw.deleted_at : asDate(raw.deleted_at);
-    if (!validFrom || !createdAt || !updatedAt || (raw.valid_to != null && !validTo) || (raw.deleted_at != null && !deletedAt)) {
-      return null;
-    }
-    plans.push({
-      ...raw,
-      id: raw.id,
-      user_id: userId,
-      provider_id: providerId,
-      name: raw.name,
-      affiliation: fromRemoteAffiliation(raw.affiliation),
-      valid_from: validFrom,
-      valid_to: validTo as Date | null | undefined,
-      monthly_base_fee: raw.monthly_base_fee,
-      session_fee: raw.session_fee,
-      created_at: createdAt,
-      updated_at: updatedAt,
-      deleted_at: deletedAt as Date | undefined,
-    } as ChargingPlan);
-  }
-  return { decodedRows: plans, reviewRows };
 }
 
 function isProvider(value: unknown): value is Provider {

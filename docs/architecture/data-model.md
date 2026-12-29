@@ -63,15 +63,18 @@ records have their own lists and mappings in the same files.
 | Local type, plus a new Dexie version for an index or backfill | [`db.ts`](../../src/infra/db/db.ts) |
 | Column, constraint and default | [`schema.sql`](../../supabase/schema.sql) |
 | Input, validation and edits | [`SessionForm`](../../src/features/charging-sessions/components/SessionForm.tsx) and [`sessionService`](../../src/features/charging-sessions/services/sessionService.ts). New and repriced receipts are built field by field. |
-| Remote table name, selected columns, provider decoding and upload payload | [`remoteRowMapping`](../../src/features/offline-sync/model/remoteRowMapping.ts) |
-| Tariff and session download validation | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
+| Remote table name, selected columns, provider and tariff decoding and upload payload | [`remoteRowMapping`](../../src/features/offline-sync/model/remoteRowMapping.ts) |
+| Session download validation | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
 | Recovery validation of related records and comparison with local rows | [`providerConflictRecoveryService`](../../src/features/offline-sync/services/providerConflictRecoveryService.ts) and [`providerConflictRecoveryRemoteRows`](../../src/features/offline-sync/services/providerConflictRecoveryRemoteRows.ts) |
 | Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
 
-Download and recovery read providers through the same decoder. It checks
-identifiers and names, keeps only provider fields and converts Date objects and
+Download and recovery share decoders for providers and tariff versions.
+Recovery also decodes tariff selections. The decoders check identifiers,
+names, required fees and selection snapshots, discard extra columns and convert Date objects and
 valid ISO date strings (starting `YYYY-MM-DD`) to Dates. A missing or null deletion marker becomes
-`undefined`, so a later upload omits it. Recovery separately keeps the original
+`undefined`, so a later upload omits it. A missing or null tariff end date becomes
+`null`. Cleared optional prices, notes and affiliation become `undefined`.
+Zero prices and nested snapshot values survive. Recovery separately keeps the original
 selected values for [stale review checks](offline-sync.md#provider-conflict-recovery).
 
 An upsert leaves an omitted column unchanged, so a value the driver can clear

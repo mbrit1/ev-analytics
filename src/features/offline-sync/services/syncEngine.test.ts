@@ -2803,6 +2803,36 @@ describe('syncEngine', () => {
     expect(outboxItems[0].last_error).toContain('Validation failed for charging_plans:')
   })
 
+  it.each([
+    ['null', null, 'invalid-batch', undefined],
+    ['non-array', {}, 'invalid-batch', undefined],
+    ['missing owner', [{}], 'invalid-id', 'user_id'],
+    ['duplicate', [buildChargingPlan(), buildChargingPlan()], 'duplicate-id', 'id'],
+    ['invalid fee', [buildChargingPlan(), buildChargingPlan({ id: 'other', session_fee: Infinity })], 'invalid-number', 'session_fee'],
+    ['invalid reference', [buildChargingPlan({ provider_id: ' padded' })], 'invalid-id', 'provider_id'],
+    ['non-string name', [{ ...buildChargingPlan(), name: 7 }], 'invalid-name', 'name'],
+  ] as const)('isolates a tariff batch with %s', async (_label, data, category, field) => {
+    // Arrange
+    vi.mocked(supabase.from).mockImplementation((table: string) => ({
+      select: async () => ({ data: table === 'providers' ? [buildProvider()] : table === 'charging_plans' ? data : [buildChargingSession()], error: null }),
+    }) as unknown as ReturnType<typeof supabase.from>)
+
+    // Act
+    const result = await initialSync()
+
+    // Assert
+    expect(result).toEqual({
+      providers: { status: 'ready' },
+      charging_plans: { status: 'failed', failureKind: 'invalid_data' },
+      sessions: { status: 'ready' },
+    })
+    expect(await db.charging_plans.count()).toBe(0)
+    expect(await db.sessions.count()).toBe(1)
+    expect(await db.providers.count()).toBe(1)
+    expect(supabase.from).not.toHaveBeenCalledWith('provider_plan_selections')
+    expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'charging_plans', category, field })
+  })
+
   describe('provider refresh', () => {
     function serveProviders(rows: unknown) {
       const download = vi.fn(async () => ({ data: await rows, error: null }))

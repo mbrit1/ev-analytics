@@ -12,8 +12,8 @@ export interface ReviewedRows<T> {
 }
 
 /** Keep the same rows for decoding and stale-review checks. */
-export function selectReviewRows(
-  table: 'charging_plans' | 'provider_plan_selections' | 'sessions',
+function selectReviewRows(
+  table: 'sessions',
   data: unknown,
 ): RemoteReviewRow[] | null {
   if (!Array.isArray(data)) return null;
@@ -25,41 +25,6 @@ export function selectReviewRows(
     rows.push({ ...fields, id: fields.id });
   }
   return rows;
-}
-
-export function toRemoteProviderPlanSelections(data: unknown, userId: string): ReviewedRows<ProviderPlanSelection> | null {
-  const reviewRows = selectReviewRows('provider_plan_selections', data);
-  if (!reviewRows) return null;
-  const selections: ProviderPlanSelection[] = [];
-  for (const raw of reviewRows) {
-    if (raw.user_id !== userId
-      || typeof raw.provider_id !== 'string' || typeof raw.tariff_plan_id !== 'string'
-      || !isTariffPriceSnapshot(raw.price_snapshot)) {
-      return null;
-    }
-    const validFrom = asDate(raw.valid_from);
-    const createdAt = asDate(raw.created_at);
-    const updatedAt = asDate(raw.updated_at);
-    const validTo = raw.valid_to == null ? raw.valid_to : asDate(raw.valid_to);
-    const deletedAt = raw.deleted_at == null ? raw.deleted_at : asDate(raw.deleted_at);
-    if (!validFrom || !createdAt || !updatedAt
-      || (raw.valid_to != null && !validTo) || (raw.deleted_at != null && !deletedAt)) {
-      return null;
-    }
-    selections.push({
-      id: raw.id,
-      user_id: userId,
-      provider_id: raw.provider_id,
-      tariff_plan_id: raw.tariff_plan_id,
-      valid_from: validFrom,
-      valid_to: validTo as Date | null | undefined,
-      price_snapshot: raw.price_snapshot,
-      created_at: createdAt,
-      updated_at: updatedAt,
-      deleted_at: deletedAt as Date | undefined,
-    });
-  }
-  return { decodedRows: selections, reviewRows };
 }
 
 export function areCompatibleRemoteSelections(
@@ -215,13 +180,4 @@ function toCanonicalRemoteSessionShape(
     updated_at: session.updated_at,
     deleted_at: session.deleted_at ?? null,
   };
-}
-
-function isTariffPriceSnapshot(value: unknown): value is ProviderPlanSelection['price_snapshot'] {
-  if (!value || typeof value !== 'object') return false;
-  const snapshot = value as Record<string, unknown>;
-  return typeof snapshot.label === 'string'
-    && typeof snapshot.kWhPrice === 'number'
-    && (snapshot.sessionFee === undefined || typeof snapshot.sessionFee === 'number')
-    && (snapshot.blockingFee === undefined || typeof snapshot.blockingFee === 'number');
 }
