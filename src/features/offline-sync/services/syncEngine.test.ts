@@ -2804,7 +2804,7 @@ describe('syncEngine', () => {
   })
 
   describe('provider refresh', () => {
-    function serveProviders(rows: Provider[] | Promise<Provider[]>) {
+    function serveProviders(rows: unknown) {
       const download = vi.fn(async () => ({ data: await rows, error: null }))
       vi.mocked(supabase.from).mockImplementation((table: string) => ({
         select: table === 'providers' ? download : async () => ({ data: [], error: null }),
@@ -2812,6 +2812,81 @@ describe('syncEngine', () => {
       }) as unknown as ReturnType<typeof supabase.from>)
       return download
     }
+
+    it.each([
+      ['null', null, 'invalid-batch', undefined],
+      ['object', {}, 'invalid-batch', undefined],
+      ['missing owner', [{}], 'invalid-id', 'user_id'],
+      ['invalid owner', [{ user_id: ' other' }], 'invalid-id', 'user_id'],
+      ['identical duplicate', [buildProvider(), buildProvider()], 'duplicate-id', 'id'],
+      ['foreign duplicate', [buildProvider(), buildProvider({ user_id: 'other' })], 'duplicate-id', 'id'],
+      ['invalid date', [buildProvider(), { ...buildProvider({ id: 'hidden' }), updated_at: 'private' }], 'invalid-date', 'updated_at'],
+    ] as const)('rejects a provider batch with %s and refreshes the other tables', async (_label, data, category, field) => {
+      // Arrange
+      const plan = buildChargingPlan()
+      const session = buildChargingSession()
+      vi.mocked(supabase.from).mockImplementation((table: string) => ({
+        select: async () => ({ data: table === 'providers' ? data : table === 'charging_plans' ? [plan] : [session], error: null }),
+      }) as unknown as ReturnType<typeof supabase.from>)
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result).toEqual({
+        providers: { status: 'failed', failureKind: 'invalid_data' },
+        charging_plans: { status: 'ready' },
+        sessions: { status: 'ready' },
+      })
+      expect(await db.providers.count()).toBe(0)
+      expect(await db.charging_plans.get(plan.id)).toBeDefined()
+      expect(await db.sessions.get(session.id)).toBeDefined()
+      expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'providers', category, field })
+    })
+
+    it('reports a local write failure without exposing database details', async () => {
+      // Arrange
+      serveProviders([buildProvider()])
+      function failWrite() { throw new Error('private database details') }
+      db.providers.hook('creating', failWrite)
+      onTestFinished(() => db.providers.hook('creating').unsubscribe(failWrite))
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.providers).toEqual({ status: 'failed', failureKind: 'invalid_data' })
+      expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'providers', category: 'write' })
+    })
+
+    it('isolates a rejected provider request without logging its contents', async () => {
+      // Arrange
+      serveProviders([]).mockRejectedValueOnce(new Error('private request details'))
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result).toEqual({
+        providers: { status: 'failed', failureKind: 'network' },
+        charging_plans: { status: 'ready' },
+        sessions: { status: 'ready' },
+      })
+      expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'providers', category: 'network' })
+    })
+
+    it('skips foreign provider details and stores only selected domain fields', async () => {
+      // Arrange
+      const provider = buildProvider()
+      serveProviders([{ user_id: 'other' }, { ...provider, deleted_at: null, extra: 'discard' }])
+
+      // Act
+      const result = await initialSync()
+
+      // Assert
+      expect(result.providers.status).toBe('ready')
+      expect(await db.providers.toArray()).toStrictEqual([{ ...provider, deleted_at: undefined }])
+    })
 
     it('protects a provider saved with its tariff during a download, even in backoff', async () => {
       // Arrange: Hold the response until the offline save has committed.
@@ -3590,7 +3665,7 @@ describe('syncEngine', () => {
     expect(await db.providers.count()).toBe(0)
     expect(await db.charging_plans.toArray()).toEqual(remoteChargingPlans)
     expect(await db.sessions.toArray()).toEqual(remoteSessions)
-    expect(consoleErrorSpy).toHaveBeenCalledWith('Error pulling data for providers:', 'Provider pull failed')
+    expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'providers', category: 'network' })
     expect(result).toEqual({
       providers: { status: 'failed', failureKind: 'network' },
       charging_plans: { status: 'ready' },

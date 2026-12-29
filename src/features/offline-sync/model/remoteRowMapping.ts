@@ -10,6 +10,7 @@ import type {
   ProviderPlanSelection,
   SyncOutbox,
 } from '../../../infra/db';
+import { getProviderNameValidationError } from '../../charging-plans';
 import { toRemoteAffiliation } from './affiliationWire';
 
 /** Remote table of each locally queued table. */
@@ -150,18 +151,6 @@ export function parseRemoteDate(value: unknown, fieldName: string, recordName = 
   return parsed;
 }
 
-/** Normalize provider timestamps during hydration. */
-export function normalizeRemoteProvider(provider: RemoteProvider): Provider {
-  return {
-    ...provider,
-    created_at: parseRemoteDate(provider.created_at, 'created_at', 'provider'),
-    updated_at: parseRemoteDate(provider.updated_at, 'updated_at', 'provider'),
-    deleted_at: provider.deleted_at == null
-      ? undefined
-      : parseRemoteDate(provider.deleted_at, 'deleted_at', 'provider'),
-  } as Provider;
-}
-
 /** Check the provider shape during recovery. */
 export function isRemoteProvider(value: unknown): value is RemoteProvider {
   if (!value || typeof value !== 'object') return false;
@@ -172,6 +161,84 @@ export function isRemoteProvider(value: unknown): value is RemoteProvider {
     && asDate(provider.created_at) !== null
     && asDate(provider.updated_at) !== null
     && (provider.deleted_at === undefined || provider.deleted_at === null || asDate(provider.deleted_at) !== null);
+}
+
+type RemoteTable = keyof typeof REMOTE_COLUMNS;
+type RemoteField = (typeof REMOTE_COLUMNS)[RemoteTable][number];
+type Malformed = {
+  status: 'malformed';
+  entity: RemoteTable;
+  category: 'invalid-batch' | 'duplicate-id' | 'invalid-row' | 'invalid-id' | 'invalid-name' | 'invalid-date';
+  field?: RemoteField;
+};
+type Decoded<T> = { status: 'decoded'; value: T } | Malformed;
+
+function malformed(entity: RemoteTable, category: Malformed['category'], field?: RemoteField): Malformed {
+  return { status: 'malformed', entity, category, field };
+}
+
+function isIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value;
+}
+
+/** Decode selected provider fields without carrying extra columns into Dexie. */
+export function decodeProvider(value: unknown): Decoded<Provider> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return malformed('providers', 'invalid-row');
+  const row = value as Record<string, unknown>;
+  if (!isIdentifier(row.user_id)) return malformed('providers', 'invalid-id', 'user_id');
+  if (!isIdentifier(row.id)) return malformed('providers', 'invalid-id', 'id');
+  if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
+    return malformed('providers', 'invalid-name', 'name');
+  }
+  const createdAt = asDate(row.created_at);
+  const updatedAt = asDate(row.updated_at);
+  const deletedAt = row.deleted_at == null ? undefined : asDate(row.deleted_at);
+  if (!createdAt) return malformed('providers', 'invalid-date', 'created_at');
+  if (!updatedAt) return malformed('providers', 'invalid-date', 'updated_at');
+  if (deletedAt === null) return malformed('providers', 'invalid-date', 'deleted_at');
+  return {
+    status: 'decoded',
+    value: {
+      id: row.id,
+      user_id: row.user_id,
+      name: row.name,
+      created_at: createdAt,
+      updated_at: updatedAt,
+      deleted_at: deletedAt,
+    },
+  };
+}
+
+// Validate ownership before caller-directed filtering. IDs must be unique
+// across the entire response, even when a foreign row will be skipped.
+function decodeBatch<T>(
+  entity: RemoteTable,
+  data: unknown,
+  decode: (fields: Record<string, unknown>) => Decoded<T>,
+  includeOwner: (owner: string) => boolean,
+): Decoded<Array<{ row: T; fields: Record<string, unknown> }>> {
+  if (!Array.isArray(data)) return malformed(entity, 'invalid-batch');
+  const seen = new Set<string>();
+  const rows = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return malformed(entity, 'invalid-row');
+    const fields = selectRemoteFields(entity, raw);
+    if (!isIdentifier(fields.user_id)) return malformed(entity, 'invalid-id', 'user_id');
+    if (typeof fields.id === 'string') {
+      if (seen.has(fields.id)) return malformed(entity, 'duplicate-id', 'id');
+      seen.add(fields.id);
+    }
+    if (!includeOwner(fields.user_id)) continue;
+    const result = decode(fields);
+    if (result.status === 'malformed') return result;
+    rows.push({ row: result.value, fields });
+  }
+  return { status: 'decoded', value: rows };
+}
+
+/** Keep original selected fields alongside each row for recovery review. */
+export function decodeProviders(data: unknown, includeOwner: (owner: string) => boolean = () => true) {
+  return decodeBatch('providers', data, decodeProvider, includeOwner);
 }
 
 /** Project a verified canonical provider before writing it locally. */
