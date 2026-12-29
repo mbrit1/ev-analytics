@@ -126,6 +126,13 @@ describe('commit message check', () => {
       'Closes: owner/repo#1\nResolves: https://example.invalid/issues/2',
       'Reviewed-by: Test\n <test@example.invalid>',
       'Issue: #466',
+      'Bug: #466',
+      'Ticket: ABC-12',
+      'Follow-up: #466',
+      'Depends on: #466',
+      '#466',
+      'https://example.invalid/issues/1',
+      'HTTPS://example.invalid/issues/1',
       'Related: #466',
       'See: #1',
       'Part of #466',
@@ -152,6 +159,7 @@ describe('commit message check', () => {
     const { commit, check } = history(t)
     const bodies = [
       'Reason: offline edits were lost.',
+      'Bug: retries drop queued edits.',
       'Why: the retry dropped edits.\nImpact: drivers lost sessions.',
       'Fixes: the crash when the queue is empty.',
       'See #1 for the retry that dropped queued edits.',

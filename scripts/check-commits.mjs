@@ -23,15 +23,21 @@ const attribution = [
   /^(?:[a-z0-9-]+-by|cc|change-id)\s*:/i,
   /^\(cherry picked from commit [0-9a-f]+\)$/i,
 ]
-const referenceKey = /^(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|see|issues?|related(?: to)?|part of|link|reviewed-on)(?:\s*:|\s)/i
+// A key with a colon counts whatever its name; without one, only known keys do.
+const referenceKey = /^(?:[a-z]+(?:[- ][a-z]+)*\s*:(?!\/\/)|(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|see|issues?|related(?: to)?|part of|link|reviewed-on)\s)/i
 // Issue, URL, commit or ticket. Tokens are tested one at a time to avoid backtracking.
-const reference = /^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/\S+|[0-9a-fA-F]{7,40}|[A-Z][A-Z0-9]*-\d+)\.?$/
+const reference = /^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:https?|HTTPS?):\/\/\S+|[0-9a-fA-F]{7,40}|[A-Z][A-Z0-9]*-\d+)\.?$/
+
+function onlyReferences(text) {
+  return text.split(/[\s,;&]+/)
+    .every(token => !token || token.toLowerCase() === 'and' || reference.test(token))
+}
 
 function isMetadata(line) {
-  if (attribution.some(pattern => pattern.test(line))) return true
+  if (!line) return false
+  if (attribution.some(pattern => pattern.test(line)) || onlyReferences(line)) return true
   const key = referenceKey.exec(line)
-  return key !== null && line.slice(key[0].length).split(/[\s,;&]+/)
-    .every(token => !token || token.toLowerCase() === 'and' || reference.test(token))
+  return key !== null && onlyReferences(line.slice(key[0].length))
 }
 
 function explains(lines) {
