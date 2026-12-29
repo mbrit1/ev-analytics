@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChargingSession } from '../../../infra/db';
 import {
-  decodeChargingSession, encodeChargingSession,
+  decodeChargingSessions, encodeChargingSession,
   decodeProvider, decodeChargingPlans, decodeProviderPlanSelections,
   encodeProvider, encodeChargingPlan, encodeProviderPlanSelection,
 } from './remoteRowMapping';
@@ -239,31 +239,52 @@ describe('charging session mapping', () => {
     'round-trips $mode history and serializes only writable fields',
     ({ local, expected, sent }) => {
       // Arrange
-      const remote = { ...{ deleted_at: null, price_snapshot: null }, ...sent, pricing_context: 'wrong', extra: 1 };
+      const fields = { ...{ deleted_at: null, price_snapshot: null }, ...sent };
 
       // Act
-      const decoded = decodeChargingSession(remote);
-      const roundTrip = decodeChargingSession(encodeChargingSession(local));
+      const decoded = decodeChargingSessions([{ ...fields, pricing_context: 'wrong', extra: 1 }]);
+      const roundTrip = decodeChargingSessions([encodeChargingSession(local)]);
 
       // Assert
-      expect(decoded).toEqual({ status: 'decoded', value: expected });
-      expect(roundTrip).toEqual(decoded);
-      if (decoded.status !== 'decoded') throw new Error('Expected a valid receipt');
-      expect(JSON.parse(JSON.stringify(encodeChargingSession(decoded.value)))).toStrictEqual(sent);
+      if (decoded.status !== 'decoded' || roundTrip.status !== 'decoded') throw new Error('Expected valid receipts');
+      const [{ row }] = decoded.value;
+      expect(decoded.value[0].fields).toStrictEqual(fields);
+      expect(row).toEqual(expected);
+      expect(roundTrip.value[0].row).toEqual(expected);
+      expect(JSON.parse(JSON.stringify(encodeChargingSession(row)))).toStrictEqual(sent);
     },
   );
+
+  it.each([
+    ['2026-08-25', '2026-08-25T00:00:00.000Z'],
+    ['2026-08-25T10:00Z', timestamp],
+    ['2026-08-25T12:00:00.000001+02:00', timestamp],
+    ['2026-08-25 10:00:00+00', timestamp],
+    ['2026-08-25T09:00:00-0100', timestamp],
+  ])('decodes %s without changing review evidence', (input, expected) => {
+    // Arrange
+    const receipt = { ...wireReceipt, ...plan, session_timestamp: input };
+
+    // Act
+    const result = decodeChargingSessions([receipt]);
+
+    // Assert
+    expect(result).toMatchObject({
+      status: 'decoded', value: [{ row: { session_timestamp: new Date(expected) }, fields: receipt }],
+    });
+  });
 
   it('retains the empty database snapshot and a nullable plan selection', () => {
     // Arrange
     const row = { ...wireReceipt, ...plan, plan_selection_id: null, price_snapshot: {} };
 
     // Act
-    const result = decodeChargingSession(row);
+    const result = decodeChargingSessions([row]);
 
     // Assert
-    expect(result).toMatchObject({ status: 'decoded', value: { plan_selection_id: null, price_snapshot: {} } });
+    expect(result).toMatchObject({ status: 'decoded', value: [{ row: { plan_selection_id: null, price_snapshot: {} } }] });
     if (result.status !== 'decoded') throw new Error('Expected a valid receipt');
-    expect(encodeChargingSession(result.value).price_snapshot).toStrictEqual({});
+    expect(encodeChargingSession(result.value[0].row).price_snapshot).toStrictEqual({});
   });
 
   it.each([
@@ -272,6 +293,8 @@ describe('charging session mapping', () => {
     ['charging_plan_name_snapshot', 42], ['charging_type', 'slow'], ['session_mode', 'unknown'],
     ['total_cost', NaN], ['kwh_billed', Infinity], ['applied_session_fee', -Infinity],
     ['session_timestamp', '2026-02-29T12:00:00Z'], ['created_at', null], ['updated_at', new Date(NaN)],
+    ['session_timestamp', '2026-02-01junk'], ['updated_at', '2026-02-011'],
+    ['created_at', '2026-02-01 10:00:00+25:00'], ['deleted_at', '2026-02-01 (invalid)'],
     ['deleted_at', 'invalid'], ['price_snapshot', []], ['price_snapshot', 'private'],
     ['ad_hoc_pricing', { pricePerKwh: 10 }],
   ] as const)('rejects invalid plan field %s (%#)', (field, invalid) => {
@@ -279,7 +302,7 @@ describe('charging session mapping', () => {
     const row = { ...wireReceipt, ...plan, [field]: invalid };
 
     // Act
-    const result = decodeChargingSession(row);
+    const result = decodeChargingSessions([row]);
 
     // Assert
     expect(result).toStrictEqual({ status: 'malformed', entity: 'sessions', field, category: expect.any(String) });
@@ -292,7 +315,7 @@ describe('charging session mapping', () => {
       const row = { ...wireReceipt, ...adHoc, [field]: undefined };
 
       // Act
-      const result = decodeChargingSession(row);
+      const result = decodeChargingSessions([row]);
 
       // Assert
       expect(result).toMatchObject({ status: 'malformed', field });

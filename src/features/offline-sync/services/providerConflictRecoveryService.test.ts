@@ -1144,10 +1144,12 @@ describe('confirmProviderConflictRecovery', () => {
   });
 
   it.each([
-    ['preparation', 1],
-    ['confirmation preflight', 2],
-    ['confirmation final read', 3],
-  ] as const)('blocks contradictory session pricing at %s without changing the graph', async (_phase, invalidRead) => {
+    ['preparation', 1, 'ad_hoc_pricing', { pricePerKwh: 79 }, 'invalid-snapshot'],
+    ['confirmation preflight', 2, 'ad_hoc_pricing', { pricePerKwh: 79 }, 'invalid-snapshot'],
+    ['confirmation final read', 3, 'ad_hoc_pricing', { pricePerKwh: 79 }, 'invalid-snapshot'],
+    ['preparation', 1, 'session_timestamp', '2026-08-025 10:00:00Z', 'invalid-date'],
+    ['confirmation final read', 3, 'session_timestamp', '2026-08-025 10:00:00Z', 'invalid-date'],
+  ] as const)('blocks malformed sessions at %s (%#) without changing the graph', async (_phase, invalidRead, field, value, category) => {
     // Arrange
     const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1156,7 +1158,7 @@ describe('confirmProviderConflictRecovery', () => {
     let reads = 0;
     supabaseMock.from.mockImplementation((table: keyof typeof remote) => {
       if (table === 'charging_sessions' && ++reads === invalidRead) {
-        return createRemoteQuery([{ ...remote[table], ad_hoc_pricing: { pricePerKwh: 79 } }]);
+        return createRemoteQuery([{ ...remote[table], [field]: value }]);
       }
       return createRemoteQuery([remote[table]]);
     });
@@ -1171,7 +1173,7 @@ describe('confirmProviderConflictRecovery', () => {
     expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
     expect(reads).toBe(invalidRead);
     expect(log).toHaveBeenCalledExactlyOnceWith({
-      entity: 'sessions', field: 'ad_hoc_pricing', category: 'invalid-snapshot',
+      entity: 'sessions', field, category,
     });
     expect(await db.providers.toArray()).toStrictEqual([buildStagedProvider()]);
     expect(await db.charging_plans.toArray()).toStrictEqual([stagedPlan]);

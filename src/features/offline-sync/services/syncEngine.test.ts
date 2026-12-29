@@ -3584,6 +3584,7 @@ describe('syncEngine', () => {
   })
 
   it.each([
+    ['session with a malformed date', { ...buildChargingSession(), session_timestamp: '2026-02-01junk' }, 'session_timestamp'],
     ['plan session without a provider', { ...buildChargingSession(), provider_id: null }, 'provider_id'],
     ['ad-hoc session with a provider link', { ...buildAdHocChargingSession(), provider_id: 'provider-linked' }, 'provider_id'],
     ['ad-hoc session without a billing-provider snapshot', { ...buildAdHocChargingSession(), provider_name_snapshot: '   ' }, 'provider_name_snapshot'],

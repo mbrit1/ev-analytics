@@ -127,15 +127,24 @@ function asDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function decodeDate(value: unknown): Date | null {
-  const date = asDate(value);
-  if (!date || typeof value !== 'string') return date;
+// Accept a calendar date or an ISO/Postgres timestamp. Never let the
+// runtime reinterpret trailing text or extra day digits as another date.
+const remoteDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
 
-  // Only ISO strings are accepted, so the calendar day can be checked: JS rolls
-  // February 30 into March. Check it alone because applying the timestamp's
-  // offset can legitimately change the day.
-  const day = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
-  return day && asDate(day)?.toISOString().slice(0, 10) === day ? date : null;
+function decodeDate(value: unknown): Date | null {
+  if (typeof value !== 'string') return asDate(value);
+  const match = remoteDatePattern.exec(value);
+  if (!match) return null;
+  const [, day, time, offset = ''] = match;
+
+  // Check for calendar rollover before the offset can shift the UTC day.
+  const date = asDate(day);
+  if (!date || date.toISOString().slice(0, 10) !== day) return null;
+  if (!time) return date;
+
+  // Normalize Postgres hour-only offsets for the standard ISO parser.
+  const zone = offset.length === 3 ? offset + ':00' : offset;
+  return asDate(day + 'T' + time + zone);
 }
 
 type RemoteTable = keyof typeof REMOTE_COLUMNS;
@@ -346,12 +355,6 @@ function isAdHocPricing(value: unknown): value is AdHocPricingSnapshot {
 /** Validate every session before callers apply owner and mode policy. */
 export function decodeChargingSessions(data: unknown) {
   return decodeBatch('sessions', data, decodeSessionFields, () => true);
-}
-
-/** Decode both pricing modes using the same rules for download and recovery. */
-export function decodeChargingSession(value: unknown): Decoded<ChargingSession> {
-  if (!isRecord(value)) return malformed('sessions', 'invalid-row');
-  return decodeSessionFields(selectRemoteFields('sessions', value));
 }
 
 function decodeSessionFields(row: Record<string, unknown>): Decoded<ChargingSession> {
