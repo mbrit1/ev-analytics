@@ -24,7 +24,7 @@ import {
   decodeProviders,
   decodeChargingPlans,
   type Decoded,
-  parseRemoteDate,
+  normalizeRemoteChargingSession,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
@@ -343,19 +343,6 @@ function canSupersedeOwnChargingPlanInsert(
     && isEarlierOutboxItem(summary.latestItem, item);
 }
 
-interface RemoteChargingSession extends Record<string, unknown> {
-  session_timestamp: Date | string;
-  provider_id: string | null;
-  provider_name_snapshot: string;
-  session_mode: 'plan' | 'ad_hoc';
-  tariff_plan_id: string | null;
-  ad_hoc_pricing?: unknown;
-  plan_selection_id?: string | null;
-  created_at: Date | string;
-  updated_at: Date | string;
-  deleted_at?: Date | string | null;
-}
-
 function getRetryDelayMs(retryCount: number): number {
   const exponentialDelay = BASE_RETRY_DELAY_MS * (2 ** Math.max(0, retryCount - 1));
   return Math.min(exponentialDelay, MAX_RETRY_DELAY_MS);
@@ -483,134 +470,6 @@ async function applySyncResult(
     : db.transaction('rw', db.sync_outbox, apply);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isNonBlankTrimmedString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.trim() === value;
-}
-
-function isIntegerCents(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
-}
-
-function isOptionalNullableIntegerCents(value: unknown): boolean {
-  return value == null || isIntegerCents(value);
-}
-
-function isOptionalNullableString(value: unknown): boolean {
-  return value == null || typeof value === 'string';
-}
-
-function isAdHocOtherFee(value: unknown): boolean {
-  return isRecord(value)
-    && isNonBlankTrimmedString(value.label)
-    && isIntegerCents(value.amount)
-    && (value.notes === undefined || typeof value.notes === 'string');
-}
-
-function getAdHocPricingSnapshotError(value: Record<string, unknown>): string | undefined {
-  if (value.pricePerKwh !== null && !isIntegerCents(value.pricePerKwh)) {
-    return 'Ad-hoc charging session has an invalid price-per-kWh snapshot';
-  }
-  if (!isOptionalNullableIntegerCents(value.pricePerMinute)) {
-    return 'Ad-hoc charging session has an invalid price-per-minute snapshot';
-  }
-  if (!isOptionalNullableIntegerCents(value.pricePerSession)) {
-    return 'Ad-hoc charging session has an invalid session-fee snapshot';
-  }
-  if (value.cpoName != null && !isNonBlankTrimmedString(value.cpoName)) {
-    return 'Ad-hoc charging session has an invalid CPO snapshot';
-  }
-  if (value.otherFees !== undefined && (!Array.isArray(value.otherFees) || !value.otherFees.every(isAdHocOtherFee))) {
-    return 'Ad-hoc charging session has invalid other-fee snapshots';
-  }
-  if (!isOptionalNullableString(value.receiptUrl)) {
-    return 'Ad-hoc charging session has an invalid receipt URL snapshot';
-  }
-  if (!isOptionalNullableString(value.notes)) {
-    return 'Ad-hoc charging session has invalid pricing notes';
-  }
-}
-
-function parseRemoteChargingSession(value: unknown): RemoteChargingSession {
-  if (!isRecord(value)) {
-    throw new Error('Invalid charging session row');
-  }
-
-  if (
-    !isNonBlankTrimmedString(value.id)
-    || !isNonBlankTrimmedString(value.user_id)
-    || !isNonBlankTrimmedString(value.provider_name_snapshot)
-    || (value.charging_type !== 'AC' && value.charging_type !== 'DC')
-    || typeof value.kwh_billed !== 'number'
-    || !Number.isFinite(value.kwh_billed)
-    || typeof value.total_cost !== 'number'
-    || !Number.isFinite(value.total_cost)
-    || typeof value.applied_session_fee !== 'number'
-    || !Number.isFinite(value.applied_session_fee)
-  ) {
-    throw new Error('Invalid charging session base fields');
-  }
-
-  parseRemoteDate(value.session_timestamp, 'session_timestamp');
-  parseRemoteDate(value.created_at, 'created_at');
-  parseRemoteDate(value.updated_at, 'updated_at');
-  if (value.deleted_at != null) {
-    parseRemoteDate(value.deleted_at, 'deleted_at');
-  }
-
-  if (value.session_mode === 'plan') {
-    if (!isNonBlankTrimmedString(value.provider_id)) {
-      throw new Error('Plan charging session requires a provider id');
-    }
-    if (!isNonBlankTrimmedString(value.tariff_plan_id)) {
-      throw new Error('Plan charging session requires a tariff plan id');
-    }
-    if (value.ad_hoc_pricing != null) {
-      throw new Error('Plan charging session cannot include ad-hoc pricing');
-    }
-    if (value.plan_selection_id != null && !isNonBlankTrimmedString(value.plan_selection_id)) {
-      throw new Error('Plan charging session has an invalid plan selection id');
-    }
-  } else if (value.session_mode === 'ad_hoc') {
-    if (value.provider_id !== null) {
-      throw new Error('Ad-hoc charging session cannot include a provider id');
-    }
-    if (value.tariff_plan_id !== null || value.plan_selection_id !== null) {
-      throw new Error('Ad-hoc charging session cannot include plan linkage');
-    }
-    if (!isRecord(value.ad_hoc_pricing)) {
-      throw new Error('Ad-hoc charging session requires pricing details');
-    }
-    const pricingError = getAdHocPricingSnapshotError(value.ad_hoc_pricing);
-    if (pricingError) {
-      throw new Error(pricingError);
-    }
-  } else {
-    throw new Error('Invalid charging session mode');
-  }
-
-  return value as RemoteChargingSession;
-}
-
-function normalizeRemoteChargingSession(value: unknown): ChargingSession {
-  const session = parseRemoteChargingSession(value);
-  const normalized = {
-    ...session,
-    session_timestamp: parseRemoteDate(session.session_timestamp, 'session_timestamp'),
-    created_at: parseRemoteDate(session.created_at, 'created_at'),
-    updated_at: parseRemoteDate(session.updated_at, 'updated_at'),
-    deleted_at: session.deleted_at == null
-      ? undefined
-      : parseRemoteDate(session.deleted_at, 'deleted_at'),
-    pricing_context: session.session_mode === 'ad_hoc' ? 'ad_hoc' : undefined,
-  };
-
-  return normalized as ChargingSession;
-}
-
 // Read in the application transaction. Even delayed or rejected changes
 // protect the latest local version until acknowledgement or explicit recovery.
 async function readProtectedRowIds(table: InitialSyncTable, userId: string) {
@@ -691,7 +550,7 @@ async function refreshCatalog<T extends Provider | ChargingPlan>(
 }
 
 async function applyRemoteSessions(
-  rows: RemoteChargingSession[],
+  rows: unknown[],
   { userId, signal }: InitialSyncOptions,
 ): Promise<InitialSyncResult['sessions']> {
   // Validate the entire response before opening a local transaction.
@@ -1144,7 +1003,7 @@ async function refreshSessions(options: InitialSyncOptions): Promise<InitialSync
   }
 
   try {
-    return await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
+    return await applyRemoteSessions((data ?? []) as unknown[], options);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Error hydrating data for sessions:', message);
