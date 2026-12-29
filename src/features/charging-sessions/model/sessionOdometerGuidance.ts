@@ -1,7 +1,7 @@
 import type { ChargingSession } from '../../../infra/db';
+import { odometerDistanceLimit } from '../../../shared/lib/odometer';
 
 const MILLISECONDS_PER_DAY = 86_400_000;
-const MAX_KILOMETRES_PER_DAY = 1500;
 const kilometres = new Intl.NumberFormat('de-DE');
 const readingDate = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
@@ -75,7 +75,7 @@ export function getSessionOdometerGuidance(
 
   // A reading already named above is not named a second time.
   if (closest && closest !== higherBefore && closest !== lowerAfter
-    && Math.abs(odometerKm - closest.km) > MAX_KILOMETRES_PER_DAY * Math.max(1, Math.abs(closest.daysFromSession))) {
+    && Math.abs(odometerKm - closest.km) > odometerDistanceLimit(closest.daysFromSession)) {
     const difference = odometerKm - closest.km;
     const direction = difference > 0 ? 'more' : 'less';
     warnings.push(`${kilometres.format(Math.abs(difference))} km ${direction} than ${describeReading(closest)}. Is this right?`);

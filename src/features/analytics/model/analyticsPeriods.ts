@@ -120,11 +120,14 @@ export function createAnalyticsPeriod(
   }
 }
 
+/** Consecutive local calendar dates differ by one even over a daylight-saving transition. */
+export function localDayNumber(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+}
+
 /** Counts local calendar dates in an inclusive-start/exclusive-end interval. */
 export function countCalendarDays(start: Date, end: Date): number {
-  const startDay = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())
-  const endDay = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
-  return Math.round((endDay - startDay) / 86_400_000)
+  return localDayNumber(end) - localDayNumber(start)
 }
 
 /**
