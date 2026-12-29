@@ -33,8 +33,9 @@ const count = (fields.length - 1) / 2
 
 for (let i = 0; i < count; i++) {
   const [id, subject, separator, ...lines] = fields[2 * i].split(/\r?\n/)
-  const trailers = fields[2 * i + 1].replaceAll('\r\n', '\n').trim()
-  const body = lines.join('\n').trim()
+  // Git reformats trailer spacing, so compare the non-whitespace content.
+  const trailers = fields[2 * i + 1].replace(/\s/g, '')
+  const body = lines.join('').replace(/\s/g, '')
   if (!/^[a-z][a-z0-9-]*(\([^()\s]+\))?!?: \S/i.test(subject)) {
     console.error(`${id} requires a Conventional Commit subject.`)
     process.exitCode = 1

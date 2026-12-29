@@ -89,6 +89,7 @@ describe('commit message check', () => {
     // Arrange
     const { commit, check } = history(t)
     const missing = commit('fix: handle missing data\n\nSigned-off-by: Test <test@example.invalid>')
+    const padded = commit('fix: explain inputs\n\nSigned-off-by:   Test <test@example.invalid>')
     commit('docs: clarify the contract\n\nExplain the fallback.\n\nRefs: #1')
 
     // Act
@@ -96,7 +97,8 @@ describe('commit message check', () => {
 
     // Assert
     assert.equal(result.status, 1)
-    assert.equal(result.stderr.trim().split('\n').length, 1)
+    assert.equal(result.stderr.trim().split('\n').length, 2)
+    assert.match(result.stderr, new RegExp(padded + '.*body'))
     assert.match(result.stderr, new RegExp(missing + '.*body'))
   })
 
