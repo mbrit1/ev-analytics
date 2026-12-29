@@ -147,6 +147,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development conventions, architectu
 ## Documentation
 
 - [CONTRIBUTING.md](./CONTRIBUTING.md): canonical engineering workflow for human contributors
+- [Coding standards](./CODING_STANDARDS.md) for engineering judgement during review
 - [AGENTS.md](./AGENTS.md): repository-wide instructions for coding agents
 - [Infrastructure runbook](./docs/infrastructure-runbook.md): local setup, Supabase provisioning, and Cloudflare deployment
 - [Architecture map](./docs/architecture.md) and topic guides for data, sync, authentication, tariffs, sessions, analytics and navigation

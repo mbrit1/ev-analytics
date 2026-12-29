@@ -29,6 +29,8 @@ Detailed guidance belongs in one canonical document. Other documents should prov
 | --- | --- | --- |
 | [`README.md`](./README.md) | Product overview, quick start, commands, and documentation navigation | Capabilities, prerequisites, commands, or entry points change |
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Human engineering workflow and documentation ownership | Coding, testing, review, or contribution policy changes |
+| [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) | Engineering judgement for code reviews | Reviewers need guidance on a recurring trade-off |
+| [`enyaq-review`](.agents/skills/enyaq-review/SKILL.md) | How agents conduct independent reviews and verify fixes | Review procedure changes |
 | [`AGENTS.md`](./AGENTS.md) | Durable repository instructions for coding agents | Agent constraints, required checks, or handoff rules change |
 | [`docs/architecture.md`](./docs/architecture.md) | System overview, shared rules and task index | System boundaries, dependencies, shared rules or guide locations change |
 | [Architecture topic guides](./docs/architecture/) | Implemented behavior, failure cases, limits and links to code and tests | Domain rules, data flows, persistence, authentication, navigation or analytics change |
@@ -211,6 +213,13 @@ npm run build:analyze
 Report notable bundle-size changes or top chunk drivers. For project-structure changes, report moved paths and their import-boundary impact.
 
 ## Pull Requests and Handoffs
+
+Use the [project standards](CODING_STANDARDS.md) to review the implementation
+and the issue to check each requirement. After behavioral review fixes,
+have an independent reviewer check the changes and affected paths. At handoff
+identify the reviewed revision, any subsequent changes and unresolved findings.
+The [agent review procedure](.agents/skills/enyaq-review/SKILL.md) describes how
+to split this work across reviewers.
 
 Pull requests should include:
 
