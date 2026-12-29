@@ -23,8 +23,9 @@ change without editing it, publishing or starting another review.
   and supporting rule or requirement. Compare with the base to distinguish
   introduced defects from pre-existing risks. Flag adjacent work separately
   without extending implementation scope.
-- A blocker is a defect this change introduced, with a reproducible trigger
-  and a real consequence. Report everything else as an optional follow-up.
+- A blocker is an unmet requirement, or a defect this change introduced with
+  a reproducible trigger and a real consequence. Report everything else as an
+  optional follow-up.
 
 ## Standards brief
 
