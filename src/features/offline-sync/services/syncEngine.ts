@@ -16,13 +16,14 @@ import {
   isTypedTerminalProviderNameConflict,
   PROVIDER_NAME_CONFLICT_ERROR_MESSAGE,
 } from '../model/syncFailure';
-import { fromRemoteAffiliation } from '../model/affiliationWire';
 import {
   encodeChargingPlan,
   encodeChargingSession,
   encodeProvider,
   encodeProviderPlanSelection,
   decodeProviders,
+  normalizeRemoteChargingPlan,
+  type RemoteChargingPlan,
   parseRemoteDate,
   REMOTE_SELECTS,
   REMOTE_TABLES,
@@ -341,17 +342,6 @@ function canSupersedeOwnChargingPlanInsert(
     && isEarlierOutboxItem(summary.latestItem, item);
 }
 
-interface RemoteChargingPlan extends Omit<
-  ChargingPlan,
-  'valid_from' | 'valid_to' | 'created_at' | 'updated_at' | 'deleted_at'
-> {
-  valid_from: Date | string;
-  valid_to?: Date | string | null;
-  created_at: Date | string;
-  updated_at: Date | string;
-  deleted_at?: Date | string | null;
-  valid_period?: unknown;
-}
 interface RemoteChargingSession extends Record<string, unknown> {
   session_timestamp: Date | string;
   provider_id: string | null;
@@ -490,24 +480,6 @@ async function applySyncResult(
   return snapshot.tableName === 'sessions'
     ? writeWithOutbox('sessions', options.signal, apply)
     : db.transaction('rw', db.sync_outbox, apply);
-}
-
-function normalizeRemoteChargingPlan(plan: RemoteChargingPlan): ChargingPlan {
-  const localPlan = { ...plan };
-  delete localPlan.valid_period;
-  return {
-    ...localPlan,
-    affiliation: fromRemoteAffiliation(plan.affiliation),
-    valid_from: parseRemoteDate(plan.valid_from, 'valid_from', 'charging plan'),
-    valid_to: plan.valid_to == null
-      ? null
-      : parseRemoteDate(plan.valid_to, 'valid_to', 'charging plan'),
-    created_at: parseRemoteDate(plan.created_at, 'created_at', 'charging plan'),
-    updated_at: parseRemoteDate(plan.updated_at, 'updated_at', 'charging plan'),
-    deleted_at: plan.deleted_at == null
-      ? undefined
-      : parseRemoteDate(plan.deleted_at, 'deleted_at', 'charging plan'),
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
