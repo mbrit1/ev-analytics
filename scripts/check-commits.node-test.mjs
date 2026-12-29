@@ -26,6 +26,7 @@ function history(t) {
   git('tag', 'base')
   return {
     commit,
+    git,
     check: (...args) => spawnSync(process.execPath, [checker, ...args], { cwd, env, encoding: 'utf8' }),
   }
 }
@@ -87,7 +88,7 @@ describe('commit message check', () => {
   it('does not count Git trailers alone as an explanatory body', (t) => {
     // Arrange
     const { commit, check } = history(t)
-    commit('fix: handle missing data\n\nSigned-off-by: Test <test@example.invalid>')
+    const missing = commit('fix: handle missing data\n\nSigned-off-by: Test <test@example.invalid>')
     commit('docs: clarify the contract\n\nExplain the fallback.\n\nRefs: #1')
 
     // Act
@@ -96,6 +97,36 @@ describe('commit message check', () => {
     // Assert
     assert.equal(result.status, 1)
     assert.equal(result.stderr.trim().split('\n').length, 1)
-    assert.match(result.stderr, /body/)
+    assert.match(result.stderr, new RegExp(missing + '.*body'))
+  })
+
+  it('keeps the explanation immediately above a sign-off', (t) => {
+    // Arrange
+    const { commit, check } = history(t)
+    commit('fix: correct inputs\n\nExplain the old behavior.\nSigned-off-by: Test <test@example.invalid>')
+
+    // Act
+    const result = check('base..HEAD')
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr)
+  })
+
+  it('rejects a tag shadowing the destination branch', (t) => {
+    // Arrange
+    const { commit, check, git } = history(t)
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const missing = commit('fix: omitted body')
+    git('tag', 'origin/main')
+    commit('docs: clarify validation\n\nProtect the full range.')
+
+    // Act
+    const ambiguous = check('origin/main..HEAD')
+    const explicit = check('refs/remotes/origin/main..HEAD')
+
+    // Assert
+    assert.equal(ambiguous.status, 2)
+    assert.equal(explicit.status, 1)
+    assert.match(explicit.stderr, new RegExp(missing + '.*body'))
   })
 })

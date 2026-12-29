@@ -120,8 +120,10 @@ base. For a branch targeting an up-to-date `origin/main`, use the following
 sequence after obtaining publication authorization.
 
 ```bash
-npm run commits:check -- origin/main..HEAD &&
-  npm run --silent github:check -- --commits origin/main..HEAD &&
+base=$(git rev-parse --verify refs/remotes/origin/main^{commit}) &&
+  tip=$(git rev-parse --verify HEAD^{commit}) &&
+  npm run commits:check -- "$base..$tip" &&
+  npm run --silent github:check -- --commits "$base..$tip" &&
   git push --set-upstream origin HEAD
 ```
 
