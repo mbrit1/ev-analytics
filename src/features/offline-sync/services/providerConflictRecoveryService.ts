@@ -39,6 +39,7 @@ import {
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { settleRemoteQuery } from './remoteQuery';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
@@ -142,18 +143,9 @@ export async function prepareProviderConflictRecovery(
   const authFailureBeforePlans = await getRecoveryAuthFailure(input.userId);
   if (authFailureBeforePlans) return authFailureBeforePlans;
 
-  const planResult = await supabase
-    .from(REMOTE_TABLES.charging_plans)
-    .select(REMOTE_SELECTS.charging_plans)
-    .eq('provider_id', canonicalProvider.id) as unknown as { data: unknown; error: unknown };
-  const authFailureAfterPlans = await getRecoveryAuthFailure(input.userId);
-  if (authFailureAfterPlans) return authFailureAfterPlans;
-  if (planResult.error) {
-    return retryable();
-  }
-
-  const canonicalPlans = toRemoteChargingPlans(planResult.data, input.userId, canonicalProvider.id);
-  if (!canonicalPlans || !hasCompatibleCanonicalLocalGraph(
+  const canonicalPlans = await getRemoteCanonicalPlans(input.userId, canonicalProvider.id);
+  if (canonicalPlans.status === 'retryable-error') return retryable();
+  if (canonicalPlans.status === 'blocked' || !hasCompatibleCanonicalLocalGraph(
     localGraph,
     canonicalProvider,
     canonicalPlans.decodedRows,
@@ -270,9 +262,8 @@ export async function confirmProviderConflictRecovery(
       descriptor.userId,
       descriptor.canonicalProviderId,
     );
-    const authFailureAfterPlans = await getRecoveryAuthFailure(descriptor.userId);
-    if (authFailureAfterPlans) return authFailureAfterPlans;
-    if (!canonicalPlans) return retryable();
+    if (canonicalPlans.status === 'retryable-error') return retryable();
+    if (canonicalPlans.status === 'blocked') return blocked();
     const [reviewedSelections, reviewedSessions, reviewedOutbox] = await Promise.all([
       db.provider_plan_selections.bulkGet([...descriptor.affectedRowIds.selectionIds]),
       db.sessions.bulkGet([...descriptor.affectedRowIds.sessionIds]),
@@ -467,32 +458,34 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
   | ReturnType<typeof blocked>
   | ReturnType<typeof retryable>
 > {
-  let response;
-  try {
-    const query = supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers);
-    const scoped = providerId === undefined ? query : query.eq('id', providerId);
-    response = await scoped.is('deleted_at', null);
-  } catch {
-    response = undefined;
-  }
+  const query = supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers);
+  const scoped = providerId === undefined ? query : query.eq('id', providerId);
+  const response = await settleRemoteQuery(scoped.is('deleted_at', null));
   const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
-  if (!response || response.error) return retryable();
+  if (response.failed) return retryable();
 
   const providers = decodeProviders(response.data);
-  if (providers.status === 'malformed' || providers.value.some(({ row }) => row.user_id !== userId)) {
+  if (providers.status === 'malformed') {
+    const { entity, field, category } = providers;
+    console.error({ entity, field, category });
     return blocked();
   }
+  if (providers.value.some(({ row }) => row.user_id !== userId)) return blocked();
   return { status: 'ready', rows: providers.value };
 }
 
-async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<ReviewedRows<ChargingPlan> | null> {
-  const result = await supabase
+async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<RemoteAffectedRows<ChargingPlan>> {
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.charging_plans)
     .select(REMOTE_SELECTS.charging_plans)
-    .eq('provider_id', providerId) as unknown as { data: unknown; error: unknown };
-  if (result.error) return null;
-  return toRemoteChargingPlans(result.data, userId, providerId);
+    .eq('provider_id', providerId));
+  const authFailure = await getRecoveryAuthFailure(userId);
+  if (authFailure) return authFailure;
+  if (result.failed) return { status: 'retryable-error' };
+
+  const plans = toRemoteChargingPlans(result.data, userId, providerId);
+  return plans ? { status: 'ready', ...plans } : { status: 'blocked' };
 }
 
 async function getRemoteAffectedSelections(
@@ -506,13 +499,13 @@ async function getRemoteAffectedSelections(
   }
 
   const selectionIds = selections.map((selection) => selection.id).sort();
-  const result = await supabase
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.provider_plan_selections)
     .select(REMOTE_SELECTS.provider_plan_selections)
-    .in('id', selectionIds) as unknown as { data: unknown; error: unknown };
+    .in('id', selectionIds));
   const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
-  if (result.error) {
+  if (result.failed) {
     return { status: 'retryable-error' };
   }
 
@@ -539,13 +532,13 @@ async function getRemoteAffectedSessions(
   }
 
   const sessionIds = sessions.map((session) => session.id).sort();
-  const result = await supabase
+  const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.sessions)
     .select(REMOTE_SELECTS.sessions)
-    .in('id', sessionIds) as unknown as { data: unknown; error: unknown };
+    .in('id', sessionIds));
   const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
-  if (result.error) {
+  if (result.failed) {
     return { status: 'retryable-error' };
   }
 

@@ -27,6 +27,7 @@ import {
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { settleRemoteQuery } from './remoteQuery';
 
 const BASE_RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 15 * 60_000;
@@ -689,14 +690,10 @@ async function applyRemoteCatalogRows<
 }
 
 async function refreshProviders(options: InitialSyncOptions): Promise<InitialSyncResult['providers']> {
-  let response;
-  try {
-    response = await supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers);
-  } catch {
-    response = undefined;
-  }
+  const response = await settleRemoteQuery(
+    supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers));
   if (options.signal?.aborted) return { status: 'aborted' };
-  if (!response || response.error) {
+  if (response.failed) {
     console.error({ entity: 'providers', category: 'network' });
     return { status: 'failed', failureKind: 'network' };
   }

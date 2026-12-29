@@ -54,6 +54,9 @@ describe('provider mapping', () => {
     ['created_at', new Date(NaN), 'invalid-date'],
     ['updated_at', 'invalid timestamp', 'invalid-date'],
     ['deleted_at', 0, 'invalid-date'],
+    ['created_at', '2026/02/30', 'invalid-date'],
+    ['updated_at', 'Feb 30 2026', 'invalid-date'],
+    ['deleted_at', '2026-2-30', 'invalid-date'],
   ] as const)('reports only safe metadata for invalid %s (%#)', (field, input, category) => {
     // Arrange
     const row = { ...wire, [field]: input };

@@ -137,11 +137,11 @@ function decodeDate(value: unknown): Date | null {
   const date = asDate(value);
   if (!date || typeof value !== 'string') return date;
 
-  // JS can roll February 30 into March. Check the calendar portion alone
-  // because applying the timestamp's offset can legitimately change the day.
-  const day = /^\d{4}-\d{2}-\d{2}/.exec(value.trim())?.[0];
-  if (day && asDate(day)?.toISOString().slice(0, 10) !== day) return null;
-  return date;
+  // Only ISO strings are accepted, so the calendar day can be checked: JS rolls
+  // February 30 into March. Check it alone because applying the timestamp's
+  // offset can legitimately change the day.
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
+  return day && asDate(day)?.toISOString().slice(0, 10) === day ? date : null;
 }
 
 type RemoteTable = keyof typeof REMOTE_COLUMNS;

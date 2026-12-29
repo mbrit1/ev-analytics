@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js';
 import 'fake-indexeddb/auto';
 import {
@@ -1216,6 +1216,31 @@ describe('confirmProviderConflictRecovery', () => {
       .mockReturnValueOnce(createRemoteQuery([buildStagedProvider({ id: 'canonical-provider' })]))
       .mockReturnValueOnce(createRemoteQuery([]))
       .mockReturnValueOnce(createRemoteQuery(data));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    onTestFinished(() => consoleError.mockRestore());
+
+    // Act
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(Object.keys(consoleError.mock.calls[0][0] as object).sort()).toEqual(['category', 'entity', 'field']);
+    expect(consoleError.mock.calls[0][0]).toMatchObject({ entity: 'providers' });
+    await expectConflictIntact(terminalOutboxId);
+  });
+
+  it('blocks a malformed tariff row that first appears on the final plan read', async () => {
+    // Arrange
+    await db.providers.add(buildStagedProvider());
+    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+    const descriptor = await prepareReadyReview(terminalOutboxId);
+    const provider = buildStagedProvider({ id: 'canonical-provider' });
+    supabaseMock.from
+      .mockReturnValueOnce(createRemoteQuery([provider]))
+      .mockReturnValueOnce(createRemoteQuery([]))
+      .mockReturnValueOnce(createRemoteQuery([provider]))
+      .mockReturnValueOnce(createRemoteQuery([{ id: 'broken' }]));
 
     // Act
     const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
@@ -1223,6 +1248,38 @@ describe('confirmProviderConflictRecovery', () => {
     // Assert
     expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
     await expectConflictIntact(terminalOutboxId);
+  });
+
+  it.each([
+    ['preparation', 'charging_plans', 1],
+    ['preparation', 'provider_plan_selections', 1],
+    ['preparation', 'charging_sessions', 1],
+    ['confirmation', 'charging_plans', 3],
+    ['confirmation', 'provider_plan_selections', 3],
+    ['confirmation', 'charging_sessions', 3],
+  ] as const)('keeps a rejected %s read of %s retryable', async (phase, table, failingRead) => {
+    // Arrange
+    const { terminalOutboxId, remote } = await seedStagedGraph();
+    const queued = await db.sync_outbox.toArray();
+    let reads = 0;
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
+      if (name === table && ++reads === failingRead) {
+        return createRemoteQueryFromResult(Promise.reject(new Error('private request details')));
+      }
+      return createRemoteQuery([remote[name]]);
+    });
+    const descriptor = phase === 'confirmation' ? await prepareReadyReview(terminalOutboxId) : undefined;
+
+    // Act
+    const result = descriptor
+      ? await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor)
+      : await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result.status).toBe('retryable-error');
+    expect(reads).toBe(failingRead);
+    expect(await db.sync_outbox.toArray()).toEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
   });
 
   it.each([

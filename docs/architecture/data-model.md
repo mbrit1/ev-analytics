@@ -69,8 +69,8 @@ records have their own lists and mappings in the same files.
 | Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
 
 Download and recovery read providers through the same decoder. It checks
-identifiers and names, keeps only provider fields and converts valid date
-strings or Date objects to Dates. A missing or null deletion marker becomes
+identifiers and names, keeps only provider fields and converts Date objects and
+valid ISO date strings (starting `YYYY-MM-DD`) to Dates. A missing or null deletion marker becomes
 `undefined`, so a later upload omits it. Recovery separately keeps the original
 selected values for [stale review checks](offline-sync.md#provider-conflict-recovery).
 

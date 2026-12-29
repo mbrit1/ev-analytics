@@ -140,7 +140,8 @@ Provider refresh requires an array, which may be empty. It checks each owner
 ID before skipping foreign rows and rejects repeated IDs across the response,
 even on identical rows. A malformed owned row fails the provider table before
 any write. Tariffs and sessions can still refresh. Provider download diagnostics
-identify only the table, failure category and relevant field.
+identify only the table, failure category and relevant field. Recovery logs the
+same diagnostic when a provider response is malformed.
 
 One abortable transaction checks local ownership and the outbox before writing.
 It skips IDs held by another owner or covered by this owner's queued provider
