@@ -1,3 +1,4 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import {
   evaluateProviderRebindTariffConflicts,
   getProviderNameValidationError,
@@ -105,9 +106,9 @@ export type ProviderConflictRecoveryConfirmation =
 export async function prepareProviderConflictRecovery(
   input: PrepareProviderConflictRecoveryInput,
 ): Promise<ProviderConflictRecoveryPreparation> {
-  if (!isRecoveryInput(input) || await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
+  if (!isRecoveryInput(input)) return blocked();
+  const initialAuthFailure = await checkRecoveryOwner(input.userId);
+  if (initialAuthFailure) return initialAuthFailure;
 
   const completed = await db.provider_reconciliations.get(input.terminalOutboxId);
   if (completed?.user_id === input.userId) {
@@ -138,17 +139,15 @@ export async function prepareProviderConflictRecovery(
   if (canonicalLookup.status === 'blocked') return canonicalLookup;
   const canonicalProvider = canonicalLookup.row;
 
-  if (await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
+  const authFailureBeforePlans = await checkRecoveryOwner(input.userId);
+  if (authFailureBeforePlans) return authFailureBeforePlans;
 
   const planResult = await supabase
     .from(REMOTE_TABLES.charging_plans)
     .select(REMOTE_SELECTS.charging_plans)
     .eq('provider_id', canonicalProvider.id) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== input.userId) {
-    return blocked();
-  }
+  const authFailureAfterPlans = await checkRecoveryOwner(input.userId);
+  if (authFailureAfterPlans) return authFailureAfterPlans;
   if (planResult.error) {
     return retryable();
   }
@@ -271,7 +270,8 @@ export async function confirmProviderConflictRecovery(
       descriptor.userId,
       descriptor.canonicalProviderId,
     );
-    if (await getAuthenticatedUserId() !== descriptor.userId) return blocked();
+    const authFailureAfterPlans = await checkRecoveryOwner(descriptor.userId);
+    if (authFailureAfterPlans) return authFailureAfterPlans;
     if (!canonicalPlans) return retryable();
     const [reviewedSelections, reviewedSessions, reviewedOutbox] = await Promise.all([
       db.provider_plan_selections.bulkGet([...descriptor.affectedRowIds.selectionIds]),
@@ -308,9 +308,8 @@ export async function confirmProviderConflictRecovery(
     if (remoteSessions.status === 'blocked') {
       return blocked();
     }
-    if (await getAuthenticatedUserId() !== descriptor.userId) {
-      return blocked();
-    }
+    const finalAuthFailure = await checkRecoveryOwner(descriptor.userId);
+    if (finalAuthFailure) return finalAuthFailure;
 
     return await db.transaction(
       'rw',
@@ -448,12 +447,14 @@ function isRecoveryInput(input: PrepareProviderConflictRecoveryInput): boolean {
     && input.terminalOutboxId > 0;
 }
 
-async function getAuthenticatedUserId(): Promise<string | null> {
+// A network outage prevents verification but does not prove a change of owner.
+async function checkRecoveryOwner(userId: string) {
   try {
     const { data, error } = await supabase.auth.getUser();
-    return error || typeof data.user?.id !== 'string' ? null : data.user.id;
-  } catch {
-    return null;
+    if (isAuthRetryableFetchError(error)) return retryable();
+    if (error || data.user?.id !== userId) return blocked();
+  } catch (error) {
+    return isAuthRetryableFetchError(error) ? retryable() : blocked();
   }
 }
 
@@ -472,7 +473,8 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
   } catch {
     response = undefined;
   }
-  if (await getAuthenticatedUserId() !== userId) return blocked();
+  const authFailure = await checkRecoveryOwner(userId);
+  if (authFailure) return authFailure;
   if (!response || response.error) return retryable();
 
   const providers = decodeProviders(response.data);
@@ -506,9 +508,8 @@ async function getRemoteAffectedSelections(
     .from(REMOTE_TABLES.provider_plan_selections)
     .select(REMOTE_SELECTS.provider_plan_selections)
     .in('id', selectionIds) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId) {
-    return { status: 'blocked' };
-  }
+  const authFailure = await checkRecoveryOwner(userId);
+  if (authFailure) return authFailure;
   if (result.error) {
     return { status: 'retryable-error' };
   }
@@ -540,9 +541,8 @@ async function getRemoteAffectedSessions(
     .from(REMOTE_TABLES.sessions)
     .select(REMOTE_SELECTS.sessions)
     .in('id', sessionIds) as unknown as { data: unknown; error: unknown };
-  if (await getAuthenticatedUserId() !== userId) {
-    return { status: 'blocked' };
-  }
+  const authFailure = await checkRecoveryOwner(userId);
+  if (authFailure) return authFailure;
   if (result.error) {
     return { status: 'retryable-error' };
   }

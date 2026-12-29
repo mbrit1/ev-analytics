@@ -114,8 +114,9 @@ full recovery contract, including blocked and retryable outcomes, is in
 
 Preparation and confirmation check the entire provider response before using a
 match. A malformed row, a foreign owner or a changed account blocks recovery
-without changing local data. A failed provider request can be retried. Two
-distinct active providers matching the same name are a separate ambiguity.
+without changing local data. A network failure during a provider request or
+an authentication check allows a retry. A missing session blocks recovery.
+Two distinct active providers matching the same name are a separate ambiguity.
 
 Preparation and both confirmation checks compare the original values and key
 presence of the selected server fields. A timestamp written differently or a

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js';
 import 'fake-indexeddb/auto';
 import {
   db,
@@ -1104,6 +1105,12 @@ describe('confirmProviderConflictRecovery', () => {
     installImmediateWebLocks();
   });
 
+  async function expectConflictIntact(terminalOutboxId: number) {
+    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
+    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  }
+
   it('replaces the no-reference staged provider only with durable completion evidence', async () => {
     // Arrange: only a typed terminal insert and its staged provider require reconciliation.
     const stagedProvider = buildStagedProvider();
@@ -1215,9 +1222,7 @@ describe('confirmProviderConflictRecovery', () => {
 
     // Assert
     expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
-    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
-    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
-    expect(await db.provider_reconciliations.count()).toBe(0);
+    await expectConflictIntact(terminalOutboxId);
   });
 
   it.each([
@@ -1225,6 +1230,9 @@ describe('confirmProviderConflictRecovery', () => {
     ['confirmation', 'returned', 'retryable-error'],
     ['confirmation', 'rejected', 'retryable-error'],
     ['confirmation', 'account changed', 'blocked'],
+    ['confirmation', 'signed out', 'blocked'],
+    ['confirmation', 'auth offline', 'retryable-error'],
+    ['preparation', 'auth offline', 'retryable-error'],
   ] as const)('handles a %s provider request failure (%s)', async (phase, failure, status) => {
     // Arrange
     await db.providers.add(buildStagedProvider());
@@ -1239,6 +1247,14 @@ describe('confirmProviderConflictRecovery', () => {
       if (failure === 'account changed') {
         supabaseMock.auth.getUser.mockResolvedValue({ data: { user: { id: 'other' } }, error: null });
       }
+      if (failure === 'auth offline' || failure === 'signed out') {
+        supabaseMock.auth.getUser.mockResolvedValueOnce({
+          data: { user: null },
+          error: failure === 'auth offline'
+            ? new AuthRetryableFetchError('private request details', 0)
+            : new AuthSessionMissingError(),
+        });
+      }
       const error = new Error('private request details');
       return failure === 'rejected' ? createRemoteQueryFromResult(Promise.reject(error)) : createRemoteQuery(null, error);
     });
@@ -1251,9 +1267,7 @@ describe('confirmProviderConflictRecovery', () => {
     // Assert
     expect(result.status).toBe(status);
     expect(JSON.stringify(result)).not.toContain('private request details');
-    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
-    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
-    expect(await db.provider_reconciliations.count()).toBe(0);
+    await expectConflictIntact(terminalOutboxId);
   });
 
   it('confirms unchanged selected fields despite extra columns and preserves completion evidence', async () => {
