@@ -340,7 +340,7 @@ describe('App mobile action dock', () => {
     expect(await screen.findByRole('heading', { name: 'Charging History' })).toBeInTheDocument();
   });
 
-  it('takes a suspect Driving reading to its own editable session card', async () => {
+  it.each(['direct', 'Add Session', 'Open Existing Session'])('opens the suspect Driving session after %s', async entry => {
     // Arrange: Show an unambiguous typo in the last completed month.
     const now = new Date();
     const user = userEvent.setup();
@@ -352,6 +352,13 @@ describe('App mobile action dock', () => {
     }
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Analytics' }));
+    if (entry !== 'direct') {
+      await user.click(screen.getByRole('button', { name: 'Sessions' }));
+      await user.click(screen.getByRole('button', { name: entry }));
+      expect(screen.getByRole('button', { name: 'Cancel Session Form' })).toBeVisible();
+      window.history.back();
+      await screen.findByRole('region', { name: 'Driving' });
+    }
     await user.click(screen.getByRole('button', { name: 'Previous month' }));
 
     // Act
