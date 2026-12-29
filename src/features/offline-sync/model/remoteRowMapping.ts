@@ -1,5 +1,5 @@
 /*
- * Remote tables, selected columns, provider decoding and upload payloads.
+ * Pure: remote tables, selected columns, provider decoding and upload payloads.
  * Callers handle queries, ownership policy and error reporting.
  * See ADR 015.
  */
@@ -10,7 +10,7 @@ import type {
   ProviderPlanSelection,
   SyncOutbox,
 } from '../../../infra/db';
-import { getProviderNameValidationError } from '../../charging-plans';
+import { getProviderNameValidationError } from '../../../shared/lib/providerName';
 import { toRemoteAffiliation } from './affiliationWire';
 
 /** Remote table of each locally queued table. */
@@ -116,7 +116,10 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
   return fields;
 }
 
-/** Parse remote date metadata without coercing numbers or null. */
+/**
+ * Parse remote date metadata without coercing numbers or null. Does not reject
+ * impossible calendar days, which JavaScript rolls into the next month.
+ */
 export function asDate(value: unknown): Date | null {
   if (typeof value !== 'string' && !(value instanceof Date)) return null;
   const date = new Date(value);

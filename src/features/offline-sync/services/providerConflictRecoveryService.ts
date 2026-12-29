@@ -107,7 +107,7 @@ export async function prepareProviderConflictRecovery(
   input: PrepareProviderConflictRecoveryInput,
 ): Promise<ProviderConflictRecoveryPreparation> {
   if (!isRecoveryInput(input)) return blocked();
-  const initialAuthFailure = await checkRecoveryOwner(input.userId);
+  const initialAuthFailure = await getRecoveryAuthFailure(input.userId);
   if (initialAuthFailure) return initialAuthFailure;
 
   const completed = await db.provider_reconciliations.get(input.terminalOutboxId);
@@ -139,14 +139,14 @@ export async function prepareProviderConflictRecovery(
   if (canonicalLookup.status === 'blocked') return canonicalLookup;
   const canonicalProvider = canonicalLookup.row;
 
-  const authFailureBeforePlans = await checkRecoveryOwner(input.userId);
+  const authFailureBeforePlans = await getRecoveryAuthFailure(input.userId);
   if (authFailureBeforePlans) return authFailureBeforePlans;
 
   const planResult = await supabase
     .from(REMOTE_TABLES.charging_plans)
     .select(REMOTE_SELECTS.charging_plans)
     .eq('provider_id', canonicalProvider.id) as unknown as { data: unknown; error: unknown };
-  const authFailureAfterPlans = await checkRecoveryOwner(input.userId);
+  const authFailureAfterPlans = await getRecoveryAuthFailure(input.userId);
   if (authFailureAfterPlans) return authFailureAfterPlans;
   if (planResult.error) {
     return retryable();
@@ -270,7 +270,7 @@ export async function confirmProviderConflictRecovery(
       descriptor.userId,
       descriptor.canonicalProviderId,
     );
-    const authFailureAfterPlans = await checkRecoveryOwner(descriptor.userId);
+    const authFailureAfterPlans = await getRecoveryAuthFailure(descriptor.userId);
     if (authFailureAfterPlans) return authFailureAfterPlans;
     if (!canonicalPlans) return retryable();
     const [reviewedSelections, reviewedSessions, reviewedOutbox] = await Promise.all([
@@ -308,7 +308,7 @@ export async function confirmProviderConflictRecovery(
     if (remoteSessions.status === 'blocked') {
       return blocked();
     }
-    const finalAuthFailure = await checkRecoveryOwner(descriptor.userId);
+    const finalAuthFailure = await getRecoveryAuthFailure(descriptor.userId);
     if (finalAuthFailure) return finalAuthFailure;
 
     return await db.transaction(
@@ -448,7 +448,9 @@ function isRecoveryInput(input: PrepareProviderConflictRecoveryInput): boolean {
 }
 
 // A network outage prevents verification but does not prove a change of owner.
-async function checkRecoveryOwner(userId: string) {
+async function getRecoveryAuthFailure(
+  userId: string,
+): Promise<ReturnType<typeof blocked> | ReturnType<typeof retryable> | undefined> {
   try {
     const { data, error } = await supabase.auth.getUser();
     if (isAuthRetryableFetchError(error)) return retryable();
@@ -473,7 +475,7 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
   } catch {
     response = undefined;
   }
-  const authFailure = await checkRecoveryOwner(userId);
+  const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
   if (!response || response.error) return retryable();
 
@@ -508,7 +510,7 @@ async function getRemoteAffectedSelections(
     .from(REMOTE_TABLES.provider_plan_selections)
     .select(REMOTE_SELECTS.provider_plan_selections)
     .in('id', selectionIds) as unknown as { data: unknown; error: unknown };
-  const authFailure = await checkRecoveryOwner(userId);
+  const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
   if (result.error) {
     return { status: 'retryable-error' };
@@ -541,7 +543,7 @@ async function getRemoteAffectedSessions(
     .from(REMOTE_TABLES.sessions)
     .select(REMOTE_SELECTS.sessions)
     .in('id', sessionIds) as unknown as { data: unknown; error: unknown };
-  const authFailure = await checkRecoveryOwner(userId);
+  const authFailure = await getRecoveryAuthFailure(userId);
   if (authFailure) return authFailure;
   if (result.error) {
     return { status: 'retryable-error' };
