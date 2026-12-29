@@ -27,7 +27,7 @@ function history(t) {
   return {
     commit,
     git,
-    check: (...args) => spawnSync(process.execPath, [checker, ...args], { cwd, env, encoding: 'utf8' }),
+    check: (...args) => spawnSync(process.execPath, [checker, ...args], { cwd, env, encoding: 'utf8', timeout: 10_000 }),
   }
 }
 
@@ -125,6 +125,17 @@ describe('commit message check', () => {
       'Fixes #466, #467',
       'Closes: owner/repo#1\nResolves: https://example.invalid/issues/2',
       'Reviewed-by: Test\n <test@example.invalid>',
+      'Issue: #466',
+      'Related: #466',
+      'See: #1',
+      'Part of #466',
+      'Refs: #1 and #2',
+      'Refs: #1; #2 & #3',
+      'Refs: ABC-123',
+      'Fixes GH-12',
+      'Link: https://example.invalid/a',
+      'Reviewed-on: https://example.invalid/b',
+      `Refs ${Array(40).fill('http://a').join(',')}`,
     ]
     const ids = bodies.map(body => commit(`fix: handle input\n\n${body}`))
 
@@ -143,6 +154,8 @@ describe('commit message check', () => {
       'Reason: offline edits were lost.',
       'Why: the retry dropped edits.\nImpact: drivers lost sessions.',
       'Fixes: the crash when the queue is empty.',
+      'See #1 for the retry that dropped queued edits.',
+      `Refs ${Array(40).fill('http://a').join(',')} explain the retry.`,
       'Refs: #1\n\nKeep the queued edit after a retry.',
       'BREAKING CHANGE: an owner is now required.\n\nRefs: #1',
       'Bumps a tool.\n\n---\nupdated-dependencies:\n- dependency-name: tool\n...\n\nSigned-off-by: bot <bot@example.invalid>',

@@ -19,19 +19,27 @@ function git(...args) {
 // Lines that attribute or link a change without explaining it. Git's own trailer
 // parser is unsuitable: it also reads "Reason: ..." as a trailer and reports only
 // the last block.
-const reference = String.raw`(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/\S+|[0-9a-f]{7,40})`
-const metadata = [
+const attribution = [
   /^(?:[a-z0-9-]+-by|cc|change-id)\s*:/i,
   /^\(cherry picked from commit [0-9a-f]+\)$/i,
-  new RegExp(String.raw`^(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?)(?:\s*:\s*|\s+)${reference}(?:[\s,]+${reference})*\.?$`, 'i'),
 ]
+const referenceKey = /^(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|see|issues?|related(?: to)?|part of|link|reviewed-on)(?:\s*:|\s)/i
+// Issue, URL, commit or ticket. Tokens are tested one at a time to avoid backtracking.
+const reference = /^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/\S+|[0-9a-fA-F]{7,40}|[A-Z][A-Z0-9]*-\d+)\.?$/
+
+function isMetadata(line) {
+  if (attribution.some(pattern => pattern.test(line))) return true
+  const key = referenceKey.exec(line)
+  return key !== null && line.slice(key[0].length).split(/[\s,;&]+/)
+    .every(token => !token || token.toLowerCase() === 'and' || reference.test(token))
+}
 
 function explains(lines) {
   let inMetadata = false
   return lines.some(line => {
     // An indented line continues the metadata line above it.
     if (inMetadata && /^\s+\S/.test(line)) return false
-    inMetadata = metadata.some(pattern => pattern.test(line.trim()))
+    inMetadata = isMetadata(line.trim())
     return !inMetadata && line.trim() !== ''
   })
 }
