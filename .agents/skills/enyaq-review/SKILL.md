@@ -54,7 +54,8 @@ when callers differ.
 ## Close the review
 
 Before fixing a parser or validator, list the kinds of input it receives. Test
-each kind, not only the reported example.
+each kind, not only the reported example. If a fix to the same code produces a
+second blocker, question the design before patching it again.
 
 Report the two verdicts separately, with blockers, follow-ups and evidence
 gaps. After a behavioral fix, give independent reviewers the previous
