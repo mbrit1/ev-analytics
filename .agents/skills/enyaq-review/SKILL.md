@@ -23,6 +23,8 @@ change without editing it, publishing or starting another review.
   and supporting rule or requirement. Compare with the base to distinguish
   introduced defects from pre-existing risks. Flag adjacent work separately
   without extending implementation scope.
+- A blocker is a defect this change introduced, with a reproducible trigger
+  and a real consequence. Report everything else as an optional follow-up.
 
 ## Standards brief
 
@@ -50,13 +52,17 @@ when callers differ.
 
 ## Close the review
 
+Before fixing a parser or validator, list the kinds of input it receives. Test
+each kind, not only the reported example.
+
 Report the two verdicts separately, with blockers, follow-ups and evidence
 gaps. After a behavioral fix, give independent reviewers the previous
 reviewed revision, the new diff, the original requirement and affected
 callers. Recheck the failure class with a different example and check for
 regressions. A focused follow-up suffices when the original scope still holds.
 
-Repeat for subsequent behavioral fixes. Before handoff, compare the reviewed
+Repeat for subsequent behavioral fixes. The review ends once the blockers are
+fixed and checked, even if optional follow-ups remain. Before handoff, compare the reviewed
 revision and working tree with the delivery candidate. Report the reviewed
 commit and any remaining differences or unresolved findings. If independent
 review is unavailable, state that gap explicitly.
