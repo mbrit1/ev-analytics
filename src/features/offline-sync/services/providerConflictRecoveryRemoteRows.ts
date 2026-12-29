@@ -1,13 +1,30 @@
 import type { ChargingSession, ProviderPlanSelection } from '../../../infra/db';
+import { selectRemoteFields } from '../model/remoteRowMapping';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
 
-export function toRemoteProviderPlanSelections(data: unknown, userId: string): ProviderPlanSelection[] | null {
+/** Selected fields before date conversion or other domain normalization. */
+export type RemoteReviewRow = Record<string, unknown> & { id: string };
+
+/** Keep the same rows for decoding and stale-review checks. */
+export function selectReviewRows(
+  table: 'charging_plans' | 'provider_plan_selections' | 'sessions',
+  data: unknown,
+): RemoteReviewRow[] | null {
   if (!Array.isArray(data)) return null;
-  const selections: ProviderPlanSelection[] = [];
+  const rows: RemoteReviewRow[] = [];
   for (const value of data) {
     if (!value || typeof value !== 'object') return null;
-    const raw = value as Record<string, unknown>;
-    if (raw.user_id !== userId || typeof raw.id !== 'string'
+    const fields = selectRemoteFields(table, value);
+    if (typeof fields.id !== 'string') return null;
+    rows.push({ ...fields, id: fields.id });
+  }
+  return rows;
+}
+
+export function toRemoteProviderPlanSelections(data: RemoteReviewRow[], userId: string): ProviderPlanSelection[] | null {
+  const selections: ProviderPlanSelection[] = [];
+  for (const raw of data) {
+    if (raw.user_id !== userId
       || typeof raw.provider_id !== 'string' || typeof raw.tariff_plan_id !== 'string'
       || !isTariffPriceSnapshot(raw.price_snapshot)) {
       return null;
@@ -68,16 +85,13 @@ function toCanonicalRemoteSelectionShape(selection: ProviderPlanSelection): Reco
 }
 
 export function toRemotePlanModeSessions(
-  data: unknown,
+  data: RemoteReviewRow[],
   userId: string,
 ): Array<Extract<ChargingSession, { session_mode: 'plan' }>> | null {
-  if (!Array.isArray(data)) return null;
   const sessions: Array<Extract<ChargingSession, { session_mode: 'plan' }>> = [];
-  for (const value of data) {
-    if (!value || typeof value !== 'object') return null;
-    const raw = value as Record<string, unknown>;
+  for (const raw of data) {
     if (raw.user_id !== userId || raw.session_mode !== 'plan'
-      || typeof raw.id !== 'string' || typeof raw.provider_id !== 'string'
+      || typeof raw.provider_id !== 'string'
       || typeof raw.tariff_plan_id !== 'string' || typeof raw.provider_name_snapshot !== 'string'
       || (raw.charging_type !== 'AC' && raw.charging_type !== 'DC')
       || typeof raw.kwh_billed !== 'number' || typeof raw.total_cost !== 'number'

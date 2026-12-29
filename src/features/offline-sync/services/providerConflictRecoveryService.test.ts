@@ -121,6 +121,57 @@ const buildTerminalOutbox = (
   ...overrides,
 });
 
+async function seedStagedGraph() {
+  const stagedProvider = buildStagedProvider();
+  const stagedPlan = buildChargingPlan({ id: 'staged-plan', provider_id: stagedProvider.id });
+  const stamp = new Date('2026-08-25T10:00:00.000Z');
+  const selection: ProviderPlanSelection = {
+    id: 'staged-selection',
+    user_id: 'user-1',
+    provider_id: stagedProvider.id,
+    tariff_plan_id: stagedPlan.id,
+    valid_from: stamp,
+    valid_to: null,
+    price_snapshot: { label: 'Ionity', kWhPrice: 79 },
+    created_at: stamp,
+    updated_at: stamp,
+  };
+  const session: Extract<ChargingSession, { session_mode: 'plan' }> = {
+    id: 'staged-session',
+    user_id: 'user-1',
+    provider_id: stagedProvider.id,
+    provider_name_snapshot: 'Ionity',
+    tariff_plan_id: stagedPlan.id,
+    plan_selection_id: null,
+    session_timestamp: stamp,
+    charging_type: 'DC',
+    kwh_billed: 10,
+    total_cost: 790,
+    session_mode: 'plan',
+    applied_session_fee: 0,
+    created_at: stamp,
+    updated_at: stamp,
+  };
+  await db.providers.add(stagedProvider);
+  await db.charging_plans.add(stagedPlan);
+  await db.provider_plan_selections.add(selection);
+  await db.sessions.add(session);
+  const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+  await db.sync_outbox.bulkAdd([
+    { table_name: 'charging_plans', action: 'INSERT', payload: stagedPlan, timestamp: stamp },
+    { table_name: 'provider_plan_selections', action: 'INSERT', payload: selection, timestamp: stamp },
+    { table_name: 'sessions', action: 'INSERT', payload: session, timestamp: stamp },
+  ]);
+  const canonical = { provider_id: 'canonical-provider' };
+  const remote = {
+    providers: buildStagedProvider({ id: canonical.provider_id }),
+    charging_plans: { ...stagedPlan, ...canonical },
+    provider_plan_selections: { ...selection, ...canonical },
+    charging_sessions: { ...session, ...canonical },
+  };
+  return { terminalOutboxId, stagedPlan, selection, session, remote };
+}
+
 /**
  * RED contract tests for read-only provider-conflict recovery preparation.
  *
@@ -183,46 +234,7 @@ describe('prepareProviderConflictRecovery', () => {
 
   it('requests these columns from each table it verifies', async () => {
     // Arrange: a staged graph with every record type, each covered by its queued write.
-    const stagedProvider = buildStagedProvider();
-    const stagedPlan = buildChargingPlan({ id: 'staged-plan', provider_id: stagedProvider.id });
-    const stamp = new Date('2026-08-25T10:00:00.000Z');
-    const selection: ProviderPlanSelection = {
-      id: 'staged-selection',
-      user_id: 'user-1',
-      provider_id: stagedProvider.id,
-      tariff_plan_id: stagedPlan.id,
-      valid_from: stamp,
-      valid_to: null,
-      price_snapshot: { label: 'Ionity', kWhPrice: 79 },
-      created_at: stamp,
-      updated_at: stamp,
-    };
-    const session: Extract<ChargingSession, { session_mode: 'plan' }> = {
-      id: 'staged-session',
-      user_id: 'user-1',
-      provider_id: stagedProvider.id,
-      provider_name_snapshot: 'Ionity',
-      tariff_plan_id: stagedPlan.id,
-      plan_selection_id: null,
-      session_timestamp: stamp,
-      charging_type: 'DC',
-      kwh_billed: 10,
-      total_cost: 790,
-      session_mode: 'plan',
-      applied_session_fee: 0,
-      created_at: stamp,
-      updated_at: stamp,
-    };
-    await db.providers.add(stagedProvider);
-    await db.charging_plans.add(stagedPlan);
-    await db.provider_plan_selections.add(selection);
-    await db.sessions.add(session);
-    const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
-    await db.sync_outbox.bulkAdd([
-      { table_name: 'charging_plans', action: 'INSERT', payload: stagedPlan, timestamp: stamp },
-      { table_name: 'provider_plan_selections', action: 'INSERT', payload: selection, timestamp: stamp },
-      { table_name: 'sessions', action: 'INSERT', payload: session, timestamp: stamp },
-    ]);
+    const { terminalOutboxId } = await seedStagedGraph();
     const requested: Record<string, string> = {};
     supabaseMock.from.mockImplementation((table: string) => {
       const query = createRemoteQuery(
@@ -1092,6 +1104,92 @@ describe('confirmProviderConflictRecovery', () => {
       staged_provider_id: stagedProvider.id,
       canonical_provider_id: 'canonical-provider',
     });
+  });
+
+  it.each([
+    ['tariff microseconds', 'charging_plans', { updated_at: '2026-08-25T10:00:00.000001Z' }, { updated_at: '2026-08-25T10:00:00.000002Z' }],
+    ['selection offset', 'provider_plan_selections', { valid_from: '2026-08-25T10:00:00Z' }, { valid_from: '2026-08-25T12:00:00+02:00' }],
+    ['session microseconds', 'charging_sessions', { session_timestamp: '2026-08-25T10:00:00.000001Z' }, { session_timestamp: '2026-08-25T10:00:00.000002Z' }],
+    ['missing to null', 'providers', {}, { deleted_at: null }],
+    ['null to missing', 'provider_plan_selections', { deleted_at: null }, {}],
+    ['omitted to present undefined', 'charging_plans', {}, { deleted_at: undefined }],
+  ] as const)('blocks a change in %s after preparation', async (_label, table, before, after) => {
+    // Arrange
+    const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
+    let changes: object = before;
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) =>
+      createRemoteQuery([name === table ? { ...remote[name], ...changes } : remote[name]]));
+    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+    expect(preparation.status).toBe('ready');
+    if (preparation.status !== 'ready') return;
+    const queued = await db.sync_outbox.toArray();
+
+    // Act
+    changes = after;
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+
+    // Assert
+    expect(result.status).toBe('blocked');
+    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
+    expect(await db.charging_plans.toArray()).toEqual([stagedPlan]);
+    expect(await db.provider_plan_selections.toArray()).toEqual([selection]);
+    expect(await db.sessions.toArray()).toEqual([session]);
+    expect(await db.sync_outbox.toArray()).toEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
+  it.each([
+    ['refreshed preflight', 2],
+    ['final read', 3],
+  ] as const)('blocks a timestamp change visible only during the %s', async (_phase, changedRead) => {
+    // Arrange
+    const { terminalOutboxId, remote } = await seedStagedGraph();
+    let sessionReads = 0;
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
+      if (name !== 'charging_sessions') return createRemoteQuery([remote[name]]);
+      sessionReads += 1;
+      const timestamp = sessionReads === changedRead ? '2026-08-25T10:00:00.000002Z' : '2026-08-25T10:00:00.000001Z';
+      return createRemoteQuery([{ ...remote[name], session_timestamp: timestamp }]);
+    });
+    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+    expect(preparation.status).toBe('ready');
+    if (preparation.status !== 'ready') return;
+
+    // Act
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+
+    // Assert
+    expect(result.status).toBe('blocked');
+    expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
+  it('confirms unchanged selected fields despite extra columns and preserves completion evidence', async () => {
+    // Arrange
+    const { terminalOutboxId, remote } = await seedStagedGraph();
+    let extra = 'original';
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) =>
+      createRemoteQuery([{
+        ...remote[name],
+        updated_at: '2026-08-25T10:00:00.000001Z',
+        valid_period: extra,
+        unexpected: extra,
+      }]));
+    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+    expect(preparation.status).toBe('ready');
+    if (preparation.status !== 'ready') return;
+
+    // Act
+    extra = 'changed';
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+
+    // Assert
+    expect(result.status).toBe('reconciled');
+    expect(await db.provider_reconciliations.get(terminalOutboxId)).toMatchObject({
+      review_serialization: preparation.descriptor.reviewVersion,
+    });
+    await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor))
+      .resolves.toEqual({ status: 'already-reconciled' });
   });
 
   it('blocks confirmation when the authenticated user changes after the final remote preflight', async () => {

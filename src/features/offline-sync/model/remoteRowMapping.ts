@@ -91,13 +91,29 @@ const CHARGING_SESSION_COLUMNS = [
   'deleted_at',
 ] as const satisfies readonly (keyof ChargingSession)[];
 
+const REMOTE_COLUMNS = {
+  providers: PROVIDER_COLUMNS,
+  charging_plans: CHARGING_PLAN_COLUMNS,
+  provider_plan_selections: PROVIDER_PLAN_SELECTION_COLUMNS,
+  sessions: CHARGING_SESSION_COLUMNS,
+} as const satisfies Record<SyncOutbox['table_name'], readonly string[]>;
+
 /** Columns requested when reading each table, keyed by local table name. */
 export const REMOTE_SELECTS: Record<SyncOutbox['table_name'], string> = {
-  providers: PROVIDER_COLUMNS.join(', '),
-  charging_plans: CHARGING_PLAN_COLUMNS.join(', '),
-  provider_plan_selections: PROVIDER_PLAN_SELECTION_COLUMNS.join(', '),
-  sessions: CHARGING_SESSION_COLUMNS.join(', '),
+  providers: REMOTE_COLUMNS.providers.join(', '),
+  charging_plans: REMOTE_COLUMNS.charging_plans.join(', '),
+  provider_plan_selections: REMOTE_COLUMNS.provider_plan_selections.join(', '),
+  sessions: REMOTE_COLUMNS.sessions.join(', '),
 };
+
+/** Preserve original values and absent keys for the columns in the SELECT. */
+export function selectRemoteFields(table: SyncOutbox['table_name'], row: object): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const key of REMOTE_COLUMNS[table]) {
+    if (Object.hasOwn(row, key)) fields[key] = (row as Record<string, unknown>)[key];
+  }
+  return fields;
+}
 
 type RemoteProviderPayload = Pick<
   Provider,

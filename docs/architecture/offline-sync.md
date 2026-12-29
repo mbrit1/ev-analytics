@@ -112,6 +112,13 @@ own transactions, so a stale writer cannot recreate a staged reference. The
 full recovery contract, including blocked and retryable outcomes, is in
 [ADR 010](../adr/010-provider-conflict-reconciliation.md).
 
+Preparation and both confirmation checks compare the original values and key
+presence of the selected server fields. A timestamp written differently or a
+missing field returned as `null` requires a fresh review. Extra columns are
+ignored. Recovery uses decoded rows to check whether the records fit together
+and keeps the deterministic serialization of local rows and queued writes.
+See [ADR 015](../adr/015-remote-row-mapping.md#detecting-a-stale-review).
+
 The recovery database upgrade adds local-only durable completion evidence. It is
 a forward-only runtime floor: the upgrade closes open older Dexie connections,
 but an older bundle can subsequently reopen the database and is unsupported.

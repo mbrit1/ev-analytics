@@ -27,11 +27,13 @@ import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
   asDate,
+  selectReviewRows,
+  type RemoteReviewRow,
   toRemotePlanModeSessions,
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
 import { fromRemoteAffiliation } from '../model/affiliationWire';
-import { REMOTE_SELECTS, REMOTE_TABLES } from '../model/remoteRowMapping';
+import { REMOTE_SELECTS, REMOTE_TABLES, selectRemoteFields } from '../model/remoteRowMapping';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
@@ -56,8 +58,13 @@ interface RemoteProvider {
   deleted_at?: string | Date | null;
 }
 
+interface ReviewedRows<T> {
+  rows: T[];
+  reviewRows: RemoteReviewRow[];
+}
+
 type RemoteAffectedRows<T> =
-  | { status: 'ready'; rows: T[] }
+  | ({ status: 'ready' } & ReviewedRows<T>)
   | { status: 'blocked' }
   | { status: 'retryable-error' };
 
@@ -68,9 +75,9 @@ interface ProviderConflictRecoveryReviewInput {
   canonicalProvider: RemoteProvider;
   local: StagedProviderGraph;
   remote: {
-    canonicalPlans: readonly ChargingPlan[];
-    affectedSelections: readonly ProviderPlanSelection[];
-    affectedSessions: readonly Extract<ChargingSession, { session_mode: 'plan' }>[];
+    canonicalPlans: readonly RemoteReviewRow[];
+    affectedSelections: readonly RemoteReviewRow[];
+    affectedSessions: readonly RemoteReviewRow[];
   };
 }
 
@@ -81,7 +88,7 @@ function buildProviderConflictRecoveryReviewVersion(
     authenticatedUserId: input.authenticatedUserId,
     terminalOutbox: input.terminalOutbox,
     stagedProvider: input.stagedProvider,
-    canonicalProvider: input.canonicalProvider,
+    canonicalProvider: selectRemoteFields('providers', input.canonicalProvider),
     local: {
       plans: sortRows(input.local.plans),
       selections: sortRows(input.local.selections),
@@ -173,20 +180,20 @@ export async function prepareProviderConflictRecovery(
   if (!canonicalPlans || !hasCompatibleCanonicalLocalGraph(
     localGraph,
     canonicalProvider,
-    canonicalPlans,
+    canonicalPlans.rows,
     input.userId,
   )) {
     return blocked();
   }
   const tariffConflict = evaluateProviderRebindTariffConflicts({
     stagedPlans: inspection.plans.filter((stagedPlan) => {
-      const canonicalPlan = canonicalPlans.find((plan) => plan.id === stagedPlan.id);
+      const canonicalPlan = canonicalPlans.rows.find((plan) => plan.id === stagedPlan.id);
       return canonicalPlan === undefined || !matchesRemoteChargingPlan(
         { ...stagedPlan, provider_id: canonicalProvider.id },
         canonicalPlan,
       );
     }),
-    canonicalPlans,
+    canonicalPlans: canonicalPlans.rows,
   });
   if (tariffConflict.kind !== 'safe') {
     return blocked('tariff-ambiguity');
@@ -221,16 +228,11 @@ export async function prepareProviderConflictRecovery(
     terminalOutbox,
     stagedProvider,
     canonicalProvider,
-    local: {
-      plans: sortRows(inspection.plans),
-      selections: sortRows(inspection.selections),
-      sessions: sortRows(inspection.sessions),
-      outbox: sortOutbox(inspection.outbox),
-    },
+    local: inspection,
     remote: {
-      canonicalPlans: sortRows(canonicalPlans),
-      affectedSelections: sortRows(remoteSelections.rows),
-      affectedSessions: sortRows(remoteSessions.rows),
+      canonicalPlans: canonicalPlans.reviewRows,
+      affectedSelections: remoteSelections.reviewRows,
+      affectedSessions: remoteSessions.reviewRows,
     },
   });
 
@@ -392,16 +394,11 @@ export async function confirmProviderConflictRecovery(
           terminalOutbox,
           stagedProvider,
           canonicalProvider,
-          local: {
-            plans: sortRows(inspection.plans),
-            selections: sortRows(inspection.selections),
-            sessions: sortRows(inspection.sessions),
-            outbox: sortOutbox(inspection.outbox),
-          },
+          local: inspection,
           remote: {
-            canonicalPlans: sortRows(canonicalPlans),
-            affectedSelections: sortRows(remoteSelections.rows),
-            affectedSessions: sortRows(remoteSessions.rows),
+            canonicalPlans: canonicalPlans.reviewRows,
+            affectedSelections: remoteSelections.reviewRows,
+            affectedSessions: remoteSessions.reviewRows,
           },
         });
         if (currentReviewVersion !== descriptor.reviewVersion) {
@@ -503,7 +500,7 @@ async function getRemoteCanonicalProvider(userId: string, providerId: string): P
   return matches.length === 1 ? matches[0] : null;
 }
 
-async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<ChargingPlan[] | null> {
+async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<ReviewedRows<ChargingPlan> | null> {
   const result = await supabase
     .from(REMOTE_TABLES.charging_plans)
     .select(REMOTE_SELECTS.charging_plans)
@@ -521,7 +518,7 @@ async function getRemoteAffectedSelections(
   outbox: readonly SyncOutbox[],
 ): Promise<RemoteAffectedRows<ProviderPlanSelection>> {
   if (selections.length === 0) {
-    return { status: 'ready', rows: [] };
+    return { status: 'ready', rows: [], reviewRows: [] };
   }
 
   const selectionIds = selections.map((selection) => selection.id).sort();
@@ -536,7 +533,9 @@ async function getRemoteAffectedSelections(
     return { status: 'retryable-error' };
   }
 
-  const remoteSelections = toRemoteProviderPlanSelections(result.data, userId);
+  const reviewRows = selectReviewRows('provider_plan_selections', result.data);
+  if (!reviewRows) return { status: 'blocked' };
+  const remoteSelections = toRemoteProviderPlanSelections(reviewRows, userId);
   if (!remoteSelections || !areCompatibleRemoteSelections(
     selections,
     remoteSelections,
@@ -545,7 +544,7 @@ async function getRemoteAffectedSelections(
   )) {
     return { status: 'blocked' };
   }
-  return { status: 'ready', rows: remoteSelections };
+  return { status: 'ready', rows: remoteSelections, reviewRows };
 }
 
 async function getRemoteAffectedSessions(
@@ -555,7 +554,7 @@ async function getRemoteAffectedSessions(
   outbox: readonly SyncOutbox[],
 ): Promise<RemoteAffectedRows<Extract<ChargingSession, { session_mode: 'plan' }>>> {
   if (sessions.length === 0) {
-    return { status: 'ready', rows: [] };
+    return { status: 'ready', rows: [], reviewRows: [] };
   }
 
   const sessionIds = sessions.map((session) => session.id).sort();
@@ -570,7 +569,9 @@ async function getRemoteAffectedSessions(
     return { status: 'retryable-error' };
   }
 
-  const remoteSessions = toRemotePlanModeSessions(result.data, userId);
+  const reviewRows = selectReviewRows('sessions', result.data);
+  if (!reviewRows) return { status: 'blocked' };
+  const remoteSessions = toRemotePlanModeSessions(reviewRows, userId);
   if (!remoteSessions || !areCompatibleRemoteSessions(
     sessions,
     remoteSessions,
@@ -579,7 +580,7 @@ async function getRemoteAffectedSessions(
   )) {
     return { status: 'blocked' };
   }
-  return { status: 'ready', rows: remoteSessions };
+  return { status: 'ready', rows: remoteSessions, reviewRows };
 }
 
 function getDurableOutboxCoverage<T extends { id: string; user_id: string }>(
@@ -907,14 +908,13 @@ function normalizedProviderName(name: string): string {
   return normalizeProviderName(name).toLocaleLowerCase();
 }
 
-function toRemoteChargingPlans(data: unknown, userId: string, providerId: string): ChargingPlan[] | null {
-  if (!Array.isArray(data)) return null;
+function toRemoteChargingPlans(data: unknown, userId: string, providerId: string): ReviewedRows<ChargingPlan> | null {
+  const reviewRows = selectReviewRows('charging_plans', data);
+  if (!reviewRows) return null;
   const plans: ChargingPlan[] = [];
-  for (const value of data) {
-    if (!value || typeof value !== 'object') return null;
-    const raw = value as Record<string, unknown>;
+  for (const raw of reviewRows) {
     if (raw.user_id !== userId || raw.provider_id !== providerId
-      || typeof raw.id !== 'string' || typeof raw.name !== 'string'
+      || typeof raw.name !== 'string'
       || typeof raw.monthly_base_fee !== 'number' || typeof raw.session_fee !== 'number') {
       return null;
     }
@@ -942,7 +942,7 @@ function toRemoteChargingPlans(data: unknown, userId: string, providerId: string
       deleted_at: deletedAt as Date | undefined,
     } as ChargingPlan);
   }
-  return plans;
+  return { rows: plans, reviewRows };
 }
 
 function isProvider(value: unknown): value is Provider {
