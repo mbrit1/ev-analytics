@@ -48,7 +48,7 @@ Shared UUIDs identify the same domain rows locally and remotely. Supabase RLS re
 
 ## Session identity
 
-Charging sessions use a mode-discriminated identity contract. Plan sessions require a saved `provider_id` and `tariff_plan_id` and cannot carry ad-hoc pricing. Ad-hoc sessions require `provider_id`, `tariff_plan_id`, and `plan_selection_id` to be null; their nonblank `provider_name_snapshot` is the billing provider, while `ad_hoc_pricing.cpoName` is optional charging-station-operator context. Saving an ad-hoc session does not create a provider, charging plan, or tariff selection row. The mode/linkage invariant is represented by the local discriminated union, validated during remote hydration, and enforced by Supabase constraints.
+Charging sessions use a mode-discriminated identity contract. Plan sessions require a saved `provider_id` and `tariff_plan_id` and cannot carry ad-hoc pricing. Ad-hoc sessions require `provider_id`, `tariff_plan_id`, and `plan_selection_id` to be null; their nonblank `provider_name_snapshot` is the billing provider, while `ad_hoc_pricing.cpoName` is optional charging-station-operator context. Saving an ad-hoc session does not create a provider, charging plan, or tariff selection row. The mode/linkage invariant is represented by the local discriminated union, validated during download and provider conflict recovery, and enforced by Supabase constraints.
 
 ## Adding or changing a field
 
@@ -63,19 +63,31 @@ records have their own lists and mappings in the same files.
 | Local type, plus a new Dexie version for an index or backfill | [`db.ts`](../../src/infra/db/db.ts) |
 | Column, constraint and default | [`schema.sql`](../../supabase/schema.sql) |
 | Input, validation and edits | [`SessionForm`](../../src/features/charging-sessions/components/SessionForm.tsx) and [`sessionService`](../../src/features/charging-sessions/services/sessionService.ts). New and repriced receipts are built field by field. |
-| Remote table name, selected columns, provider and tariff decoding and upload payload | [`remoteRowMapping`](../../src/features/offline-sync/model/remoteRowMapping.ts) |
-| Session download validation | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
+| Remote table name, selected columns, row decoding and upload payload | [`remoteRowMapping`](../../src/features/offline-sync/model/remoteRowMapping.ts) |
+| Download ownership checks and local writes | [`syncEngine`](../../src/features/offline-sync/services/syncEngine.ts) |
 | Recovery validation of related records and comparison with local rows | [`providerConflictRecoveryService`](../../src/features/offline-sync/services/providerConflictRecoveryService.ts) and [`providerConflictRecoveryRemoteRows`](../../src/features/offline-sync/services/providerConflictRecoveryRemoteRows.ts) |
 | Sample data | [`seed-data.ts`](../../src/mocks/seed-data.ts) and [`seed.sql`](../../supabase/seed.sql) |
 
-Download and recovery share decoders for providers and tariff versions.
+Download and recovery share decoders for providers, tariff versions and sessions.
 Recovery also decodes tariff selections. The decoders check identifiers,
-names, required fees and selection snapshots, discard extra columns and convert Date objects and
-valid ISO date strings (starting `YYYY-MM-DD`) to Dates. A missing or null deletion marker becomes
+names, dates, required amounts and tariff selection price snapshots. Session
+decoding also checks the charging type, session mode, plan links and ad-hoc
+pricing, and that any price snapshot is an object. The decoders discard extra
+columns and accept Date objects, `YYYY-MM-DD` dates and complete ISO or
+PostgreSQL timestamps. They reject impossible calendar days, hour 24 and stray
+text. Offsets and fractional seconds remain in the original review fields.
+A missing or null deletion marker becomes
 `undefined`, so a later upload omits it. A missing or null tariff end date becomes
 `null`. Cleared optional prices, notes and affiliation become `undefined`.
 Zero prices and nested snapshot values survive. Recovery separately keeps the original
 selected values for [stale review checks](offline-sync.md#provider-conflict-recovery).
+
+Session history retains the original links and pricing snapshots, including
+an empty `price_snapshot` object. The decoder derives `pricing_context` as
+`ad_hoc` for one-off receipts and leaves it undefined for plan sessions.
+A null tariff name or selection ID stays null. Missing or null measurements
+are unavailable locally, while recorded zeros remain zero. Nested pricing
+values are preserved.
 
 An upsert leaves an omitted column unchanged, so a value the driver can clear
 must be uploaded as `null`. Tariff and session uploads do this. Leave

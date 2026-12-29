@@ -3584,25 +3584,26 @@ describe('syncEngine', () => {
   })
 
   it.each([
-    ['plan session without a provider', { ...buildChargingSession(), provider_id: null }, 'Plan charging session requires a provider id'],
-    ['ad-hoc session with a provider link', { ...buildAdHocChargingSession(), provider_id: 'provider-linked' }, 'Ad-hoc charging session cannot include a provider id'],
-    ['ad-hoc session without a billing-provider snapshot', { ...buildAdHocChargingSession(), provider_name_snapshot: '   ' }, 'Invalid charging session base fields'],
+    ['session with a malformed date', { ...buildChargingSession(), session_timestamp: '2026-02-01junk' }, 'session_timestamp'],
+    ['plan session without a provider', { ...buildChargingSession(), provider_id: null }, 'provider_id'],
+    ['ad-hoc session with a provider link', { ...buildAdHocChargingSession(), provider_id: 'provider-linked' }, 'provider_id'],
+    ['ad-hoc session without a billing-provider snapshot', { ...buildAdHocChargingSession(), provider_name_snapshot: '   ' }, 'provider_name_snapshot'],
     ['ad-hoc session with a blank CPO snapshot', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: { cpoName: '   ', pricePerKwh: 59 },
-    }, 'Ad-hoc charging session has an invalid CPO snapshot'],
+    }, 'ad_hoc_pricing'],
     ['ad-hoc session with a non-string CPO snapshot', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: { cpoName: 42, pricePerKwh: 59 },
-    }, 'Ad-hoc charging session has an invalid CPO snapshot'],
+    }, 'ad_hoc_pricing'],
     ['ad-hoc session with an invalid session fee', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: { cpoName: 'TEAG', pricePerKwh: 59, pricePerSession: '199' },
-    }, 'Ad-hoc charging session has an invalid session-fee snapshot'],
+    }, 'ad_hoc_pricing'],
     ['ad-hoc session with malformed other fees', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: { cpoName: 'TEAG', pricePerKwh: 59, otherFees: { amount: 50 } },
-    }, 'Ad-hoc charging session has invalid other-fee snapshots'],
+    }, 'ad_hoc_pricing'],
     ['ad-hoc session with an invalid other-fee amount', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: {
@@ -3610,12 +3611,12 @@ describe('syncEngine', () => {
         pricePerKwh: 59,
         otherFees: [{ label: 'Parking', amount: 12.5 }],
       },
-    }, 'Ad-hoc charging session has invalid other-fee snapshots'],
+    }, 'ad_hoc_pricing'],
     ['ad-hoc session with a non-string receipt URL', {
       ...buildAdHocChargingSession(),
       ad_hoc_pricing: { cpoName: 'TEAG', pricePerKwh: 59, receiptUrl: 42 },
-    }, 'Ad-hoc charging session has an invalid receipt URL snapshot'],
-  ])('rejects %s before writing the session batch', async (_description, invalidSession, errorMessage) => {
+    }, 'ad_hoc_pricing'],
+  ])('rejects %s before writing the session batch', async (_description, invalidSession, field) => {
     // Arrange: Keep an existing row that an invalid remote batch must not replace.
     const existingSession = buildChargingSession({ id: 'existing-session' })
     await db.sessions.add(existingSession)
@@ -3629,14 +3630,70 @@ describe('syncEngine', () => {
     }) as unknown as ReturnType<typeof supabase.from>)
 
     // Act: Attempt to hydrate a session batch containing an invalid row.
-    await initialSync()
+    const result = await initialSync()
 
     // Assert: Validation is atomic for the session table.
     expect(await db.sessions.toArray()).toEqual([existingSession])
-    expect(consoleErrorSpy).toHaveBeenCalledWith(
-      'Error hydrating data for sessions:',
-      errorMessage
-    )
+    expect(result.sessions).toEqual({ status: 'failed', failureKind: 'invalid_data' })
+    expect(consoleErrorSpy.mock.calls).toEqual([[{ entity: 'sessions', field, category: expect.any(String) }]])
+  })
+
+  it.each([
+    ['null response', null],
+    ['non-array response', {}],
+    ['identical duplicates', [buildChargingSession(), buildChargingSession()]],
+    ['duplicate across owners', [buildChargingSession(), buildChargingSession({ user_id: 'other' })]],
+    ['malformed foreign row', [
+      buildChargingSession(), { ...buildAdHocChargingSession({ user_id: 'other' }), charging_plan_name_snapshot: 3 },
+    ]],
+  ])('rejects a session batch with %s before filtering owners', async (_label, data) => {
+    // Arrange
+    const saved = buildChargingSession({ notes: 'offline' })
+    await db.sessions.add(saved)
+    vi.mocked(supabase.from).mockImplementation((table: string) => ({
+      select: async () => ({ data: table === 'charging_sessions' ? data : [], error: null }),
+    }) as unknown as ReturnType<typeof supabase.from>)
+
+    // Act
+    const result = await initialSync()
+
+    // Assert
+    expect(result).toEqual({
+      providers: { status: 'ready' }, charging_plans: { status: 'ready' },
+      sessions: { status: 'failed', failureKind: 'invalid_data' },
+    })
+    expect(await db.sessions.toArray()).toStrictEqual([saved])
+  })
+
+  it.each(['returned', 'rejected', 'write'])('isolates a %s session failure without exposing details', async failure => {
+    // Arrange
+    const error = new Error('private details')
+    vi.mocked(supabase.from).mockImplementation((table: string) => ({
+      select: async () => {
+        if (table !== 'charging_sessions') return { data: [], error: null }
+        if (failure === 'rejected') throw error
+        if (failure === 'returned') return { data: null, error }
+        return { data: [buildChargingSession()], error: null }
+      },
+    }) as unknown as ReturnType<typeof supabase.from>)
+    if (failure === 'write') {
+      function failWrite() { throw error }
+      db.sessions.hook('creating', failWrite)
+      onTestFinished(() => db.sessions.hook('creating').unsubscribe(failWrite))
+    }
+
+    // Act
+    const result = await initialSync()
+
+    // Assert
+    expect(result).toEqual({
+      providers: { status: 'ready' }, charging_plans: { status: 'ready' },
+      sessions: { status: 'failed', failureKind: failure === 'write' ? 'invalid_data' : 'network' },
+    })
+    expect(await db.sessions.count()).toBe(0)
+    expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({
+      entity: 'sessions', category: failure === 'write' ? 'write' : 'network',
+    })
   })
 
   it('isolates invalid session hydration from providers and charging plans', async () => {

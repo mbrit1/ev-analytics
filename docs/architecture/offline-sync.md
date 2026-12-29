@@ -160,11 +160,10 @@ blocked or awaiting recovery. Other versions continue to refresh. See
 Download, upload and provider conflict recovery take remote table names and
 column lists from [one mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts),
 which also builds every upload payload. Download and recovery share the
-provider and tariff version decoders. Only recovery reads tariff selections.
+provider, tariff version and session decoders. Only recovery reads tariff selections.
 A malformed response, invalid owner or duplicate ID fails the affected download
 before any rows in that batch are written. Recovery blocks at preparation or
-confirmation and can be retried after correction. Session validation remains
-specific to each caller. See [ADR 015](../adr/015-remote-row-mapping.md).
+confirmation and can be retried after correction. See [ADR 015](../adr/015-remote-row-mapping.md).
 
 A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
 as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
@@ -182,8 +181,13 @@ See [adding or changing a field](data-model.md#adding-or-changing-a-field).
 ### Pending charging sessions
 
 The [sync engine](../../src/features/offline-sync/services/syncEngine.ts) validates
-and normalizes the entire session response before opening a short, abortable
-Dexie write transaction over `sessions` and `sync_outbox`. It reads pending
+the entire session response before filtering by owner. An empty array is valid.
+Even a malformed foreign receipt fails the session download. Recovery accepts
+only plan sessions belonging to the authenticated owner. It checks compatibility
+using the decoded receipts and keeps the original selected fields for review.
+
+After validation, the engine opens a short, abortable Dexie write transaction
+over `sessions` and `sync_outbox`. It reads pending
 session IDs for the authenticated owner and checks local ownership in that
 transaction. It writes only the owner's unprotected receipts and never overwrites
 another owner's row. Any queued insert, edit or soft delete protects the latest
@@ -319,6 +323,6 @@ A request alone never clears an entry.
 
 - [Upload recovery banner](../../src/app/UploadRecoveryBanner.tsx) · [retry and missing receipt tests](../../src/app/App.uploadRecovery.test.tsx)
 - [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
-- [Provider and tariff round trips and validation](../../src/features/offline-sync/model/remoteRowMapping.test.ts)
+- [Remote row round trips and validation](../../src/features/offline-sync/model/remoteRowMapping.test.ts)
 - [Remote tables, columns and upload payloads](../../src/features/offline-sync/model/remoteRowMapping.ts) · [wire format tests](../../src/features/offline-sync/services/syncEngine.test.ts)
 - [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)
