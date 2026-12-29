@@ -250,7 +250,8 @@ function decodeTariffFields(entity: 'charging_plans' | 'provider_plan_selections
 function decodeChargingPlan(row: Record<string, unknown>): Decoded<ChargingPlan> {
   const common = decodeTariffFields('charging_plans', row);
   if (common.status === 'malformed') return common;
-  if (typeof row.name !== 'string' || !row.name.trim()) return malformed('charging_plans', 'invalid-name', 'name');
+  // The tariff name is optional in the form, so an empty one is a valid row.
+  if (typeof row.name !== 'string') return malformed('charging_plans', 'invalid-name', 'name');
   if (typeof row.monthly_base_fee !== 'number' || !Number.isFinite(row.monthly_base_fee)) {
     return malformed('charging_plans', 'invalid-number', 'monthly_base_fee');
   }

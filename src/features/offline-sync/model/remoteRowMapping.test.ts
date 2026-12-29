@@ -108,6 +108,55 @@ describe('tariff mapping', () => {
     expect(decodeChargingPlans([upload])).toMatchObject({ value: [{ row }] });
   });
 
+  it.each(['', '   '])('round-trips an unnamed tariff version called %j', (name) => {
+    // Arrange
+    const input = { ...plan, name };
+
+    // Act
+    const result = decodeChargingPlans([input]);
+
+    // Assert
+    if (result.status !== 'decoded') throw new Error('Expected an unnamed tariff');
+    const [{ row }] = result.value;
+    expect(row.name).toBe(name);
+    expect(decodeChargingPlans([encodeChargingPlan(row)])).toMatchObject({ value: [{ row }] });
+  });
+
+  it.each([
+    [{}, { valid_to: null }, null, undefined],
+    [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
+    [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
+  ] as const)('normalizes tariff version markers %j', (markers, sent, validTo, deletedAt) => {
+    // Arrange
+    const input = { ...plan, ...markers };
+
+    // Act
+    const result = decodeChargingPlans([input]);
+
+    // Assert
+    if (result.status !== 'decoded') throw new Error('Expected a tariff');
+    const [{ row }] = result.value;
+    expect(row.valid_to).toStrictEqual(validTo);
+    expect(row.deleted_at).toStrictEqual(deletedAt);
+    const upload = encodeChargingPlan(row);
+    expect(JSON.parse(JSON.stringify(upload))).toMatchObject(sent);
+    expect('deleted_at' in JSON.parse(JSON.stringify(upload))).toBe('deleted_at' in sent);
+    expect(decodeChargingPlans([upload])).toMatchObject({ value: [{ row }] });
+  });
+
+  it.each([Infinity, NaN, undefined])('rejects a tariff version with a monthly base fee of %s', (fee) => {
+    // Arrange
+    const input = { ...plan, monthly_base_fee: fee };
+
+    // Act
+    const result = decodeChargingPlans([input]);
+
+    // Assert
+    expect(result).toStrictEqual({
+      status: 'malformed', entity: 'charging_plans', field: 'monthly_base_fee', category: 'invalid-number',
+    });
+  });
+
   it.each([
     [{}, { valid_to: null }, null, undefined],
     [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
@@ -133,6 +182,7 @@ describe('tariff mapping', () => {
   it.each([
     ['tariff_plan_id', ' padded', 'invalid-id'],
     ['valid_to', '2026-02-30', 'invalid-date'],
+    ['price_snapshot', { kWhPrice: 0 }, 'invalid-snapshot'],
     ['price_snapshot', { label: 'Drive', kWhPrice: Infinity }, 'invalid-snapshot'],
     ['price_snapshot', { label: 'Drive', kWhPrice: 0, sessionFee: '0' }, 'invalid-snapshot'],
   ])('rejects invalid selection %s without logging values', (field, value, category) => {

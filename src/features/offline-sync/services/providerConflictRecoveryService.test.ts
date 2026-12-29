@@ -1230,12 +1230,22 @@ describe('confirmProviderConflictRecovery', () => {
     await expectConflictIntact(terminalOutboxId);
   });
 
-  it.each([
-    ['charging_plans', 1],
-    ['charging_plans', 3],
-    ['provider_plan_selections', 1],
-    ['provider_plan_selections', 3],
-  ] as const)('rejects duplicate %s on read %i and allows a clean retry', async (table, failingRead) => {
+  type Corruption = (row: object) => unknown;
+  const withValues = (values: object): Corruption => (row) => [{ ...row, ...values }];
+  const malformedReads: Array<[string, 'charging_plans' | 'provider_plan_selections', string, Corruption]> = [
+    ['id', 'charging_plans', 'duplicate-id', (row) => [row, row]],
+    ['id', 'provider_plan_selections', 'duplicate-id', (row) => [row, row]],
+    ['name', 'charging_plans', 'invalid-name', withValues({ name: 7 })],
+    ['monthly_base_fee', 'charging_plans', 'invalid-number', withValues({ monthly_base_fee: Infinity })],
+    ['valid_from', 'charging_plans', 'invalid-date', withValues({ valid_from: '2026-02-30' })],
+    ['price_snapshot', 'provider_plan_selections', 'invalid-snapshot', withValues({ price_snapshot: { kWhPrice: 79 } })],
+    ['tariff_plan_id', 'provider_plan_selections', 'invalid-id', withValues({ tariff_plan_id: ' padded' })],
+  ];
+
+  it.each(malformedReads.flatMap(([field, table, category, corrupt]) => [
+    ['preparation', field, table, category, corrupt, 1] as const,
+    ['confirmation', field, table, category, corrupt, 3] as const,
+  ]))('blocks %s on a bad %s in %s and allows a clean retry', async (_phase, field, table, category, corrupt, failingRead) => {
     // Arrange
     const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
     const queued = await db.sync_outbox.toArray();
@@ -1244,7 +1254,7 @@ describe('confirmProviderConflictRecovery', () => {
     let reads = 0;
     supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
       const row = remote[name];
-      return createRemoteQuery(name === table && ++reads === failingRead ? [row, row] : [row]);
+      return createRemoteQuery(name === table && ++reads === failingRead ? corrupt(row) : [row]);
     });
 
     // Act
@@ -1254,7 +1264,7 @@ describe('confirmProviderConflictRecovery', () => {
 
     // Assert
     expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
-    expect(error).toHaveBeenCalledExactlyOnceWith({ entity: table, field: 'id', category: 'duplicate-id' });
+    expect(error).toHaveBeenCalledExactlyOnceWith({ entity: table, field, category });
     expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
     expect(await db.charging_plans.toArray()).toEqual([stagedPlan]);
     expect(await db.provider_plan_selections.toArray()).toEqual([selection]);

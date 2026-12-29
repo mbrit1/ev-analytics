@@ -2810,7 +2810,7 @@ describe('syncEngine', () => {
     ['duplicate', [buildChargingPlan(), buildChargingPlan()], 'duplicate-id', 'id'],
     ['invalid fee', [buildChargingPlan(), buildChargingPlan({ id: 'other', session_fee: Infinity })], 'invalid-number', 'session_fee'],
     ['invalid reference', [buildChargingPlan({ provider_id: ' padded' })], 'invalid-id', 'provider_id'],
-    ['blank name', [buildChargingPlan({ name: ' ' })], 'invalid-name', 'name'],
+    ['non-string name', [{ ...buildChargingPlan(), name: 7 }], 'invalid-name', 'name'],
   ] as const)('isolates a tariff batch with %s', async (_label, data, category, field) => {
     // Arrange
     vi.mocked(supabase.from).mockImplementation((table: string) => ({
