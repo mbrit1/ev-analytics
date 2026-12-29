@@ -83,6 +83,12 @@ describe('tariff mapping', () => {
     label: 'Drive', kWhPrice: 0, sessionFee: 0, nested: { retained: null },
   } };
 
+  const markerCases = [
+    [{}, { valid_to: null }, null, undefined],
+    [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
+    [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
+  ] as const;
+
   it.each([
     [wrapper, 'Club'],
     [{ ...wrapper, extra: null }, { ...wrapper, extra: null }],
@@ -122,11 +128,7 @@ describe('tariff mapping', () => {
     expect(decodeChargingPlans([encodeChargingPlan(row)])).toMatchObject({ value: [{ row }] });
   });
 
-  it.each([
-    [{}, { valid_to: null }, null, undefined],
-    [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
-    [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
-  ] as const)('normalizes tariff version markers %j', (markers, sent, validTo, deletedAt) => {
+  it.each(markerCases)('normalizes tariff version markers %j', (markers, sent, validTo, deletedAt) => {
     // Arrange
     const input = { ...plan, ...markers };
 
@@ -157,11 +159,7 @@ describe('tariff mapping', () => {
     });
   });
 
-  it.each([
-    [{}, { valid_to: null }, null, undefined],
-    [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
-    [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
-  ] as const)('preserves selection pricing and normalizes %j', (markers, sent, validTo, deletedAt) => {
+  it.each(markerCases)('preserves selection pricing and normalizes %j', (markers, sent, validTo, deletedAt) => {
     // Arrange
     const input = { ...selection, ...markers };
 

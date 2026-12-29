@@ -28,6 +28,7 @@ import {
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { reportMalformedRows } from './reportMalformedRows';
 import { settleRemoteQuery } from './remoteQuery';
 
 const BASE_RETRY_DELAY_MS = 60_000;
@@ -677,8 +678,7 @@ async function refreshCatalog<T extends Provider | ChargingPlan>(
 
   const batch = decode(response.data, owner => owner === options.userId);
   if (batch.status === 'malformed') {
-    const { entity, field, category } = batch;
-    console.error({ entity, field, category });
+    reportMalformedRows(batch);
     return { status: 'failed', failureKind: 'invalid_data' };
   }
   try {

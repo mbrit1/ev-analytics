@@ -38,6 +38,7 @@ import {
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
+import { reportMalformedRows } from './reportMalformedRows';
 import { settleRemoteQuery } from './remoteQuery';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
@@ -466,8 +467,7 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
 
   const providers = decodeProviders(response.data);
   if (providers.status === 'malformed') {
-    const { entity, field, category } = providers;
-    console.error({ entity, field, category });
+    reportMalformedRows(providers);
     return blocked();
   }
   if (providers.value.some(({ row }) => row.user_id !== userId)) return blocked();
@@ -479,8 +479,7 @@ function reviewedTariffs<T extends ChargingPlan | ProviderPlanSelection>(
   userId: string,
 ): ReviewedRows<T> | null {
   if (batch.status === 'malformed') {
-    const { entity, field, category } = batch;
-    console.error({ entity, field, category });
+    reportMalformedRows(batch);
     return null;
   }
   if (batch.value.some(({ row }) => row.user_id !== userId)) return null;

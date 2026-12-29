@@ -163,6 +163,20 @@ function isIdentifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value;
 }
 
+// Audit columns are shared by every catalog record; a missing deletion marker stays undefined.
+function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
+  const createdAt = decodeDate(row.created_at);
+  const updatedAt = decodeDate(row.updated_at);
+  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
+  if (!createdAt) return malformed(entity, 'invalid-date', 'created_at');
+  if (!updatedAt) return malformed(entity, 'invalid-date', 'updated_at');
+  if (deletedAt === null) return malformed(entity, 'invalid-date', 'deleted_at');
+  return {
+    status: 'decoded' as const,
+    value: { created_at: createdAt, updated_at: updatedAt, deleted_at: deletedAt },
+  };
+}
+
 /** Decode selected provider fields without carrying extra columns into Dexie. */
 export function decodeProvider(value: unknown): Decoded<Provider> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return malformed('providers', 'invalid-row');
@@ -172,21 +186,15 @@ export function decodeProvider(value: unknown): Decoded<Provider> {
   if (typeof row.name !== 'string' || getProviderNameValidationError(row.name)) {
     return malformed('providers', 'invalid-name', 'name');
   }
-  const createdAt = decodeDate(row.created_at);
-  const updatedAt = decodeDate(row.updated_at);
-  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
-  if (!createdAt) return malformed('providers', 'invalid-date', 'created_at');
-  if (!updatedAt) return malformed('providers', 'invalid-date', 'updated_at');
-  if (deletedAt === null) return malformed('providers', 'invalid-date', 'deleted_at');
+  const audit = decodeAuditDates('providers', row);
+  if (audit.status === 'malformed') return audit;
   return {
     status: 'decoded',
     value: {
       id: row.id,
       user_id: row.user_id,
       name: row.name,
-      created_at: createdAt,
-      updated_at: updatedAt,
-      deleted_at: deletedAt,
+      ...audit.value,
     },
   };
 }
@@ -229,20 +237,16 @@ function decodeTariffFields(entity: 'charging_plans' | 'provider_plan_selections
   if (!isIdentifier(row.provider_id)) return malformed(entity, 'invalid-id', 'provider_id');
   const validFrom = decodeDate(row.valid_from);
   const validTo = row.valid_to == null ? null : decodeDate(row.valid_to);
-  const createdAt = decodeDate(row.created_at);
-  const updatedAt = decodeDate(row.updated_at);
-  const deletedAt = row.deleted_at == null ? undefined : decodeDate(row.deleted_at);
   if (!validFrom) return malformed(entity, 'invalid-date', 'valid_from');
   if (row.valid_to != null && !validTo) return malformed(entity, 'invalid-date', 'valid_to');
-  if (!createdAt) return malformed(entity, 'invalid-date', 'created_at');
-  if (!updatedAt) return malformed(entity, 'invalid-date', 'updated_at');
-  if (deletedAt === null) return malformed(entity, 'invalid-date', 'deleted_at');
+  const audit = decodeAuditDates(entity, row);
+  if (audit.status === 'malformed') return audit;
   return {
     status: 'decoded' as const,
     value: {
       id: row.id, user_id: row.user_id, provider_id: row.provider_id,
       valid_from: validFrom, valid_to: validTo,
-      created_at: createdAt, updated_at: updatedAt, deleted_at: deletedAt,
+      ...audit.value,
     },
   };
 }
