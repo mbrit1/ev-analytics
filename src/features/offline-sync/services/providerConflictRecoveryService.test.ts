@@ -1113,6 +1113,7 @@ describe('confirmProviderConflictRecovery', () => {
   });
 
   it.each([
+    ['provider microseconds', 'providers', { updated_at: '2026-08-25T10:00:00.000001Z' }, { updated_at: '2026-08-25T10:00:00.000002Z' }],
     ['tariff microseconds', 'charging_plans', { updated_at: '2026-08-25T10:00:00.000001Z' }, { updated_at: '2026-08-25T10:00:00.000002Z' }],
     ['selection offset', 'provider_plan_selections', { valid_from: '2026-08-25T10:00:00Z' }, { valid_from: '2026-08-25T12:00:00+02:00' }],
     ['session microseconds', 'charging_sessions', { session_timestamp: '2026-08-25T10:00:00.000001Z' }, { session_timestamp: '2026-08-25T10:00:00.000002Z' }],
@@ -1143,17 +1144,19 @@ describe('confirmProviderConflictRecovery', () => {
   });
 
   it.each([
-    ['refreshed preflight', 2],
-    ['final read', 3],
-  ] as const)('blocks a timestamp change visible only during the %s', async (_phase, changedRead) => {
+    ['session', 'refreshed preflight', 'charging_sessions', 'session_timestamp', 2],
+    ['session', 'final read', 'charging_sessions', 'session_timestamp', 3],
+    ['provider', 'final read', 'providers', 'updated_at', 3],
+    ['tariff version', 'final read', 'charging_plans', 'updated_at', 3],
+  ] as const)('blocks a %s timestamp change visible only during the %s', async (_record, _phase, table, field, changedRead) => {
     // Arrange
     const { terminalOutboxId, remote } = await seedStagedGraph();
-    let sessionReads = 0;
+    let reads = 0;
     supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
-      if (name !== 'charging_sessions') return createRemoteQuery([remote[name]]);
-      sessionReads += 1;
-      const timestamp = sessionReads === changedRead ? '2026-08-25T10:00:00.000002Z' : '2026-08-25T10:00:00.000001Z';
-      return createRemoteQuery([{ ...remote[name], session_timestamp: timestamp }]);
+      if (name !== table) return createRemoteQuery([remote[name]]);
+      reads += 1;
+      const timestamp = reads === changedRead ? '2026-08-25T10:00:00.000002Z' : '2026-08-25T10:00:00.000001Z';
+      return createRemoteQuery([{ ...remote[name], [field]: timestamp }]);
     });
     const descriptor = await prepareReadyReview(terminalOutboxId);
 
@@ -1162,13 +1165,14 @@ describe('confirmProviderConflictRecovery', () => {
 
     // Assert
     expect(result.status).toBe('blocked');
+    expect(reads).toBe(changedRead);
     expect(await db.sync_outbox.get(terminalOutboxId)).toMatchObject(buildTerminalOutbox());
     expect(await db.provider_reconciliations.count()).toBe(0);
   });
 
   it('confirms unchanged selected fields despite extra columns and preserves completion evidence', async () => {
     // Arrange
-    const { terminalOutboxId, remote } = await seedStagedGraph();
+    const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
     let extra = 'original';
     supabaseMock.from.mockImplementation((name: keyof typeof remote) =>
       createRemoteQuery([{
@@ -1178,6 +1182,7 @@ describe('confirmProviderConflictRecovery', () => {
         unexpected: extra,
       }]));
     const descriptor = await prepareReadyReview(terminalOutboxId);
+    const queued = await db.sync_outbox.toArray();
 
     // Act
     extra = 'changed';
@@ -1185,7 +1190,20 @@ describe('confirmProviderConflictRecovery', () => {
 
     // Assert
     expect(result.status).toBe('reconciled');
+    const rebound = { provider_id: 'canonical-provider' };
+    expect(await db.charging_plans.toArray()).toEqual([{ ...stagedPlan, ...rebound }]);
+    expect(await db.provider_plan_selections.toArray()).toEqual([{ ...selection, ...rebound }]);
+    expect(await db.sessions.toArray()).toEqual([{ ...session, ...rebound }]);
+    expect(await db.sync_outbox.toArray()).toEqual(queued
+      .filter(({ id }) => id !== terminalOutboxId)
+      .map((item) => ({ ...item, payload: { ...item.payload, ...rebound } })));
     expect(await db.provider_reconciliations.get(terminalOutboxId)).toMatchObject({
+      affected_row_ids: {
+        charging_plan_ids: [stagedPlan.id],
+        selection_ids: [selection.id],
+        session_ids: [session.id],
+      },
+      affected_outbox_ids: descriptor.affectedOutboxIds,
       review_serialization: descriptor.reviewVersion,
     });
     await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor))
