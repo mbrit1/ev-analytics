@@ -22,6 +22,9 @@ import {
   encodeChargingSession,
   encodeProvider,
   encodeProviderPlanSelection,
+  normalizeRemoteProvider,
+  parseRemoteDate,
+  type RemoteProvider,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
@@ -338,11 +341,6 @@ function canSupersedeOwnChargingPlanInsert(
     && isEarlierOutboxItem(summary.latestItem, item);
 }
 
-interface RemoteProvider extends Omit<Provider, 'created_at' | 'updated_at' | 'deleted_at'> {
-  created_at: Date | string;
-  updated_at: Date | string;
-  deleted_at?: Date | string | null;
-}
 interface RemoteChargingPlan extends Omit<
   ChargingPlan,
   'valid_from' | 'valid_to' | 'created_at' | 'updated_at' | 'deleted_at'
@@ -561,30 +559,6 @@ function getAdHocPricingSnapshotError(value: Record<string, unknown>): string | 
   if (!isOptionalNullableString(value.notes)) {
     return 'Ad-hoc charging session has invalid pricing notes';
   }
-}
-
-function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
-  if (!(typeof value === 'string' || value instanceof Date)) {
-    throw new Error(`Invalid ${recordName} ${fieldName}`);
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(`Invalid ${recordName} ${fieldName}`);
-  }
-
-  return parsed;
-}
-
-function normalizeRemoteProvider(provider: RemoteProvider): Provider {
-  return {
-    ...provider,
-    created_at: parseRemoteDate(provider.created_at, 'created_at', 'provider'),
-    updated_at: parseRemoteDate(provider.updated_at, 'updated_at', 'provider'),
-    deleted_at: provider.deleted_at == null
-      ? undefined
-      : parseRemoteDate(provider.deleted_at, 'deleted_at', 'provider'),
-  } as Provider;
 }
 
 function parseRemoteChargingSession(value: unknown): RemoteChargingSession {

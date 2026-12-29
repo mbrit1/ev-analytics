@@ -26,14 +26,21 @@ import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
-  asDate,
   selectReviewRows,
   type ReviewedRows,
   toRemotePlanModeSessions,
   toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
 import { fromRemoteAffiliation } from '../model/affiliationWire';
-import { REMOTE_SELECTS, REMOTE_TABLES, selectRemoteFields } from '../model/remoteRowMapping';
+import {
+  asDate,
+  isRemoteProvider,
+  REMOTE_SELECTS,
+  REMOTE_TABLES,
+  type RemoteProvider,
+  selectRemoteFields,
+  toLocalProvider,
+} from '../model/remoteRowMapping';
 import { runSyncRuntimeExclusive } from './syncRuntime';
 
 const RETRYABLE_REASON = 'Provider conflict verification could not be completed. Please try again.';
@@ -47,15 +54,6 @@ interface LocalGraph {
 
 interface StagedProviderGraph extends Omit<LocalGraph, 'providers'> {
   sessions: Array<Extract<ChargingSession, { session_mode: 'plan' }>>;
-}
-
-interface RemoteProvider {
-  id: string;
-  user_id: string;
-  name: string;
-  created_at: string | Date;
-  updated_at: string | Date;
-  deleted_at?: string | Date | null;
 }
 
 type RemoteAffectedRows<T> =
@@ -790,23 +788,6 @@ function matchesRemoteProvider(local: Provider, remote: RemoteProvider, userId: 
     && (local.deleted_at?.getTime() ?? undefined) === (remoteDeletedAt?.getTime() ?? undefined);
 }
 
-function toLocalProvider(remote: RemoteProvider): Provider {
-  const createdAt = asDate(remote.created_at);
-  const updatedAt = asDate(remote.updated_at);
-  const deletedAt = remote.deleted_at == null ? undefined : asDate(remote.deleted_at);
-  if (!createdAt || !updatedAt || (remote.deleted_at != null && !deletedAt)) {
-    throw new Error('Canonical provider has invalid date metadata');
-  }
-  return {
-    id: remote.id,
-    user_id: remote.user_id,
-    name: remote.name,
-    created_at: createdAt,
-    updated_at: updatedAt,
-    deleted_at: deletedAt ?? undefined,
-  };
-}
-
 function inspectLocalGraph(
   graph: LocalGraph,
   staged: Provider,
@@ -876,17 +857,6 @@ function findCanonicalProvider(
   return canonical.id === staged.id
     ? { status: 'blocked', reason: 'malformed-graph' }
     : { status: 'ready', provider: canonical };
-}
-
-function isRemoteProvider(value: unknown): value is RemoteProvider {
-  if (!value || typeof value !== 'object') return false;
-  const provider = value as Record<string, unknown>;
-  return typeof provider.id === 'string'
-    && typeof provider.user_id === 'string'
-    && typeof provider.name === 'string'
-    && asDate(provider.created_at) !== null
-    && asDate(provider.updated_at) !== null
-    && (provider.deleted_at === undefined || provider.deleted_at === null || asDate(provider.deleted_at) !== null);
 }
 
 function normalizedProviderName(name: string): string {

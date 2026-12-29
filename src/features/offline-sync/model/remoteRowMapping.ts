@@ -115,6 +115,83 @@ export function selectRemoteFields(table: SyncOutbox['table_name'], row: object)
   return fields;
 }
 
+/** Provider as returned by the remote catalog. */
+export interface RemoteProvider {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string | Date;
+  updated_at: string | Date;
+  deleted_at?: string | Date | null;
+}
+
+function isDateLike(value: unknown): value is string | Date {
+  return (typeof value === 'string' && !Number.isNaN(Date.parse(value))) || value instanceof Date;
+}
+
+/** Parse date metadata for recovery. */
+export function asDate(value: unknown): Date | null {
+  if (!isDateLike(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Require a parseable date during hydration. */
+export function parseRemoteDate(value: unknown, fieldName: string, recordName = 'charging session'): Date {
+  if (!(typeof value === 'string' || value instanceof Date)) {
+    throw new Error(`Invalid ${recordName} ${fieldName}`);
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid ${recordName} ${fieldName}`);
+  }
+
+  return parsed;
+}
+
+/** Normalize provider timestamps during hydration. */
+export function normalizeRemoteProvider(provider: RemoteProvider): Provider {
+  return {
+    ...provider,
+    created_at: parseRemoteDate(provider.created_at, 'created_at', 'provider'),
+    updated_at: parseRemoteDate(provider.updated_at, 'updated_at', 'provider'),
+    deleted_at: provider.deleted_at == null
+      ? undefined
+      : parseRemoteDate(provider.deleted_at, 'deleted_at', 'provider'),
+  } as Provider;
+}
+
+/** Check the provider shape during recovery. */
+export function isRemoteProvider(value: unknown): value is RemoteProvider {
+  if (!value || typeof value !== 'object') return false;
+  const provider = value as Record<string, unknown>;
+  return typeof provider.id === 'string'
+    && typeof provider.user_id === 'string'
+    && typeof provider.name === 'string'
+    && asDate(provider.created_at) !== null
+    && asDate(provider.updated_at) !== null
+    && (provider.deleted_at === undefined || provider.deleted_at === null || asDate(provider.deleted_at) !== null);
+}
+
+/** Project a verified canonical provider before writing it locally. */
+export function toLocalProvider(remote: RemoteProvider): Provider {
+  const createdAt = asDate(remote.created_at);
+  const updatedAt = asDate(remote.updated_at);
+  const deletedAt = remote.deleted_at == null ? undefined : asDate(remote.deleted_at);
+  if (!createdAt || !updatedAt || (remote.deleted_at != null && !deletedAt)) {
+    throw new Error('Canonical provider has invalid date metadata');
+  }
+  return {
+    id: remote.id,
+    user_id: remote.user_id,
+    name: remote.name,
+    created_at: createdAt,
+    updated_at: updatedAt,
+    deleted_at: deletedAt ?? undefined,
+  };
+}
+
 type RemoteProviderPayload = Pick<
   Provider,
   'id' | 'user_id' | 'name' | 'created_at' | 'updated_at' | 'deleted_at'
