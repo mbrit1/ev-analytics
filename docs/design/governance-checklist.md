@@ -243,6 +243,23 @@ the row and name the provider and the reason beside the other data warnings, so
 that a reason for a member of Others is visible without opening it. List the fee
 amounts in the information text, not in the rows.
 
+### Driving in Analytics
+
+Issue #478 is an Analytics-local exception. Driving comes immediately after
+the period selector. Lead with driving cost including base fees. Place
+consumption alongside it on wide screens and below it on mobile, with an
+accessible label. Use neutral signed changes only for comparable metrics.
+Keep the measured distance and actual dates visible below a divider. Reflow
+the values, units and changes as text grows. Keep the existing Summary,
+period comparison, Billing providers and Lifetime in their usual order.
+
+Keep the information button available in every state. Explain the need to
+log every charge in the existing popover or sheet. Show missing data reasons
+in the card and preserve consumption if only the fee is unavailable. Separate
+known suspect odometers from unresolved conflicts and label previous-period
+warnings. Each action needs a 44px target and visible keyboard focus and
+takes the driver to that specific session card.
+
 ### Charging session entry
 
 Issue #408 keeps the native Provider and Plan fields visible on the Sessions

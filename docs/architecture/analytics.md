@@ -11,6 +11,7 @@ come from stored totals. Fee calculations also consult [tariff history](tariffs.
 
 | Result | Scope | Base fees | Missing billed energy |
 | --- | --- | --- | --- |
+| [Driving](#driving) | Between readings in each period | Measured days, rounded per provider | Both metrics unavailable |
 | [Summary](#summary) and [chart](#period-comparison-chart) | Selected and previous periods | Excluded | Show known energy, withhold average price |
 | [Billing providers](#billing-providers) | Selected period by saved billing name | Excluded from observed rate and spend | Show known energy, withhold affected rate |
 | [Price incl. base fee](#provider-base-fees) | Selected period | Round once per provider | Requires the observed rate |
@@ -37,6 +38,77 @@ The page starts on the current month, labelled “Month to date”. Month naviga
 allows earlier months and disables future ones. Rolling ranges follow today.
 Switching back restores the remembered month. Local midnight refreshes the
 boundaries without changing the selection.
+
+## Driving
+
+[Driving](../../src/features/analytics/components/DrivingSlab.tsx) leads
+Analytics immediately after the period selector. It reports driving cost
+including base fees and consumption per 100 km. It shows the distance and
+actual reading dates because only part of the selected period may be
+measurable. Every charge must be recorded, including home and free charging.
+The app cannot detect missing charges.
+
+[createDrivingCalculator](../../src/features/analytics/model/driving.ts)
+prepares the signed-in driver's active local receipts once. It uses the same
+period boundaries, local data and tariff history as Billing providers, then
+runs separately for the selected and [previous](#previous-period-comparison)
+windows. A local save can change either result before upload. A change is the
+signed difference of the two unrounded values, shown only when that metric
+is available in both windows. A session read failure suppresses stale results.
+
+### Finding the measured interval
+
+A reading needs both an odometer and a start SoC. Sort by local calendar
+day, then odometer. The first and last eligible readings **inside the window**
+must be at least 500 km apart. A day with any missing or discarded odometer,
+or a tie at a boundary reading, cannot supply an endpoint. Its charges still
+count when it lies between the endpoints. A missing start SoC alone does
+not prevent ordering a session by its odometer.
+
+[Odometer checks](../../src/features/analytics/model/drivingOdometers.ts)
+use all active odometers, even outside the window or without SoC. Distances
+must never decrease across days. Every pair must be within 1.500 km per
+calendar day, allowing 1.500 km on the same day. Driving uses local days
+throughout, including for historical receipts with times. The
+[entry warning](sessions.md#session-entry-assistance) uses the entered UTC
+day and checks the distance to the nearest reading.
+
+When the history conflicts, find the largest consistent sets of odometers.
+For each day the retained readings form a contiguous range in odometer order.
+Checking the extremes of adjacent ranges enforces the limits for all pairs.
+Count the longest compatible sequences forward and backward to distinguish
+values omitted in every solution from ones omitted in only some solutions.
+Report the former as suspect without removing their receipts. The latter
+make the affected window ambiguous. A tie elsewhere in the history does
+not invalidate a window on which every solution agrees. The warning opens
+Sessions and focuses the corresponding editable card.
+
+### Calculating the two values
+
+1. Include the first reading's charge and every intervening charge. Exclude
+   the final reading's charge, which is for later driving. Sum stored integer
+   cents and billed energy at the session form's four-decimal precision.
+   Free charges contribute energy and zero cents. Missing or invalid billed
+   energy or spend withholds both values.
+2. Across all active history, take the median of billed kWh divided by SoC
+   gain for sessions that gained at least 30 percentage points. At least
+   five valid samples are required. The median of an even count is the mean
+   of the middle two rates. This rate includes charging losses.
+3. Multiply the first start SoC minus the last start SoC by the median.
+   Add this signed energy correction to billed kWh. A fuller battery at the
+   end reduces consumption. A nonpositive corrected total is unavailable.
+   Price only the correction at total included spend divided by total
+   included billed kWh, then add it to the recorded spend.
+4. Add [base fees](#provider-base-fees) for the actual days from the first
+   through the last reading, including **both** dates, even for one day or
+   a month in progress. All qualifying providers in touched months count,
+   even if the only qualifying receipt was outside the measured interval.
+   Round once per provider. Unavailable fees withhold only driving cost.
+5. Multiply corrected energy and fee-inclusive cost by 100 and divide each
+   by the measured distance. For example, 190 kWh and 76,00 € over 1.000 km,
+   with a drop from 60% to 40%, 0,75 kWh per point and no fees, give
+   20,5 kWh and 8,20 € per 100 km. Reversing the battery levels gives
+   17,5 kWh and 7,00 € per 100 km.
 
 ## Summary
 
@@ -199,8 +271,8 @@ month selector, remains available offline, and follows the split authority in
 
 ## Page layout and period controls
 
-The period selector comes first and the separately labelled lifetime price
-comes last. The final card clears the fixed navigation dock.
+The period selector comes first, followed by Driving and the charging figures.
+The separately labelled lifetime price comes last. The final card clears the fixed navigation dock.
 
 | Layout | Summary and comparison |
 | --- | --- |
@@ -233,6 +305,7 @@ infrastructure runbook](../infrastructure-runbook.md#mock-development).
 
 ## Code and tests
 
+- [Driving calculations](../../src/features/analytics/model/driving.test.ts) · [Local updates](../../src/features/analytics/hooks/useMonthlySessionSpend.integration.test.tsx) · [Analytics layout and messages](../../src/features/analytics/components/AnalyticsPage.test.tsx) · [Session navigation](../../src/app/App.mobile-action-dock.test.tsx)
 - [Desktop and mobile summary](../../src/features/analytics/components/MonthlySessionSpendSlab.tsx) · [comparison and layout tests](../../src/features/analytics/components/MonthlySessionSpendSlab.test.tsx)
 - [Period boundaries](../../src/features/analytics/model/analyticsPeriods.ts) · [tests](../../src/features/analytics/model/analyticsPeriods.test.ts)
 - [Summary](../../src/features/analytics/model/monthlySessionSpend.ts) · [tests](../../src/features/analytics/model/monthlySessionSpend.test.ts)
