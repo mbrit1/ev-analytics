@@ -160,7 +160,11 @@ blocked or awaiting recovery. Other versions continue to refresh. See
 Download, upload and provider conflict recovery take remote table names and
 column lists from [one mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts),
 which also builds every upload payload. Download and recovery share the
-provider decoder. Other records still use caller-specific validation. See [ADR 015](../adr/015-remote-row-mapping.md).
+provider and tariff version decoders. Only recovery reads tariff selections.
+A malformed response, invalid owner or duplicate ID fails the affected download
+before any rows in that batch are written. Recovery blocks at preparation or
+confirmation and can be retried after correction. Session validation remains
+specific to each caller. See [ADR 015](../adr/015-remote-row-mapping.md).
 
 A tariff upload is a complete row. Cleared prices, notes and affiliation are sent
 as `null`, because an upsert leaves omitted columns unchanged. Affiliation text
@@ -315,6 +319,6 @@ A request alone never clears an entry.
 
 - [Upload recovery banner](../../src/app/UploadRecoveryBanner.tsx) · [retry and missing receipt tests](../../src/app/App.uploadRecovery.test.tsx)
 - [Pass triggers and hydration state](../../src/features/offline-sync/services/syncRuntime.ts) · [tests](../../src/features/offline-sync/services/syncRuntime.test.ts)
-- [Provider round trips and validation](../../src/features/offline-sync/model/remoteRowMapping.test.ts)
+- [Provider and tariff round trips and validation](../../src/features/offline-sync/model/remoteRowMapping.test.ts)
 - [Remote tables, columns and upload payloads](../../src/features/offline-sync/model/remoteRowMapping.ts) · [wire format tests](../../src/features/offline-sync/services/syncEngine.test.ts)
 - [Refresh, replay and failure handling](../../src/features/offline-sync/services/syncEngine.ts) · [tests](../../src/features/offline-sync/services/syncEngine.test.ts)

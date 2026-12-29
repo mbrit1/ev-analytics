@@ -22,8 +22,8 @@ import {
   encodeProvider,
   encodeProviderPlanSelection,
   decodeProviders,
-  normalizeRemoteChargingPlan,
-  type RemoteChargingPlan,
+  decodeChargingPlans,
+  type Decoded,
   parseRemoteDate,
   REMOTE_SELECTS,
   REMOTE_TABLES,
@@ -661,26 +661,31 @@ async function applyRemoteCatalogRows<
   return { status: applied ? 'ready' : 'aborted' };
 }
 
-async function refreshProviders(options: InitialSyncOptions): Promise<InitialSyncResult['providers']> {
+async function refreshCatalog<T extends Provider | ChargingPlan>(
+  tableName: 'providers' | 'charging_plans',
+  table: Table<T, string>,
+  decode: (data: unknown, includeOwner: (owner: string) => boolean) => Decoded<Array<{ row: T }>>,
+  options: InitialSyncOptions,
+): Promise<InitialSyncResult['providers']> {
   const response = await settleRemoteQuery(
-    supabase.from(REMOTE_TABLES.providers).select(REMOTE_SELECTS.providers));
+    supabase.from(REMOTE_TABLES[tableName]).select(REMOTE_SELECTS[tableName]));
   if (options.signal?.aborted) return { status: 'aborted' };
   if (response.failed) {
-    console.error({ entity: 'providers', category: 'network' });
+    console.error({ entity: tableName, category: 'network' });
     return { status: 'failed', failureKind: 'network' };
   }
 
-  const providers = decodeProviders(response.data, owner => owner === options.userId);
-  if (providers.status === 'malformed') {
-    const { entity, field, category } = providers;
+  const batch = decode(response.data, owner => owner === options.userId);
+  if (batch.status === 'malformed') {
+    const { entity, field, category } = batch;
     console.error({ entity, field, category });
     return { status: 'failed', failureKind: 'invalid_data' };
   }
   try {
     return await applyRemoteCatalogRows(
-      'providers', db.providers, providers.value.map(({ row }) => row), options);
+      tableName, table, batch.value.map(({ row }) => row), options);
   } catch {
-    console.error({ entity: 'providers', category: 'write' });
+    console.error({ entity: tableName, category: 'write' });
     return { status: 'failed', failureKind: 'invalid_data' };
   }
 }
@@ -1146,7 +1151,11 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
     const table = db[tableName];
     if (typeof table === 'object' && 'bulkPut' in table) {
       if (tableName === 'providers') {
-        result.providers = await refreshProviders(options);
+        result.providers = await refreshCatalog(tableName, db.providers, decodeProviders, options);
+        continue;
+      }
+      if (tableName === 'charging_plans') {
+        result.charging_plans = await refreshCatalog(tableName, db.charging_plans, decodeChargingPlans, options);
         continue;
       }
       const { data, error } = await supabase
@@ -1169,16 +1178,7 @@ export async function initialSync(options: InitialSyncOptions): Promise<InitialS
       }
 
       try {
-        if (tableName === 'sessions') {
-          result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
-          continue;
-        }
-        if (tableName === 'charging_plans') {
-          const plans = ((data ?? []) as RemoteChargingPlan[])
-            .filter(row => row.user_id === options.userId).map(normalizeRemoteChargingPlan);
-          result.charging_plans = await applyRemoteCatalogRows('charging_plans', db.charging_plans, plans, options);
-          continue;
-        }
+        result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
       } catch (err) {
         // A malformed or unwritable table response must not block the other
         // independently hydrated domain tables.

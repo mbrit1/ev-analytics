@@ -1230,6 +1230,42 @@ describe('confirmProviderConflictRecovery', () => {
     await expectConflictIntact(terminalOutboxId);
   });
 
+  it.each([
+    ['charging_plans', 1],
+    ['charging_plans', 3],
+    ['provider_plan_selections', 1],
+    ['provider_plan_selections', 3],
+  ] as const)('rejects duplicate %s on read %i and allows a clean retry', async (table, failingRead) => {
+    // Arrange
+    const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
+    const queued = await db.sync_outbox.toArray();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    onTestFinished(() => error.mockRestore());
+    let reads = 0;
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) => {
+      const row = remote[name];
+      return createRemoteQuery(name === table && ++reads === failingRead ? [row, row] : [row]);
+    });
+
+    // Act
+    const result = failingRead === 1
+      ? await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId })
+      : await providerConflictRecoveryService.confirmProviderConflictRecovery(await prepareReadyReview(terminalOutboxId));
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+    expect(error).toHaveBeenCalledExactlyOnceWith({ entity: table, field: 'id', category: 'duplicate-id' });
+    expect(await db.providers.toArray()).toEqual([buildStagedProvider()]);
+    expect(await db.charging_plans.toArray()).toEqual([stagedPlan]);
+    expect(await db.provider_plan_selections.toArray()).toEqual([selection]);
+    expect(await db.sessions.toArray()).toEqual([session]);
+    expect(await db.sync_outbox.toArray()).toEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
+    const retry = await prepareReadyReview(terminalOutboxId);
+    await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(retry))
+      .resolves.toMatchObject({ status: 'reconciled' });
+  });
+
   it('blocks a malformed tariff row that first appears on the final plan read', async () => {
     // Arrange
     await db.providers.add(buildStagedProvider());

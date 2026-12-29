@@ -3,9 +3,9 @@
 ## Status
 
 Accepted on 2026-12-28. Table names, column lists and upload mappings are shared,
-and recovery detects stale reviews as described below. Provider decoding and
-batch validation are shared. Shared decoding for tariff versions, selections
-and sessions is pending.
+and recovery detects stale reviews as described below. Providers, tariff versions and
+tariff selections use shared decoding and batch validation. Shared session
+decoding is pending.
 
 ## Context
 

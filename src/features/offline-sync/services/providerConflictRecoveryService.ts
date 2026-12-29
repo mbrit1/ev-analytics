@@ -27,13 +27,14 @@ import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
-  toRemoteChargingPlans,
   type ReviewedRows,
   toRemotePlanModeSessions,
-  toRemoteProviderPlanSelections,
 } from './providerConflictRecoveryRemoteRows';
 import {
   decodeProviders,
+  decodeChargingPlans,
+  decodeProviderPlanSelections,
+  type Decoded,
   REMOTE_SELECTS,
   REMOTE_TABLES,
 } from '../model/remoteRowMapping';
@@ -473,6 +474,22 @@ async function getRemoteProviders(userId: string, providerId?: string): Promise<
   return { status: 'ready', rows: providers.value };
 }
 
+function reviewedTariffs<T extends ChargingPlan | ProviderPlanSelection>(
+  batch: Decoded<Array<{ row: T; fields: Record<string, unknown> }>>,
+  userId: string,
+): ReviewedRows<T> | null {
+  if (batch.status === 'malformed') {
+    const { entity, field, category } = batch;
+    console.error({ entity, field, category });
+    return null;
+  }
+  if (batch.value.some(({ row }) => row.user_id !== userId)) return null;
+  return {
+    decodedRows: batch.value.map(({ row }) => row),
+    reviewRows: batch.value.map(({ row, fields }) => ({ ...fields, id: row.id })),
+  };
+}
+
 async function getRemoteCanonicalPlans(userId: string, providerId: string): Promise<RemoteAffectedRows<ChargingPlan>> {
   const result = await settleRemoteQuery(supabase
     .from(REMOTE_TABLES.charging_plans)
@@ -482,8 +499,9 @@ async function getRemoteCanonicalPlans(userId: string, providerId: string): Prom
   if (authFailure) return authFailure;
   if (result.failed) return { status: 'retryable-error' };
 
-  const plans = toRemoteChargingPlans(result.data, userId, providerId);
-  return plans ? { status: 'ready', ...plans } : { status: 'blocked' };
+  const plans = reviewedTariffs(decodeChargingPlans(result.data), userId);
+  if (!plans || plans.decodedRows.some(plan => plan.provider_id !== providerId)) return { status: 'blocked' };
+  return { status: 'ready', ...plans };
 }
 
 async function getRemoteAffectedSelections(
@@ -507,7 +525,7 @@ async function getRemoteAffectedSelections(
     return { status: 'retryable-error' };
   }
 
-  const remoteSelections = toRemoteProviderPlanSelections(result.data, userId);
+  const remoteSelections = reviewedTariffs(decodeProviderPlanSelections(result.data), userId);
   if (!remoteSelections || !areCompatibleRemoteSelections(
     selections,
     remoteSelections.decodedRows,
