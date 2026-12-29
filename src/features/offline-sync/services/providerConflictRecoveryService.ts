@@ -74,11 +74,9 @@ interface ProviderConflictRecoveryReviewInput {
   stagedProvider: Provider;
   canonicalProvider: RemoteProvider;
   local: StagedProviderGraph;
-  remote: {
-    canonicalPlans: readonly RemoteReviewRow[];
-    affectedSelections: readonly RemoteReviewRow[];
-    affectedSessions: readonly RemoteReviewRow[];
-  };
+  canonicalPlans: ReviewedRows<ChargingPlan>;
+  remoteSelections: ReviewedRows<ProviderPlanSelection>;
+  remoteSessions: ReviewedRows<Extract<ChargingSession, { session_mode: 'plan' }>>;
 }
 
 function buildProviderConflictRecoveryReviewVersion(
@@ -96,9 +94,9 @@ function buildProviderConflictRecoveryReviewVersion(
       outbox: sortOutbox(input.local.outbox),
     },
     remote: {
-      canonicalPlans: sortRows(input.remote.canonicalPlans),
-      affectedSelections: sortRows(input.remote.affectedSelections),
-      affectedSessions: sortRows(input.remote.affectedSessions),
+      canonicalPlans: sortRows(input.canonicalPlans.reviewRows),
+      affectedSelections: sortRows(input.remoteSelections.reviewRows),
+      affectedSessions: sortRows(input.remoteSessions.reviewRows),
     },
   });
 }
@@ -229,11 +227,9 @@ export async function prepareProviderConflictRecovery(
     stagedProvider,
     canonicalProvider,
     local: inspection,
-    remote: {
-      canonicalPlans: canonicalPlans.reviewRows,
-      affectedSelections: remoteSelections.reviewRows,
-      affectedSessions: remoteSessions.reviewRows,
-    },
+    canonicalPlans,
+    remoteSelections,
+    remoteSessions,
   });
 
   return {
@@ -395,11 +391,9 @@ export async function confirmProviderConflictRecovery(
           stagedProvider,
           canonicalProvider,
           local: inspection,
-          remote: {
-            canonicalPlans: canonicalPlans.reviewRows,
-            affectedSelections: remoteSelections.reviewRows,
-            affectedSessions: remoteSessions.reviewRows,
-          },
+          canonicalPlans,
+          remoteSelections,
+          remoteSessions,
         });
         if (currentReviewVersion !== descriptor.reviewVersion) {
           return blocked();

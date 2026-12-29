@@ -1050,6 +1050,12 @@ describe('prepareProviderConflictRecovery', () => {
   });
 });
 
+async function prepareReadyReview(terminalOutboxId: number): Promise<ProviderConflictRecoveryDescriptor> {
+  const result = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+  if (result.status !== 'ready') throw new Error(`Expected a ready review, received ${result.status}`);
+  return result.descriptor;
+}
+
 /**
  * RED contract tests for all-or-nothing provider conflict confirmation.
  *
@@ -1119,14 +1125,12 @@ describe('confirmProviderConflictRecovery', () => {
     let changes: object = before;
     supabaseMock.from.mockImplementation((name: keyof typeof remote) =>
       createRemoteQuery([name === table ? { ...remote[name], ...changes } : remote[name]]));
-    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
-    expect(preparation.status).toBe('ready');
-    if (preparation.status !== 'ready') return;
+    const descriptor = await prepareReadyReview(terminalOutboxId);
     const queued = await db.sync_outbox.toArray();
 
     // Act
     changes = after;
-    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
 
     // Assert
     expect(result.status).toBe('blocked');
@@ -1151,12 +1155,10 @@ describe('confirmProviderConflictRecovery', () => {
       const timestamp = sessionReads === changedRead ? '2026-08-25T10:00:00.000002Z' : '2026-08-25T10:00:00.000001Z';
       return createRemoteQuery([{ ...remote[name], session_timestamp: timestamp }]);
     });
-    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
-    expect(preparation.status).toBe('ready');
-    if (preparation.status !== 'ready') return;
+    const descriptor = await prepareReadyReview(terminalOutboxId);
 
     // Act
-    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
 
     // Assert
     expect(result.status).toBe('blocked');
@@ -1175,20 +1177,18 @@ describe('confirmProviderConflictRecovery', () => {
         valid_period: extra,
         unexpected: extra,
       }]));
-    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
-    expect(preparation.status).toBe('ready');
-    if (preparation.status !== 'ready') return;
+    const descriptor = await prepareReadyReview(terminalOutboxId);
 
     // Act
     extra = 'changed';
-    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor);
+    const result = await providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor);
 
     // Assert
     expect(result.status).toBe('reconciled');
     expect(await db.provider_reconciliations.get(terminalOutboxId)).toMatchObject({
-      review_serialization: preparation.descriptor.reviewVersion,
+      review_serialization: descriptor.reviewVersion,
     });
-    await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor))
+    await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(descriptor))
       .resolves.toEqual({ status: 'already-reconciled' });
   });
 
