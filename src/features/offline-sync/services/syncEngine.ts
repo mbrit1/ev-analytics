@@ -1128,6 +1128,41 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
   }
 }
 
+async function refreshSessions(options: InitialSyncOptions): Promise<InitialSyncResult['sessions']> {
+  const { data, error } = await supabase
+    .from(REMOTE_TABLES.sessions)
+    .select(REMOTE_SELECTS.sessions) as {
+      data: unknown;
+      error: { message: string } | null;
+    };
+
+  if (options.signal?.aborted) return { status: 'aborted' };
+
+  if (error) {
+    console.error('Error pulling data for sessions:', error.message);
+    return { status: 'failed', failureKind: 'network' };
+  }
+
+  try {
+    return await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Error hydrating data for sessions:', message);
+    return { status: 'failed', failureKind: 'invalid_data' };
+  }
+}
+
+// Every hydrated table names its own refresh, so a new one cannot be stored as
+// another. Entries run in this order.
+const TABLE_REFRESHES: Record<
+  InitialSyncTable,
+  (options: InitialSyncOptions) => Promise<InitialSyncResult[InitialSyncTable]>
+> = {
+  providers: options => refreshCatalog('providers', db.providers, decodeProviders, options),
+  charging_plans: options => refreshCatalog('charging_plans', db.charging_plans, decodeChargingPlans, options),
+  sessions: refreshSessions,
+};
+
 /**
  * Performs an initial pull of all user data from Supabase to Dexie.
  *
@@ -1136,57 +1171,16 @@ async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ succes
  * Typically called on app startup or after login.
  */
 export async function initialSync(options: InitialSyncOptions): Promise<InitialSyncResult> {
-  const tables = ['providers', 'charging_plans', 'sessions'] as const;
   const result: InitialSyncResult = {
     providers: { status: 'aborted' },
     charging_plans: { status: 'aborted' },
     sessions: { status: 'aborted' },
   };
 
-  for (const tableName of tables) {
-    if (options.signal?.aborted) {
-      return result;
-    }
-
-    const table = db[tableName];
-    if (typeof table === 'object' && 'bulkPut' in table) {
-      if (tableName === 'providers') {
-        result.providers = await refreshCatalog(tableName, db.providers, decodeProviders, options);
-        continue;
-      }
-      if (tableName === 'charging_plans') {
-        result.charging_plans = await refreshCatalog(tableName, db.charging_plans, decodeChargingPlans, options);
-        continue;
-      }
-      const { data, error } = await supabase
-        .from(REMOTE_TABLES[tableName])
-        .select(REMOTE_SELECTS[tableName]) as {
-          data: unknown;
-          error: { message: string } | null;
-        };
-
-      if (options.signal?.aborted) {
-        return result;
-      }
-
-      if (error) {
-        // Continue with the remaining tables so one failed pull does not block
-        // all locally cached data from refreshing.
-        console.error(`Error pulling data for ${tableName}:`, error.message);
-        result[tableName] = { status: 'failed', failureKind: 'network' };
-        continue;
-      }
-
-      try {
-        result.sessions = await applyRemoteSessions((data ?? []) as RemoteChargingSession[], options);
-      } catch (err) {
-        // A malformed or unwritable table response must not block the other
-        // independently hydrated domain tables.
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`Error hydrating data for ${tableName}:`, message);
-        result[tableName] = { status: 'failed', failureKind: 'invalid_data' };
-      }
-    }
+  // A failed table reports its own outcome, so the remaining ones still refresh.
+  for (const tableName of Object.keys(TABLE_REFRESHES) as InitialSyncTable[]) {
+    if (options.signal?.aborted) break;
+    result[tableName] = await TABLE_REFRESHES[tableName](options);
   }
 
   return result;
