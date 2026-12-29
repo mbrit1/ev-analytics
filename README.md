@@ -136,6 +136,8 @@ For development with seeded mock auth and data, see [Mock development](./docs/in
 - `npm run test -- --run`: run the test suite once
 - `npm run preview`: build and serve locally with Wrangler
 - `npm run deploy`: build and deploy via Wrangler
+- `npm run commits:check -- origin/main..HEAD` checks the [outgoing commit messages](./CONTRIBUTING.md#git-workflow)
+- `npm run test:commits` tests the commit checker against disposable Git histories
 - `npm run docs:check`: validate active documentation links, anchors, and stale references
 
 ## Contributing
@@ -145,6 +147,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development conventions, architectu
 ## Documentation
 
 - [CONTRIBUTING.md](./CONTRIBUTING.md): canonical engineering workflow for human contributors
+- [Coding standards](./CODING_STANDARDS.md) for engineering judgement during review
 - [AGENTS.md](./AGENTS.md): repository-wide instructions for coding agents
 - [Infrastructure runbook](./docs/infrastructure-runbook.md): local setup, Supabase provisioning, and Cloudflare deployment
 - [Architecture map](./docs/architecture.md) and topic guides for data, sync, authentication, tariffs, sessions, analytics and navigation

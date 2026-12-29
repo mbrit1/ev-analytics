@@ -29,6 +29,8 @@ Detailed guidance belongs in one canonical document. Other documents should prov
 | --- | --- | --- |
 | [`README.md`](./README.md) | Product overview, quick start, commands, and documentation navigation | Capabilities, prerequisites, commands, or entry points change |
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Human engineering workflow and documentation ownership | Coding, testing, review, or contribution policy changes |
+| [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) | Engineering judgement for code reviews | Reviewers need guidance on a recurring trade-off |
+| [`enyaq-review`](.agents/skills/enyaq-review/SKILL.md) | How agents conduct independent reviews and verify fixes | Review procedure changes |
 | [`AGENTS.md`](./AGENTS.md) | Durable repository instructions for coding agents | Agent constraints, required checks, or handoff rules change |
 | [`docs/architecture.md`](./docs/architecture.md) | System overview, shared rules and task index | System boundaries, dependencies, shared rules or guide locations change |
 | [Architecture topic guides](./docs/architecture/) | Implemented behavior, failure cases, limits and links to code and tests | Domain rules, data flows, persistence, authentication, navigation or analytics change |
@@ -113,6 +115,25 @@ Data-entry workflows must remain practical one-handed and in poor connectivity. 
 3. Use Conventional Commits, for example `feat(sync): implement offline outbox queue`.
 4. Include a commit body that explains the motivation and meaningful trade-offs rather than repeating the diff.
 
+Before pushing, check every outgoing commit against the verified destination
+base. For a branch targeting an up-to-date `origin/main`, use the following
+sequence after obtaining publication authorization.
+
+```bash
+base=$(git rev-parse --verify refs/remotes/origin/main^{commit}) &&
+  tip=$(git rev-parse --verify HEAD^{commit}) &&
+  npm run commits:check -- "$base..$tip" &&
+  npm run --silent github:check -- --commits "$base..$tip" &&
+  git push --set-upstream origin HEAD
+```
+
+The first check requires a subject like `fix(sync): preserve offline edits`
+and a body after a blank line. The scope and breaking-change marker (`!`)
+are optional. The script accepts any non-empty body. Reviewers judge whether it
+explains the change. The second check protects [publication privacy](#github-publication-privacy).
+PR CI checks the actual base-to-head range, excluding the synthetic merge commit.
+For an invalid existing commit, obtain authorization before rewriting history.
+
 Do not commit directly to `main`. Automated coding agents may create local commits under the [authorization rules in AGENTS.md](AGENTS.md#working-rules). Agents still need explicit human authorization to push, open a pull request, merge, rewrite existing commit history, or deploy.
 
 Dependabot automation may approve and enable squash auto-merge only for non-draft grouped npm development patch pull requests targeting `main` that change existing root `package.json` or `package-lock.json` files. GitHub's configured merge requirements, including signed-commit checks, still apply. This exception does not authorize agents to publish or merge their own changes.
@@ -194,6 +215,13 @@ npm run build:analyze
 Report notable bundle-size changes or top chunk drivers. For project-structure changes, report moved paths and their import-boundary impact.
 
 ## Pull Requests and Handoffs
+
+Use the [project standards](CODING_STANDARDS.md) to review the implementation
+and the issue to check each requirement. After behavioral review fixes,
+have an independent reviewer check the changes and affected paths. At handoff
+identify the reviewed revision, any subsequent changes and unresolved findings.
+The [agent review procedure](.agents/skills/enyaq-review/SKILL.md) describes how
+to split this work across reviewers.
 
 Pull requests should include:
 

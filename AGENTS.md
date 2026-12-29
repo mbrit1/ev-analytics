@@ -33,7 +33,8 @@ These instructions apply to the entire repository. Human contributors should sta
 - Work on a semantic feature branch such as `feat/...`, `fix/...`, or `docs/...`. Never commit on `main`; if work starts there, branch before editing.
 - The primary coding agent may create local commits for explicitly requested implementation tasks without additional human confirmation. Honor any instruction to leave changes uncommitted.
 - Before committing, review the complete diff and run all applicable validation checks. Commit only task-related changes and preserve unrelated work, including changes already staged.
-- Use Conventional Commits and keep each commit small and logically coherent. Review fixes may be committed separately.
+- Use [Conventional Commits with explanatory bodies](CONTRIBUTING.md#git-workflow). Keep each commit small and coherent. Review fixes may be committed separately.
+- Before pushing, run `npm run commits:check -- BASE..HEAD` on the verified publication range. Chain it with the separate privacy check and push using `&&`.
 - Do not push, open a pull request, merge, rewrite existing commit history, or deploy without explicit human authorization.
 - Before every GitHub text write, run `npm run --silent github:check` on the exact prepared title/body/comment files or stdin. Before pushing, scan every outgoing commit message with `--commits BASE..HEAD`, using the verified publication base. Chain validation and publication with `&&`; a nonzero result blocks the write. Revalidate any edited text, including corrective writes. Do not bypass the gate with a connector or raw `gh` call. After publication, read back the remote text, validate it and compare it with the prepared content before reporting success. See [GitHub publication privacy](CONTRIBUTING.md#github-publication-privacy) for usage and limits.
 - Keep changes small and scoped. For structural refactors, move first without changing behavior, then make behavioral changes separately with targeted tests.
@@ -42,7 +43,8 @@ These instructions apply to the entire repository. Human contributors should sta
 
 ## Review and Behavioral Evidence
 
-- Review the complete diff and run integration-level validation before handoff.
+- For code review, use [enyaq-review](.agents/skills/enyaq-review/SKILL.md) and [project standards](CODING_STANDARDS.md). Include the relevant guidance in each independent reviewer’s brief.
+- Review the complete diff and run integration-level validation before handoff. After behavioral review fixes, obtain independent follow-up on the changes and affected paths. Report the reviewed revision, any later differences and unresolved findings.
 - When sharing work, establish non-overlapping file ownership and preserve others' changes. Resolve scope, architecture, product, and security decisions before implementation; return unresolved decisions to the responsible maintainer.
 - For delegated domain, security, sync, persistence, migration, transaction, or concurrency behavior, pause after RED evidence for acknowledgement by the coordinating reviewer before implementation. Other non-trivial delegated behavioral changes also require this checkpoint; small, localized, low-risk work may report RED and GREEN together.
 - RED evidence must include the exact command and expected failing behavior. The reviewer may rely on that evidence unless ambiguous, inconsistent, or invalidated by worktree changes. Final integration validation remains mandatory.
