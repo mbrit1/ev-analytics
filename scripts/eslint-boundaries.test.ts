@@ -30,6 +30,7 @@ describe('ESLint layer boundaries', () => {
     ['src/features/analytics/components/Probe.tsx', '../../../features/charging-plans/services/x'],
     ['src/features/analytics/components/Probe.tsx', '../../charging-plans/anything'],
     ['src/features/analytics/Probe.tsx', '/src/features/charging-plans/services/x'],
+    ['src/features/analytics/Probe.tsx', '../charging-plans/index.mjs'],
     ['src/app/Probe.tsx', '/features/../src/features/charging-plans/services/x'],
     ['src/app/Probe.tsx', '../features/charging-plans/components/x'],
     ['src/app/Probe.tsx', '../features/charging-plans/x'],

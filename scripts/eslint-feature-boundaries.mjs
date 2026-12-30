@@ -49,7 +49,7 @@ const featurePublicApi = {
 
       const [domain, ...rest] = segments
       if (domain === importerDomain) return
-      if (rest.length === 0 || /^index(\.(?:[jt]sx?|[cm][jt]s))?$/.test(rest.join('/'))) return
+      if (rest.length === 0 || /^index(?:\.tsx?|\.js)?$/.test(rest.join('/'))) return
 
       context.report({ node: source, messageId: 'privatePath', data: { domain } })
     }
