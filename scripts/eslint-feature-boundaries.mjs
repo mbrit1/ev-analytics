@@ -5,8 +5,10 @@
  * Specifier patterns cannot express this, because whether `../../x/y` leaves a
  * feature depends on how deep the importing file is. The rule resolves each
  * relative path and judges where it lands.
+ *
+ * It does not read the file system, so it assumes index.ts is the only entry
+ * point of each feature. scripts/eslint-boundaries.test.ts enforces that.
  */
-import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -16,47 +18,18 @@ const featuresRoot = path.join(repositoryRoot, 'src', 'features')
 // Vitest takes module paths as plain strings, so they are not import syntax.
 const vitestPathMethods = new Set(['mock', 'doMock', 'unmock', 'doUnmock', 'importActual', 'importMock'])
 
-/** Returns the path segments below src/features, or null for anything outside it. */
+// Spellings of a feature's public API: the directory or its index.ts.
+const publicIndexPaths = new Set(['', 'index', 'index.js', 'index.ts'])
+
+/**
+ * Returns the path segments below src/features, or null for anything outside it.
+ * Ignores case because macOS resolves `Features/` to the same files.
+ */
 function featureSegments(absolutePath) {
-  const relative = path.relative(featuresRoot, absolutePath)
+  const relative = path.relative(featuresRoot.toLowerCase(), absolutePath.toLowerCase())
   if (!relative || relative.startsWith('..')) return null
-  return relative.split(path.sep)
-}
-
-/** Returns whether Vite resolves this spelling to the feature's TypeScript barrel. */
-function isPublicIndex(target, rest) {
-  const suffix = rest.join('/')
-  if (suffix === 'index.ts' || suffix === 'index.tsx') return true
-
-  if (suffix === 'index.js') {
-    return !existsSync(target)
-      && (existsSync(`${target.slice(0, -3)}.ts`) || existsSync(`${target.slice(0, -3)}.tsx`))
-  }
-
-  if (suffix !== '' && suffix !== 'index') return false
-
-  if (suffix === '') {
-    if (!existsSync(target) || !statSync(target).isDirectory() || existsSync(path.join(target, 'package.json'))) {
-      return false
-    }
-  } else if (existsSync(target)) {
-    return false
-  }
-
-  if (
-    suffix === ''
-    && ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
-      .some((extension) => existsSync(`${target}${extension}`))
-  ) {
-    return false
-  }
-
-  const directory = suffix === 'index' ? path.dirname(target) : target
-  if (['.mjs', '.js', '.mts'].some((extension) => existsSync(path.join(directory, `index${extension}`)))) {
-    return false
-  }
-  if (existsSync(path.join(directory, 'index.ts'))) return true
-  return !existsSync(path.join(directory, 'index.jsx')) && existsSync(path.join(directory, 'index.tsx'))
+  // Keep the written case, so only an exact index spelling counts as public.
+  return absolutePath.slice(-relative.length).split(path.sep)
 }
 
 const featurePublicApi = {
@@ -69,7 +42,7 @@ const featurePublicApi = {
     },
   },
   create(context) {
-    const importerDomain = featureSegments(context.filename)?.[0]
+    const importerDomain = featureSegments(context.filename)?.[0].toLowerCase()
 
     function check(source) {
       const specifier = source?.type === 'Literal' ? source.value : undefined
@@ -85,8 +58,8 @@ const featurePublicApi = {
       if (!segments) return
 
       const [domain, ...rest] = segments
-      if (domain === importerDomain) return
-      if (isPublicIndex(target, rest)) return
+      if (domain.toLowerCase() === importerDomain) return
+      if (publicIndexPaths.has(rest.join('/'))) return
 
       context.report({ node: source, messageId: 'privatePath', data: { domain } })
     }

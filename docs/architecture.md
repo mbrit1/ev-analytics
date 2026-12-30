@@ -99,7 +99,7 @@ for the measured days before calculating cost per 100 km.
 | `src/shared` | Domain-agnostic UI primitives and pure utilities | Other shared modules and platform/library APIs; never features |
 | `src/infra` | Dexie schema, Supabase client, and mock adapters | Platform/library APIs; never features |
 
-ESLint enforces the feature/shared/infra import boundaries in [`eslint.config.js`](../eslint.config.js). Cross-feature consumers must use the target feature's `index.ts`, which keeps each feature's internal components, hooks, services, and models private by default. The check is a [local rule](../scripts/eslint-feature-boundaries.mjs) ([tests](../scripts/eslint-boundaries.test.ts)) that resolves relative paths, so it applies at any folder depth, including to Vitest module mocks. A test that has to replace a feature's internal module disables the rule on that line and says why.
+ESLint enforces the feature/shared/infra import boundaries in [`eslint.config.js`](../eslint.config.js). Cross-feature consumers must use the target feature's `index.ts`, which keeps each feature's internal components, hooks, services, and models private by default. The check is a [local rule](../scripts/eslint-feature-boundaries.mjs) ([tests](../scripts/eslint-boundaries.test.ts)) that resolves relative paths, so it applies at any folder depth, including to Vitest module mocks. It judges paths without reading the file system, so those tests also keep `index.ts` the only entry point of each feature. A test that has to replace a feature's internal module disables the rule on that line and says why.
 
 The shell composes and lazy-loads feature UI. Features own domain behavior.
 For example, the Analytics summary follows this import path into local storage.

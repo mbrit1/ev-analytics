@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
@@ -8,6 +8,9 @@ const eslint = new ESLint({ cwd: fileURLToPath(new URL('..', import.meta.url)) }
 
 const BOUNDARY_RULES = ['boundaries/feature-public-api', 'no-restricted-imports'];
 const featuresRoot = fileURLToPath(new URL('../src/features/', import.meta.url));
+
+/** Names that Vite or TypeScript could pick as the entry of a feature directory. */
+const ENTRY_POINT = /^(package\.json|index(\.(mjs|js|mts|ts|jsx|tsx|json))?)$/;
 
 /** Lints a probe module that does not exist on disk and returns the boundary rules it broke. */
 async function brokenRules(filePath: string, code: string): Promise<string[]> {
@@ -40,6 +43,10 @@ describe('ESLint layer boundaries', () => {
     ['src/app/Probe.tsx', '../features/charging-plans/x'],
     ['src/app/a/b/Probe.tsx', '../../../features/charging-plans/model/x'],
     ['src/mocks/Probe.ts', '../features/charging-plans/model/x'],
+    ['src/features/analytics/Probe.tsx', '../../Features/charging-plans/services/x'],
+    ['src/features/analytics/Probe.tsx', '/SRC/features/charging-plans/services/x'],
+    ['src/app/Probe.tsx', '../Features/charging-plans/model/x'],
+    ['src/app/Probe.tsx', '../features/charging-plans/index.tsx'],
   ])('rejects a private feature path from %s: %s', async (filePath, specifier) => {
     // Arrange
     const code = probe(specifier);
@@ -75,6 +82,7 @@ describe('ESLint layer boundaries', () => {
     ['src/features/analytics/components/a/Probe.tsx', '../../../charging-plans'],
     ['src/features/analytics/components/a/Probe.tsx', '../../../charging-plans/index.ts'],
     ['src/features/analytics/Probe.tsx', './services/x'],
+    ['src/features/analytics/Probe.tsx', '../Analytics/services/x'],
     ['src/features/analytics/components/a/Probe.tsx', '../../services/x'],
     ['src/features/analytics/components/a/Probe.tsx', '../../../analytics/model/x'],
     ['src/features/analytics/components/a/Probe.tsx', '../../../../infra/db'],
@@ -107,65 +115,22 @@ describe('ESLint layer boundaries', () => {
     expect(broken).toEqual(['no-restricted-imports']);
   });
 
-  it('rejects feature files that shadow the TypeScript barrel', async () => {
-    // Arrange
-    const siblingDomain = `boundary-probe-${randomUUID()}`;
-    const indexDomain = `boundary-probe-${randomUUID()}`;
-    const packageDomain = `boundary-probe-${randomUUID()}`;
-    const extensionlessIndexDomain = `boundary-probe-${randomUUID()}`;
-    const siblingDirectory = path.join(featuresRoot, siblingDomain);
-    const indexDirectory = path.join(featuresRoot, indexDomain);
-    const packageDirectory = path.join(featuresRoot, packageDomain);
-    const extensionlessIndexDirectory = path.join(featuresRoot, extensionlessIndexDomain);
-    const siblingFile = `${siblingDirectory}.ts`;
-    const extensionlessIndexFile = path.join(extensionlessIndexDirectory, 'index');
+  it('keeps index.ts the only entry point of every feature', async () => {
+    // Arrange: another entry file could make a public-looking import load it instead of index.ts.
+    const isVisible = (entry: Dirent) => !entry.name.startsWith('.');
+    const features = (await readdir(featuresRoot, { withFileTypes: true })).filter(isVisible);
 
-    try {
-      await Promise.all([
-        mkdir(siblingDirectory),
-        mkdir(indexDirectory),
-        mkdir(packageDirectory),
-        mkdir(extensionlessIndexDirectory),
-      ]);
-      await Promise.all([
-        writeFile(path.join(siblingDirectory, 'index.ts'), 'export {};\n'),
-        writeFile(siblingFile, 'export {};\n'),
-        writeFile(path.join(indexDirectory, 'index.ts'), 'export {};\n'),
-        writeFile(path.join(indexDirectory, 'index.js'), 'export {};\n'),
-        writeFile(path.join(packageDirectory, 'index.ts'), 'export {};\n'),
-        writeFile(path.join(packageDirectory, 'package.json'), '{"main":"./private.js"}\n'),
-        writeFile(path.join(packageDirectory, 'private.js'), 'export {};\n'),
-        writeFile(path.join(extensionlessIndexDirectory, 'index.ts'), 'export {};\n'),
-        writeFile(extensionlessIndexFile, 'export {};\n'),
-      ]);
+    // Act
+    const siblingFiles = features.filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
+    const entryPoints = await Promise.all(
+      features.filter((entry) => entry.isDirectory()).map(async ({ name }) => {
+        const files = await readdir(path.join(featuresRoot, name));
+        return [name, files.filter((file) => ENTRY_POINT.test(file))];
+      }),
+    );
 
-      // Act
-      const siblingImport = await brokenRules('src/app/Probe.tsx', `import '../features/${siblingDomain}';\n`);
-      const shadowedIndex = await brokenRules('src/app/Probe.tsx', `import '../features/${indexDomain}';\n`);
-      const explicitJavaScript = await brokenRules(
-        'src/app/Probe.tsx',
-        `import '../features/${indexDomain}/index.js';\n`,
-      );
-      const packageEntry = await brokenRules('src/app/Probe.tsx', `import '../features/${packageDomain}';\n`);
-      const shadowedExtensionlessIndex = await brokenRules(
-        'src/app/Probe.tsx',
-        `import '../features/${extensionlessIndexDomain}/index';\n`,
-      );
-
-      // Assert
-      expect(siblingImport).toEqual(['boundaries/feature-public-api']);
-      expect(shadowedIndex).toEqual(['boundaries/feature-public-api']);
-      expect(explicitJavaScript).toEqual(['boundaries/feature-public-api']);
-      expect(packageEntry).toEqual(['boundaries/feature-public-api']);
-      expect(shadowedExtensionlessIndex).toEqual(['boundaries/feature-public-api']);
-    } finally {
-      await Promise.all([
-        rm(siblingDirectory, { recursive: true, force: true }),
-        rm(siblingFile, { force: true }),
-        rm(indexDirectory, { recursive: true, force: true }),
-        rm(packageDirectory, { recursive: true, force: true }),
-        rm(extensionlessIndexDirectory, { recursive: true, force: true }),
-      ]);
-    }
+    // Assert
+    expect(siblingFiles).toEqual([]);
+    expect(entryPoints).toEqual(entryPoints.map(([name]) => [name, ['index.ts']]));
   });
 });
