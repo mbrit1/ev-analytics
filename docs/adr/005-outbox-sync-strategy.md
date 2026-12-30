@@ -19,7 +19,7 @@ barrier remain unchanged.
 
 ## Last updated
 
-2026-12-28
+2026-12-30
 
 ## Context
 
@@ -104,7 +104,8 @@ authenticated owner and session ID.
 
 ### Outbox replay and failures
 
-- Each pass reads a snapshot of the durable outbox by original timestamp, breaking ties by outbox ID. For each owned session, only the first outstanding mutation may upload. After exact acknowledgement the next mutation can run in the same pass if eligible. It must satisfy its own retry and dependency checks. New writes enter a later pass.
+- Each pass considers only entries of the signed-in owner, for every table. Entries of another or unknown owner stay queued and unchanged, and never hold up or release this owner's work. Another owner's entries can upload once that owner signs in again.
+- Each pass reads a snapshot of those entries by original timestamp, breaking ties by outbox ID. For each owned session, only the first outstanding mutation may upload. After exact acknowledgement the next mutation can run in the same pass if eligible. It must satisfy its own retry and dependency checks. New writes enter a later pass.
 - Future `next_attempt_at` values and pending parent inserts hold all later mutations for that session. Independent eligible work can continue. A terminal session stops the pass until explicit resolution, even if an earlier mutation already holds that session.
 - A tariff version change waiting for its retry holds all later version changes of the same provider. Ordering each version on its own is not enough: extending one version could pass the waiting deletion of the next and be rejected as an overlap, and a paid-tariff switch changes two tariffs at once. The accepted cost is that one delayed upload holds up that provider's other tariff changes.
 - A plan selection change waiting for its retry holds later changes to the same selection only. Supabase has no constraint between selections, so they need no shared order.

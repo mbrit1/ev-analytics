@@ -256,6 +256,13 @@ A successful initial download allows replay alone. A failed download or a
 [missing receipt during replay](#session-replay-order) requires a fresh pull
 on the next pass.
 
+Replay is limited to the signed-in owner. Queued changes of another owner, or
+without a known owner, are not sent and keep their payload and retry details.
+They do not affect the order of this owner's uploads. Another owner's changes can
+upload once that owner signs in again. While any such change is queued, the
+[recovery banner](#upload-recovery-banner) reports the queue as unknown and
+[sign-out](authentication.md#sign-out-isolation) stays blocked.
+
 Outbox processing derives parent dependencies from durable queue state and uses a
 fixed-point worklist. Charging plans wait for provider inserts, selections wait
 for provider and plan inserts, and plan-mode sessions wait for provider, plan

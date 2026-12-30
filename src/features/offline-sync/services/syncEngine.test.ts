@@ -397,7 +397,7 @@ describe('syncEngine', () => {
     })
 
     // Act: Process the outbox.
-    await processOutbox()
+    await processOutbox({ userId: 'u1' })
 
     // Assert: Provider mutations target the matching Supabase table.
     expect(supabase.from).toHaveBeenCalledWith('providers')
@@ -444,7 +444,7 @@ describe('syncEngine', () => {
     })
 
     // Act: Process the outbox.
-    await processOutbox()
+    await processOutbox({ userId: 'u1' })
 
     // Assert: Charging-plan mutations target the matching Supabase table.
     expect(supabase.from).toHaveBeenCalledWith('charging_plans')
@@ -567,7 +567,7 @@ describe('syncEngine', () => {
     })
 
     // Act: Process the outbox.
-    await processOutbox()
+    await processOutbox({ userId: 'u1' })
 
     // Assert: Deletes are replayed as soft-delete upserts and then removed.
     expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'cp-deleted', deleted_at: deletedAt }))
@@ -4174,6 +4174,119 @@ describe('syncEngine', () => {
   })
 
   /** A pending session always protects the committed receipt, including during network waits. */
+  describe('queued changes of another owner', () => {
+    const now = new Date('2026-06-01T12:00:00.000Z')
+    const older = utc('2026-05-30')
+    const newer = utc('2026-05-31')
+    const delayed = {
+      retry_count: 1, last_error: 'offline', last_attempt_at: older, next_attempt_at: utc('2026-06-02'),
+    }
+    const rejected = { retry_count: 1, last_error: 'violates check constraint', last_attempt_at: older }
+    const overlap = {
+      ...rejected,
+      last_error: 'Tariff validity overlaps with an existing active version for this provider and name',
+    }
+    const other = { user_id: 'other' }
+    const foreignProvider = buildProvider({ id: 'foreign-provider', ...other })
+    const foreignPlan = buildChargingPlan({ id: 'foreign-plan', provider_id: foreignProvider.id, ...other })
+    const foreignSelection = buildProviderPlanSelection({
+      id: 'foreign-selection', provider_id: foreignProvider.id, tariff_plan_id: foreignPlan.id, ...other,
+    })
+    const withoutOwner = buildProvider({ id: 'ownerless-provider', user_id: undefined })
+    const ownPlan = buildChargingPlan({ id: 'own-plan', provider_id: 'shared-provider' })
+
+    /** Accepts only rows of the signed-in owner, as row-level security does. */
+    function mockServer(signedInOwner: string) {
+      const attempts: string[] = []
+      vi.mocked(supabase.from).mockImplementation(() => ({
+        upsert: async (row: { id: string; user_id: string }) => {
+          attempts.push(row.id)
+          return row.user_id === signedInOwner
+            ? { error: null }
+            : { error: { code: '42501', message: 'new row violates row-level security policy' } }
+        },
+      }) as unknown as ReturnType<typeof supabase.from>)
+      return attempts
+    }
+
+    it.each<[string, SyncOutbox['table_name'], SyncOutbox['payload']]>([
+      ['provider', 'providers', foreignProvider],
+      ['tariff', 'charging_plans', foreignPlan],
+      ['tariff selection', 'provider_plan_selections', foreignSelection],
+      ['provider without a recorded owner', 'providers', withoutOwner],
+    ])('uploads an owned change past an older foreign %s', async (_, table, payload) => {
+      // Arrange
+      await db.sync_outbox.add({ table_name: table, action: 'INSERT', payload, timestamp: older })
+      const foreign = await db.sync_outbox.toArray()
+      await db.sync_outbox.add({ table_name: 'charging_plans', action: 'UPDATE', payload: ownPlan, timestamp: newer })
+      const attempts = mockServer('user-1')
+
+      // Act
+      await processOutbox({ now: () => now })
+
+      // Assert: The foreign row was neither sent nor given a retry.
+      expect(attempts).toEqual([ownPlan.id])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(foreign)
+    })
+
+    it('keeps the queue of another owner intact until that owner signs in again', async () => {
+      // Arrange
+      await db.sync_outbox.bulkAdd([
+        { table_name: 'providers', action: 'INSERT', payload: foreignProvider, timestamp: older },
+        { table_name: 'charging_plans', action: 'INSERT', payload: foreignPlan, timestamp: older },
+        { table_name: 'provider_plan_selections', action: 'INSERT', payload: foreignSelection, timestamp: older },
+      ])
+      const foreign = await db.sync_outbox.toArray()
+      await db.sync_outbox.add({ table_name: 'charging_plans', action: 'UPDATE', payload: ownPlan, timestamp: newer })
+
+      // Act: One pass for the signed-in owner.
+      const ownAttempts = mockServer('user-1')
+      await processOutbox({ now: () => now })
+
+      // Assert
+      expect(ownAttempts).toEqual([ownPlan.id])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(foreign)
+
+      // Act: The other owner signs in again.
+      const foreignAttempts = mockServer('other')
+      await processOutbox({ userId: 'other', now: () => now })
+
+      // Assert: No earlier refusal delays their uploads.
+      expect(foreignAttempts).toEqual([foreignProvider.id, foreignPlan.id, foreignSelection.id])
+      expect(await db.sync_outbox.count()).toBe(0)
+    })
+
+    // Shared IDs isolate the ordering rules, which key on record IDs and not on owners.
+    it.each<[string, Omit<SyncOutbox, 'timestamp'>]>([
+      ['a delayed provider with the ID the owned tariff refers to', {
+        table_name: 'providers', action: 'INSERT', payload: { ...foreignProvider, id: ownPlan.provider_id }, ...delayed,
+      }],
+      ['a delayed tariff change of the same provider ID', {
+        table_name: 'charging_plans', action: 'UPDATE',
+        payload: { ...foreignPlan, provider_id: ownPlan.provider_id }, ...delayed,
+      }],
+      ['a rejected tariff that would end the pass', {
+        table_name: 'charging_plans', action: 'UPDATE', payload: foreignPlan, ...rejected,
+      }],
+      ['an overlap rejection an owned correction would replace', {
+        table_name: 'charging_plans', action: 'INSERT', payload: { ...foreignPlan, id: ownPlan.id }, ...overlap,
+      }],
+    ])('ignores %s when ordering owned changes', async (_, entry) => {
+      // Arrange
+      await db.sync_outbox.add({ ...entry, timestamp: older })
+      const foreign = await db.sync_outbox.toArray()
+      await db.sync_outbox.add({ table_name: 'charging_plans', action: 'UPDATE', payload: ownPlan, timestamp: newer })
+      const attempts = mockServer('user-1')
+
+      // Act
+      await processOutbox({ now: () => now })
+
+      // Assert
+      expect(attempts).toEqual([ownPlan.id])
+      expect(await db.sync_outbox.toArray()).toStrictEqual(foreign)
+    })
+  })
+
   describe('pending session receipts', () => {
     const now = utc('2026-06-01')
     const delayed = {
