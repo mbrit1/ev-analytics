@@ -5,7 +5,8 @@ It asks what the driver can do at a charger without reception once the sign-in
 has expired, and what happens to unsent changes on reconnect.
 
 **Status: no device has been tested.** Every observation is PENDING. Expected
-results come from code at `a508a98` and the desktop simulation described
+results come from code at `a508a98`, with case 8 updated for the replay fix in
+`8af6cf5`, and from the desktop simulation described
 [below](#where-the-expected-results-come-from). They are predictions, not
 evidence about an iPhone. Running this sheet needs explicit authorization.
 
@@ -28,7 +29,8 @@ Record only whether the stored sign-in is present. Never copy or capture its val
 ## Prerequisites
 
 - [ ] Explicit owner authorization for the exercise, naming the test target.
-- [ ] iPhone 15 Pro Max. Record the iOS version, app commit and date.
+- [ ] iPhone 15 Pro Max. Record the iOS version, app commit and date. The app
+      commit must include `8af6cf5`.
 - [ ] A disposable Supabase project with the canonical schema, and a separate
       HTTPS deployment of the app that uses it. The local backend listens on
       loopback only, so the phone cannot reach it. The service worker and Web
@@ -174,7 +176,7 @@ Prepare A with Q1. Repeat with a new provider, tariff and receipt saved offline.
 | Entry | Available to B, for B's records | PENDING | PENDING | Same | PENDING | PENDING |
 | Visible | B sees only B's records and Unable to check uploads. B's sign-out is blocked | PENDING | PENDING | Same | PENDING | PENDING |
 | Pending work | A's changes stay on the phone and return with A | PENDING | PENDING | Same | PENDING | PENDING |
-| Replay | A's receipt is not sent as B. A's new provider **is sent with B's credentials**, refused by the server and delayed. B's receipt uploads, possibly on a later pass | PENDING | PENDING | Same | PENDING | PENDING |
+| Replay | None of A's changes is sent as B, and their retry details do not change. B's receipt uploads without waiting for them. A's changes upload after A signs in, once any retry delay has passed | PENDING | PENDING | Same | PENDING | PENDING |
 | Duplicates, disclosure | No remote row of A's created by B. One remote row per receipt ID after A returns | PENDING | PENDING | Same | PENDING | PENDING |
 
 ## Where the expected results come from
@@ -190,9 +192,10 @@ It exercised these points:
 - An upload that had failed offline stayed queued after an open page reconnected
   and renewed its token. It was sent when the page became visible again.
 - A refused refresh removed the stored sign-in and kept the queue.
-- With B signed in, A's queued **provider** was sent with B's credentials. The
-  simulated server refused it, as the row policy should. It stayed queued with a
-  retry delay. B could not sign out.
+- With B signed in while A's provider was queued, B could not sign out. The run
+  also sent that provider with B's credentials. `8af6cf5` has since fixed this,
+  and the run was not repeated. The replay expected in case 8 is read from the
+  code and its tests.
 
 Everything else is read from the code. The simulation cannot show iOS suspending
 or discarding a page, real network changes, service worker startup or Web Locks
