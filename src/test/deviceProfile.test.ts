@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { applyDeviceProfile } from './deviceProfile';
 
 const matches = (query: string) => window.matchMedia(query).matches;
@@ -10,12 +10,6 @@ const matches = (query: string) => window.matchMedia(query).matches;
  * back after each test.
  */
 describe('applyDeviceProfile', () => {
-  let original: { width: number; matchMedia: typeof window.matchMedia };
-
-  beforeAll(() => {
-    original = { width: window.innerWidth, matchMedia: window.matchMedia };
-  });
-
   it('reports a narrow coarse-pointer device for touch', () => {
     // Arrange and Act
     applyDeviceProfile('touch');
@@ -59,6 +53,14 @@ describe('applyDeviceProfile', () => {
     expect(() => window.matchMedia('(prefers-color-scheme: dark)')).toThrow(/device profile/);
   });
 
+  it('rejects a compound media query instead of answering false', () => {
+    // Arrange
+    applyDeviceProfile('desktop');
+
+    // Act and Assert
+    expect(() => window.matchMedia('(pointer: fine) and (hover: hover)')).toThrow(/device profile/);
+  });
+
   it('lets a test replace the profile chosen before it', () => {
     // Arrange
     applyDeviceProfile('touch');
@@ -70,9 +72,19 @@ describe('applyDeviceProfile', () => {
     expect(window.innerWidth).toBe(1024);
   });
 
-  it('restores width and matchMedia after each earlier test', () => {
+  it('restores width and matchMedia when the test finishes, also after a replaced profile', () => {
+    // Arrange: Finish hooks run in reverse order, so this one sees the restored environment.
+    const original = { width: window.innerWidth, matchMedia: window.matchMedia };
+    onTestFinished(() => {
+      expect(window.innerWidth).toBe(original.width);
+      expect(window.matchMedia).toBe(original.matchMedia);
+    });
+
+    // Act
+    applyDeviceProfile('touch');
+    applyDeviceProfile('desktop');
+
     // Assert
-    expect(window.innerWidth).toBe(original.width);
-    expect(window.matchMedia).toBe(original.matchMedia);
+    expect(window.matchMedia).not.toBe(original.matchMedia);
   });
 });

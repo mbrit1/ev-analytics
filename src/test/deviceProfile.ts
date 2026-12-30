@@ -14,7 +14,7 @@ function createMatchMedia(width: number, features: readonly string[]): typeof wi
   return (query) => {
     const feature = query.slice(1, -1);
     const minWidth = /^min-width: (\d+)px$/.exec(feature);
-    if (!minWidth && !/^(pointer|hover): /.test(feature)) {
+    if (!minWidth && !/^(pointer|hover): [a-z]+$/.test(feature)) {
       throw new Error(`The test device profile does not describe the media query ${query}`);
     }
 
