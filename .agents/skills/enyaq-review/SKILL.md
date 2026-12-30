@@ -26,6 +26,10 @@ change without editing it, publishing or starting another review.
 - A blocker is an unmet requirement, or a defect this change introduced with
   a reproducible trigger and a real consequence. Report everything else as an
   optional follow-up.
+- If a trigger depends on a file layout or caller absent from the candidate,
+  treat it as a follow-up unless the agreed contract explicitly requires that
+  future case. State the assumption instead of expanding the implementation
+  to cover it.
 
 ## Standards brief
 
