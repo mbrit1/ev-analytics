@@ -75,7 +75,7 @@ export function UploadRecoveryBanner({ userId, status, openReview }: UploadRecov
   return (
     <>
       {!show && !online && status.hasPendingSync && (
-        <p className="mb-4 text-sm text-primary">Offline. Changes saved on this device may still be unsent.</p>
+        <p className="mb-4 text-sm text-primary">Offline. Changes saved on this device may still be unsent. In private browsing, keep this tab open until sync finishes.</p>
       )}
       <section
         aria-label={show ? 'Upload recovery' : undefined}
@@ -110,7 +110,7 @@ export function UploadRecoveryBanner({ userId, status, openReview }: UploadRecov
         </div>
         {show && <>
           <p className="mt-2 text-slab-secondary">
-            Unsent changes may exist only on this device. Clearing browser data could erase them. In private browsing, keep this window open until sync finishes.
+            Unsent changes may exist only on this device. Clearing browser data could erase them. In private browsing, keep this tab open until sync finishes.
           </p>
           <div className="mt-3 flex flex-col gap-2 empty:hidden sm:flex-row sm:flex-wrap">
             {unknown && (

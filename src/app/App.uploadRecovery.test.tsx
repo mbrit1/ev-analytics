@@ -99,7 +99,7 @@ describe('upload recovery', () => {
     await lock.mock.results[0].value;
     expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
     expect(screen.queryByText(/uploads failed/i)).toBeNull();
-    expect(await screen.findByText(/may still be unsent/i)).toBeVisible();
+    expect(await screen.findByText('Offline. Changes saved on this device may still be unsent. In private browsing, keep this tab open until sync finishes.')).toBeVisible();
 
     // Act: Reconnect just before the deadline. The display timer must never start a pass.
     vi.setSystemTime(+timestamp + 200);
@@ -113,7 +113,7 @@ describe('upload recovery', () => {
     vi.setSystemTime(+timestamp + 300);
     const retry = await screen.findByRole('button', { name: 'Retry sync' });
     expect(lock).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/only on this device/i)).toHaveTextContent(/private/i);
+    expect(screen.getByText(/only on this device/i)).toHaveTextContent('In private browsing, keep this tab open until sync finishes.');
     let finish!: (value: { error: null }) => void;
     upsert.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     retry.focus();
@@ -175,7 +175,7 @@ describe('upload recovery', () => {
     render(<App />);
 
     // Assert
-    expect(await screen.findByText(/may still be unsent/i)).toBeVisible();
+    expect(await screen.findByText('Offline. Changes saved on this device may still be unsent. In private browsing, keep this tab open until sync finishes.')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Upload recovery' })).toBeNull();
 
     // Act: A second failure is no longer an initial transient one.
