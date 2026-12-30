@@ -28,26 +28,30 @@ function createMatchMedia(width: number, features: readonly string[]): typeof wi
   };
 }
 
+function overrideWindow(name: 'innerWidth' | 'innerHeight' | 'matchMedia', value: unknown): void {
+  const original = Object.getOwnPropertyDescriptor(window, name);
+  Object.defineProperty(window, name, { configurable: true, writable: true, value });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(window, name, original);
+    else Reflect.deleteProperty(window, name);
+  });
+}
+
+/**
+ * Sets the viewport size for the running test and restores it when the test
+ * finishes. Use it when a test depends on size alone, not on pointer or hover.
+ */
+export function applyViewport({ width, height }: { width?: number; height?: number }): void {
+  if (width !== undefined) overrideWindow('innerWidth', width);
+  if (height !== undefined) overrideWindow('innerHeight', height);
+}
+
 /**
  * Sets width, pointer and hover together for the running test and restores them
  * when it finishes. Call it from a test or a `beforeEach` hook.
  */
 export function applyDeviceProfile(profile: DeviceProfile): void {
   const { width, features } = PROFILES[profile];
-  const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
-  const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
-
-  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    writable: true,
-    value: features ? createMatchMedia(width, features) : undefined,
-  });
-
-  onTestFinished(() => {
-    for (const [name, descriptor] of [['innerWidth', originalWidth], ['matchMedia', originalMatchMedia]] as const) {
-      if (descriptor) Object.defineProperty(window, name, descriptor);
-      else Reflect.deleteProperty(window, name);
-    }
-  });
+  applyViewport({ width });
+  overrideWindow('matchMedia', features ? createMatchMedia(width, features) : undefined);
 }

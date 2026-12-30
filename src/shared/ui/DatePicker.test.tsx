@@ -1,6 +1,7 @@
 import { createRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyViewport } from '../../test/deviceProfile';
 import { DatePicker } from './DatePicker';
 
 /**
@@ -11,9 +12,6 @@ import { DatePicker } from './DatePicker';
  * browser-native date input rendering.
  */
 describe('DatePicker', () => {
-  const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
-  const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
-
   beforeEach(() => {
     // An empty picker opens on today and is stepped month by month to fixed 2026 dates.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00.000Z') });
@@ -24,21 +22,7 @@ describe('DatePicker', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    if (originalInnerWidth) {
-      Object.defineProperty(window, 'innerWidth', originalInnerWidth);
-    }
-    if (originalInnerHeight) {
-      Object.defineProperty(window, 'innerHeight', originalInnerHeight);
-    }
   });
-
-  function setViewportWidth(width: number): void {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-  }
-
-  function setViewportHeight(height: number): void {
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
-  }
 
   function setRect(element: HTMLElement, left: number, width: number): void {
     vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
@@ -459,7 +443,7 @@ describe('DatePicker', () => {
 
   it('includes weekday labels on chronological date tiles at narrow widths', () => {
     // Arrange: Open the picker at a width that cannot hold seven 44px columns.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
 
     // Act: Open the calendar and inspect the rendered date controls.
@@ -483,7 +467,7 @@ describe('DatePicker', () => {
 
   it('uses a conventional weekday header when seven date columns fit', () => {
     // Arrange: Open the picker at desktop width.
-    setViewportWidth(1280);
+    applyViewport({ width: 1280 });
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
 
     // Act: Open the calendar and inspect its weekday and date labels.
@@ -504,7 +488,7 @@ describe('DatePicker', () => {
     ['End', '2026-04-09'],
   ])('preserves %s date movement in narrow presentation', (key, expectedDate) => {
     // Arrange: Open a narrow picker on a known date.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     const onChange = vi.fn();
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={onChange} required />);
     fireEvent.click(screen.getByRole('button', { name: /session date/i }));
@@ -520,7 +504,7 @@ describe('DatePicker', () => {
 
   it('keeps date movement within its bounds in narrow presentation', () => {
     // Arrange: Constrain a narrow picker to a single available date.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     const onChange = vi.fn();
     render(
       <DatePicker
@@ -544,7 +528,7 @@ describe('DatePicker', () => {
 
   it('keeps month controls available in narrow presentation', () => {
     // Arrange: Open a narrow picker on March 2026.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
     fireEvent.click(screen.getByRole('button', { name: /session date/i }));
 
@@ -559,13 +543,13 @@ describe('DatePicker', () => {
 
   it('switches to weekday-labeled date tiles when resizing from desktop to narrow', () => {
     // Arrange: Open the calendar at a width that fits the weekday header.
-    setViewportWidth(1280);
+    applyViewport({ width: 1280 });
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
     fireEvent.click(screen.getByRole('button', { name: /session date/i }));
     expect(screen.getByRole('button', { name: 'Choose 10.03.2026' })).not.toHaveTextContent(/\bTu\b/);
 
     // Act: Resize the open calendar to a narrow viewport.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     fireEvent(window, new Event('resize'));
 
     // Assert: The same date now displays its Tuesday label on the tile.
@@ -579,7 +563,7 @@ describe('DatePicker', () => {
     [390, 'right'],
   ] as const)('keeps the popup inside a %i px viewport with the trigger at the %s edge', (viewportWidth, edge) => {
     // Arrange: Place the trigger at the requested edge using deterministic geometry.
-    setViewportWidth(viewportWidth);
+    applyViewport({ width: viewportWidth });
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
     const trigger = screen.getByRole('button', { name: /session date/i });
     const root = trigger.parentElement;
@@ -606,7 +590,7 @@ describe('DatePicker', () => {
 
   it('preserves a staged date and focus when the viewport switches presentation', async () => {
     // Arrange: Open a narrow picker with a committed date.
-    setViewportWidth(320);
+    applyViewport({ width: 320 });
     const onChange = vi.fn();
     render(<DatePicker label="Session Date" value="2026-03-10" onChange={onChange} required />);
     fireEvent.click(screen.getByRole('button', { name: /session date/i }));
@@ -615,7 +599,7 @@ describe('DatePicker', () => {
 
     // Act: Stage the next date, then widen the viewport while the nonmodal dialog stays open.
     fireEvent.keyDown(selectedDate, { key: 'ArrowRight' });
-    setViewportWidth(390);
+    applyViewport({ width: 390 });
     fireEvent(window, new Event('resize'));
 
     // Assert: The live dialog remains nonmodal and keyboard focus follows the staged date.
@@ -632,7 +616,7 @@ describe('DatePicker', () => {
 
   it('repositions on scroll, keeps the popup within the viewport, and removes listeners on close', () => {
     // Arrange: Open a picker near the lower edge and track its trigger geometry.
-    setViewportHeight(700);
+    applyViewport({ height: 700 });
     const { unmount } = render(<DatePicker label="Session Date" value="2026-03-10" onChange={vi.fn()} required />);
     const trigger = screen.getByRole('button', { name: /session date/i });
     let triggerTop = 600;

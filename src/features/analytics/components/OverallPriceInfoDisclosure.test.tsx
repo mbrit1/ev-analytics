@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { applyViewport } from '../../../test/deviceProfile'
 import { OverallPriceInfoDisclosure } from './OverallPriceInfoDisclosure'
 
 function createRect(left: number, top: number, width: number, height: number): DOMRect {
@@ -68,11 +69,7 @@ describe('OverallPriceInfoDisclosure', () => {
 
   it('flips above and clamps the sidebar popover within the viewport after resize', async () => {
     // Arrange: Place the trigger at the lower-right viewport edge.
-    const originalViewport = { width: window.innerWidth, height: window.innerHeight }
-    Object.defineProperties(window, {
-      innerWidth: { configurable: true, value: 1024 },
-      innerHeight: { configurable: true, value: 768 },
-    })
+    applyViewport({ width: 1024, height: 768 })
     const user = userEvent.setup()
     render(<OverallPriceInfoDisclosure layoutMode="sidebar" />)
     const trigger = screen.getByRole('button', { name: 'How overall price is calculated' })
@@ -93,10 +90,6 @@ describe('OverallPriceInfoDisclosure', () => {
     triggerRect.mockReturnValue(createRect(20, 20, 44, 44))
     fireEvent.scroll(window)
     expect(disclosure).toHaveStyle({ left: '16px', top: '72px' })
-    Object.defineProperties(window, {
-      innerWidth: { configurable: true, value: originalViewport.width },
-      innerHeight: { configurable: true, value: originalViewport.height },
-    })
   })
 
   it('dismisses the sidebar popover on outside interaction, Escape, and close while restoring focus', async () => {

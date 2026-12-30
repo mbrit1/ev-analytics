@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyDeviceProfile } from '../../../test/deviceProfile'
 import { useAnalyticsLayoutMode } from './useAnalyticsLayoutMode'
 
 type MediaQueryListener = (event: MediaQueryListEvent) => void
@@ -63,10 +64,7 @@ describe('useAnalyticsLayoutMode', () => {
 
   it('uses the safe bottom-dock mode when matchMedia is unavailable', () => {
     // Arrange: Simulate a non-browser-compatible environment.
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: undefined,
-    })
+    applyDeviceProfile('unavailable')
 
     // Act: Render the layout subscription.
     const { result } = renderHook(() => useAnalyticsLayoutMode())
@@ -94,7 +92,7 @@ describe('useAnalyticsLayoutMode', () => {
 
   it('uses sidebar mode when the current md media query already matches', () => {
     // Arrange: Enter Analytics on a desktop-width viewport.
-    installMatchMedia(true)
+    applyDeviceProfile('desktop')
 
     // Act: Render the responsive subscription.
     const { result } = renderHook(() => useAnalyticsLayoutMode())
