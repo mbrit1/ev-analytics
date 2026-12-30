@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { applyDeviceProfile } from './deviceProfile';
+import { applyDeviceProfile, applyViewport } from './deviceProfile';
 
 const matches = (query: string) => window.matchMedia(query).matches;
 
@@ -86,5 +86,22 @@ describe('applyDeviceProfile', () => {
 
     // Assert
     expect(window.matchMedia).not.toBe(original.matchMedia);
+  });
+
+  it('sets only the viewport sizes it is given and restores them when the test finishes', () => {
+    // Arrange: Finish hooks run in reverse order, so this one sees the restored environment.
+    const original = { width: window.innerWidth, height: window.innerHeight };
+    onTestFinished(() => {
+      expect(window.innerWidth).toBe(original.width);
+      expect(window.innerHeight).toBe(original.height);
+    });
+
+    // Act
+    applyViewport({ width: 320 });
+    applyViewport({ height: 700 });
+
+    // Assert
+    expect(window.innerWidth).toBe(320);
+    expect(window.innerHeight).toBe(700);
   });
 });
