@@ -6,7 +6,7 @@
  * feature depends on how deep the importing file is. The rule resolves each
  * relative path and judges where it lands.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,6 +34,14 @@ function isPublicIndex(target, rest) {
   }
 
   if (suffix !== '' && suffix !== 'index') return false
+
+  if (suffix === '') {
+    if (!existsSync(target) || !statSync(target).isDirectory() || existsSync(path.join(target, 'package.json'))) {
+      return false
+    }
+  } else if (existsSync(target)) {
+    return false
+  }
 
   if (
     suffix === ''

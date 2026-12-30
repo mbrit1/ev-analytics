@@ -109,32 +109,62 @@ describe('ESLint layer boundaries', () => {
 
   it('rejects feature files that shadow the TypeScript barrel', async () => {
     // Arrange
-    const domain = `boundary-probe-${randomUUID()}`;
-    const featureDirectory = path.join(featuresRoot, domain);
-    const siblingFile = `${featureDirectory}.ts`;
+    const siblingDomain = `boundary-probe-${randomUUID()}`;
+    const indexDomain = `boundary-probe-${randomUUID()}`;
+    const packageDomain = `boundary-probe-${randomUUID()}`;
+    const extensionlessIndexDomain = `boundary-probe-${randomUUID()}`;
+    const siblingDirectory = path.join(featuresRoot, siblingDomain);
+    const indexDirectory = path.join(featuresRoot, indexDomain);
+    const packageDirectory = path.join(featuresRoot, packageDomain);
+    const extensionlessIndexDirectory = path.join(featuresRoot, extensionlessIndexDomain);
+    const siblingFile = `${siblingDirectory}.ts`;
+    const extensionlessIndexFile = path.join(extensionlessIndexDirectory, 'index');
 
     try {
-      await mkdir(featureDirectory);
       await Promise.all([
-        writeFile(path.join(featureDirectory, 'index.ts'), 'export {};\n'),
-        writeFile(path.join(featureDirectory, 'index.js'), 'export {};\n'),
+        mkdir(siblingDirectory),
+        mkdir(indexDirectory),
+        mkdir(packageDirectory),
+        mkdir(extensionlessIndexDirectory),
+      ]);
+      await Promise.all([
+        writeFile(path.join(siblingDirectory, 'index.ts'), 'export {};\n'),
         writeFile(siblingFile, 'export {};\n'),
+        writeFile(path.join(indexDirectory, 'index.ts'), 'export {};\n'),
+        writeFile(path.join(indexDirectory, 'index.js'), 'export {};\n'),
+        writeFile(path.join(packageDirectory, 'index.ts'), 'export {};\n'),
+        writeFile(path.join(packageDirectory, 'package.json'), '{"main":"./private.js"}\n'),
+        writeFile(path.join(packageDirectory, 'private.js'), 'export {};\n'),
+        writeFile(path.join(extensionlessIndexDirectory, 'index.ts'), 'export {};\n'),
+        writeFile(extensionlessIndexFile, 'export {};\n'),
       ]);
 
       // Act
-      const extensionless = await brokenRules('src/app/Probe.tsx', `import '../features/${domain}';\n`);
+      const siblingImport = await brokenRules('src/app/Probe.tsx', `import '../features/${siblingDomain}';\n`);
+      const shadowedIndex = await brokenRules('src/app/Probe.tsx', `import '../features/${indexDomain}';\n`);
       const explicitJavaScript = await brokenRules(
         'src/app/Probe.tsx',
-        `import '../features/${domain}/index.js';\n`,
+        `import '../features/${indexDomain}/index.js';\n`,
+      );
+      const packageEntry = await brokenRules('src/app/Probe.tsx', `import '../features/${packageDomain}';\n`);
+      const shadowedExtensionlessIndex = await brokenRules(
+        'src/app/Probe.tsx',
+        `import '../features/${extensionlessIndexDomain}/index';\n`,
       );
 
       // Assert
-      expect(extensionless).toEqual(['boundaries/feature-public-api']);
+      expect(siblingImport).toEqual(['boundaries/feature-public-api']);
+      expect(shadowedIndex).toEqual(['boundaries/feature-public-api']);
       expect(explicitJavaScript).toEqual(['boundaries/feature-public-api']);
+      expect(packageEntry).toEqual(['boundaries/feature-public-api']);
+      expect(shadowedExtensionlessIndex).toEqual(['boundaries/feature-public-api']);
     } finally {
       await Promise.all([
-        rm(featureDirectory, { recursive: true, force: true }),
+        rm(siblingDirectory, { recursive: true, force: true }),
         rm(siblingFile, { force: true }),
+        rm(indexDirectory, { recursive: true, force: true }),
+        rm(packageDirectory, { recursive: true, force: true }),
+        rm(extensionlessIndexDirectory, { recursive: true, force: true }),
       ]);
     }
   });
