@@ -41,7 +41,7 @@ const featurePublicApi = {
       // Vite resolves a leading slash from the repository root.
       let target
       if (specifier.startsWith('.')) target = path.resolve(path.dirname(context.filename), specifier)
-      else if (specifier.startsWith('/src/')) target = path.join(repositoryRoot, specifier)
+      else if (specifier.startsWith('/')) target = path.resolve(repositoryRoot, `.${specifier}`)
       else return
 
       const segments = featureSegments(target)
@@ -49,7 +49,7 @@ const featurePublicApi = {
 
       const [domain, ...rest] = segments
       if (domain === importerDomain) return
-      if (rest.length === 0 || /^index(\.tsx?)?$/.test(rest.join('/'))) return
+      if (rest.length === 0 || /^index(\.(?:[jt]sx?|[cm][jt]s))?$/.test(rest.join('/'))) return
 
       context.report({ node: source, messageId: 'privatePath', data: { domain } })
     }

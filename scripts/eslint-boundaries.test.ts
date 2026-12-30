@@ -30,6 +30,7 @@ describe('ESLint layer boundaries', () => {
     ['src/features/analytics/components/Probe.tsx', '../../../features/charging-plans/services/x'],
     ['src/features/analytics/components/Probe.tsx', '../../charging-plans/anything'],
     ['src/features/analytics/Probe.tsx', '/src/features/charging-plans/services/x'],
+    ['src/app/Probe.tsx', '/features/../src/features/charging-plans/services/x'],
     ['src/app/Probe.tsx', '../features/charging-plans/components/x'],
     ['src/app/Probe.tsx', '../features/charging-plans/x'],
     ['src/app/a/b/Probe.tsx', '../../../features/charging-plans/model/x'],
@@ -74,6 +75,7 @@ describe('ESLint layer boundaries', () => {
     ['src/features/analytics/components/a/Probe.tsx', '../../../../infra/db'],
     ['src/features/analytics/components/a/Probe.tsx', '../../../../shared/ui/x'],
     ['src/app/Probe.tsx', '../features/charging-plans'],
+    ['src/app/Probe.tsx', '../features/charging-plans/index.js'],
   ])('allows a public or same-feature import from %s: %s', async (filePath, specifier) => {
     // Arrange
     const code = probe(specifier);
