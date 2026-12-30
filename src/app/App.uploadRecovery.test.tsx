@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({ from: vi.fn(), getSession: vi.fn(), getUser: vi.
 vi.mock('../infra/supabase', () => ({ supabase: { from: api.from, auth: api } }));
 // Every tariff write stays real. A test can hold one back before it starts.
 const holdTariffWrite = vi.hoisted(() => vi.fn(async () => {}));
+// eslint-disable-next-line boundaries/feature-public-api -- Holds the tariff write that callers inside the feature import directly.
 vi.mock('../features/charging-plans/services/tariffTimeline', async importOriginal => {
   const original = await importOriginal<{ changeTariff: (change: unknown) => Promise<void> }>();
   return {

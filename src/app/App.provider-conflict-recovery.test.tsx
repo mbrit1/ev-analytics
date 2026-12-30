@@ -23,7 +23,8 @@ vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
   LoginForm: () => <div>Login Form</div>,
 }));
-vi.mock('../features/charging-plans/components/TariffList', () => ({
+vi.mock('../features/charging-plans', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../features/charging-plans')>(),
   TariffList: ({
     recoveryExclusion,
     onModalStateChange,

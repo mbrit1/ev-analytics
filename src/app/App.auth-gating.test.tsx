@@ -28,7 +28,7 @@ vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
   LoginForm: () => <div data-testid="login-form">Login Form</div>,
 }));
-vi.mock('../features/charging-plans/components/TariffList', () => {
+vi.mock('../features/charging-plans', async (importOriginal) => {
   const TariffList = ({
     isCreatingTariff,
     tariffFormState,
@@ -66,7 +66,10 @@ vi.mock('../features/charging-plans/components/TariffList', () => {
     );
   };
 
-  return { TariffList };
+  return {
+    ...await importOriginal<typeof import('../features/charging-plans')>(),
+    TariffList,
+  };
 });
 vi.mock('../features/charging-sessions', () => ({
   ChargingHistory: ({
