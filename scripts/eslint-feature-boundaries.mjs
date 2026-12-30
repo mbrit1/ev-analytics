@@ -6,6 +6,7 @@
  * feature depends on how deep the importing file is. The rule resolves each
  * relative path and judges where it lands.
  */
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,6 +21,26 @@ function featureSegments(absolutePath) {
   const relative = path.relative(featuresRoot, absolutePath)
   if (!relative || relative.startsWith('..')) return null
   return relative.split(path.sep)
+}
+
+/** Returns whether Vite resolves this spelling to the feature's TypeScript barrel. */
+function isPublicIndex(target, rest) {
+  const suffix = rest.join('/')
+  if (suffix === 'index.ts' || suffix === 'index.tsx') return true
+
+  if (suffix === 'index.js') {
+    return !existsSync(target)
+      && (existsSync(`${target.slice(0, -3)}.ts`) || existsSync(`${target.slice(0, -3)}.tsx`))
+  }
+
+  if (suffix !== '' && suffix !== 'index') return false
+
+  const directory = suffix === 'index' ? path.dirname(target) : target
+  if (['.mjs', '.js', '.mts'].some((extension) => existsSync(path.join(directory, `index${extension}`)))) {
+    return false
+  }
+  if (existsSync(path.join(directory, 'index.ts'))) return true
+  return !existsSync(path.join(directory, 'index.jsx')) && existsSync(path.join(directory, 'index.tsx'))
 }
 
 const featurePublicApi = {
@@ -49,7 +70,7 @@ const featurePublicApi = {
 
       const [domain, ...rest] = segments
       if (domain === importerDomain) return
-      if (rest.length === 0 || /^index(?:\.tsx?|\.js)?$/.test(rest.join('/'))) return
+      if (isPublicIndex(target, rest)) return
 
       context.report({ node: source, messageId: 'privatePath', data: { domain } })
     }
