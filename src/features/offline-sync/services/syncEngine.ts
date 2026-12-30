@@ -583,8 +583,9 @@ async function applyRemoteSessions(
 // Guidance and replay must agree on delayed parents, retry and session ordering
 // and which newer corrections may supersede a terminal tariff overlap.
 function indexOutbox(items: SyncOutbox[]) {
-  // The snapshot already excludes foreign sessions. IndexedDB orders equal
-  // timestamps by outbox ID. Keep every action in that order, even during backoff.
+  // Callers pass one owner's rows, because these indexes key on record IDs alone.
+  // IndexedDB orders equal timestamps by outbox ID. Keep every session action in
+  // that order, even during backoff.
   const sessionQueues = new Map<string, { entries: SyncOutbox[]; next: number }>();
   const pendingParentInsertCounts = new Map<string, number>();
   const pendingDescendantIdentityKeys = new Set<string>();
@@ -711,7 +712,10 @@ function indexOutbox(items: SyncOutbox[]) {
 }
 
 /**
- * Processes all entries in the sync outbox, uploading them to Supabase.
+ * Uploads the signed-in owner's outbox entries to Supabase.
+ *
+ * Entries of another or unknown owner stay queued and unchanged. They neither
+ * order nor block this owner's work.
  *
  * Items are processed oldest-first to preserve the order in which local writes
  * occurred. An item is deleted only after Supabase accepts it; failures leave
@@ -720,7 +724,7 @@ function indexOutbox(items: SyncOutbox[]) {
 export async function processOutbox(options: ProcessOutboxOptions): Promise<void> {
   const now = options.now ?? (() => new Date());
   const items = (await db.sync_outbox.orderBy('timestamp').toArray())
-    .filter(item => item.table_name !== 'sessions' || item.payload.user_id === options.userId);
+    .filter(item => item.payload.user_id === options.userId);
   if (options.signal?.aborted) {
     return;
   }
