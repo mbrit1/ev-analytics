@@ -77,6 +77,14 @@ count, fees are rounded once per provider instead of once in total, and a proble
 makes the price unavailable for the affected provider instead of for the whole
 calculation.
 
+## Note: Driving Cost (2026-12-30)
+
+The driving cost per 100 km uses the same fee rules and data sources. Like the
+provider prices, it rounds fees once per provider. It differs in two ways: only
+the days from the first through the last reading count, even in a calendar month,
+and a fee problem at one provider makes the whole driving cost unavailable.
+Consumption does not depend on fees and stays available.
+
 ## Relationship to ADR 006
 
 This decision complements and does not supersede ADR 006.
