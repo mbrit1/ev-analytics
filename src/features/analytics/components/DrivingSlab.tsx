@@ -18,7 +18,7 @@ const reasons = {
   distance: 'Not enough distance yet',
   calibration: 'Add start and end SoC to more sessions',
   charges: 'Some sessions have no valid energy or cost',
-  battery: 'Battery gained more than was charged. Check start SoC and missing charges',
+  battery: 'Check start SoC and add any missing charges',
   ambiguous: 'Check the odometer values of these sessions',
 }
 
