@@ -1,7 +1,7 @@
 import type { ChargingSession } from '../../charging-sessions'
 import { localDayNumber, type AnalyticsPeriodBounds } from './analyticsPeriods'
 import { roundNonNegativeRationalCents } from './baseFees'
-import { checkDrivingOdometers, hasOdometer, type WithOdometer } from './drivingOdometers'
+import { checkDrivingOdometers, contradicts, hasOdometer, type WithOdometer } from './drivingOdometers'
 import { feesForInterval, type TariffHistory } from './providerBaseFees'
 
 type DrivingPeriod = Pick<AnalyticsPeriodBounds, 'startUtc' | 'endUtc'>
@@ -10,9 +10,10 @@ type Reading = WithOdometer & { start_soc_percentage: number }
 /** Metrics for one measured interval, or the reason it cannot be measured. */
 export type DrivingResult = {
   suspects: WithOdometer[]
+  /** Unresolved conflicts, including values outside the window that contradict one inside. */
   ambiguous: WithOdometer[]
 } & (
-  | { status: 'unavailable'; reason: 'readings' | 'distance' | 'charges' | 'calibration' | 'ambiguous' }
+  | { status: 'unavailable'; reason: 'readings' | 'distance' | 'charges' | 'battery' | 'calibration' | 'ambiguous' }
   | {
       status: 'ready'
       firstDate: Date
@@ -68,15 +69,15 @@ function boundaryReadings(rows: ChargingSession[], suspects: Set<ChargingSession
   let last: Reading | undefined
   for (const day of days.values()) {
     if (!day.every(hasOdometer) || day.some(row => suspects.has(row))) continue
-    const readings = day.filter((s): s is Reading => validSoc(s.start_soc_percentage))
+    // Tied charges have no known order, so neither can start or end the
+    // interval. Any other reading separates the charges before and after it.
+    const tied = (s: Reading) => day.some(other => other !== s && other.odometer_km === s.odometer_km)
+    const readings = day.filter((s): s is Reading => validSoc(s.start_soc_percentage)).filter(s => !tied(s))
     if (!readings.length) continue
 
-    // A tie at one end of the day does not affect a cut at the other end.
-    const tied = (s: Reading) => day.some(other => other !== s && other.odometer_km === s.odometer_km)
-    const earliest = readings[0]
+    first ??= readings[0]
     const latest = readings[readings.length - 1]
-    if (!first && !tied(earliest)) first = earliest
-    if (first && latest !== first && !tied(latest)) last = latest
+    if (latest !== first) last = latest
   }
   return { first, last }
 }
@@ -122,7 +123,13 @@ export function createDrivingCalculator(sessions: readonly ChargingSession[]) {
       suspects: rows.filter((s): s is WithOdometer => checks.suspects.has(s)),
       ambiguous: rows.filter((s): s is WithOdometer => checks.ambiguous.has(s)),
     }
-    if (warnings.ambiguous.length) return { ...warnings, status: 'unavailable', reason: 'ambiguous' }
+    if (warnings.ambiguous.length) {
+      // The wrong value can be on the other side of the period boundary.
+      const inside = new Set<ChargingSession>(warnings.ambiguous)
+      const ambiguous = active.filter((s): s is WithOdometer => inside.has(s)
+        || (checks.ambiguous.has(s) && hasOdometer(s) && warnings.ambiguous.some(other => contradicts(s, other))))
+      return { ...warnings, ambiguous, status: 'unavailable', reason: 'ambiguous' }
+    }
     const { first, last } = boundaryReadings(rows, checks.suspects)
     if (!first || !last) return { ...warnings, status: 'unavailable', reason: 'readings' }
     const distanceKm = last.odometer_km - first.odometer_km
@@ -148,7 +155,7 @@ export function createDrivingCalculator(sessions: readonly ChargingSession[]) {
     const change = first.start_soc_percentage - last.start_soc_percentage
     const scaledBilled = BigInt(billed) * BigInt(perPoint.gain)
     const corrected = scaledBilled + BigInt(change) * BigInt(perPoint.units)
-    if (corrected <= 0n) return { ...warnings, status: 'unavailable', reason: 'charges' }
+    if (corrected <= 0n) return { ...warnings, status: 'unavailable', reason: 'battery' }
     const distance = BigInt(distanceKm)
     const fees = measuredFees(active, history, first.session_timestamp, last.session_timestamp)
     const centsPer100Km = fees === null ? null : ratio(

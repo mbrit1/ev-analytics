@@ -47,7 +47,8 @@ describe('Driving per 100 km', () => {
     ['charges', [charge(2, 0, 10, 190, -1), charge(8, 500, 60)]],
     ['charges', [charge(2, 0, 10, 190, 0.1), charge(8, 500, 60)]],
     ['charges', [charge(2, 0, 10, 190, NaN), charge(8, 500, 60)]],
-    ['charges', [charge(2, 0, 0, 30), charge(8, 500, 100)]],
+    ['battery', [charge(2, 0, 0, 30), charge(8, 500, 100)]],
+    ['battery', [charge(2, 0, 0, 75), charge(8, 500, 100)]],
   ] as const)('explains unavailable %s rather than inventing a value (%#)', (reason, charges) => {
     // Arrange
     const calculate = createDrivingCalculator([...calibration, ...charges])
@@ -127,6 +128,19 @@ describe('Driving per 100 km', () => {
       firstDate: new Date(2026, 10, 3, 12), lastDate: new Date(2026, 10, 7, 12) })
   })
 
+  it.each([
+    ['first', [charge(2, 100, 50, 10, 0), charge(2, 100, 60, 10, 0), charge(2, 200, 40, 140, 0), charge(20, 900, 40)]],
+    ['last', [charge(2, 200, 40, 140, 0), charge(20, 900, 40), charge(20, 950, 50, 10, 0), charge(20, 950, 60, 10, 0)]],
+  ])('uses the reading beside a tie as the %s endpoint', (_, charges) => {
+    // Arrange: Either order of the tied charges leaves them outside the interval.
+    // Act
+    for (const order of [charges, [...charges].reverse()]) {
+      const result = createDrivingCalculator([...calibration, ...order])(november, noPlans)
+      // Assert: 140 kWh over 700 km.
+      expect(result).toMatchObject({ status: 'ready', distanceKm: 700, kwhPer100Km: 20 })
+    }
+  })
+
   it.each([99999, 1])('omits a unique typo at %i km but keeps its energy and spend', km => {
     // Arrange: An odometer without SoC outside the selection also provides evidence.
     const typo = charge(10, km, 10, 50, 1000)
@@ -196,6 +210,30 @@ describe('Driving per 100 km', () => {
     const result = calculate(november, noPlans)
     // Assert
     expect(result).toMatchObject({ status: 'ready', distanceKm: 4000, suspects: [typo], ambiguous: [] })
+  })
+
+  it('names the conflicting value outside the window, but no unrelated conflict', () => {
+    // Arrange: The conflict in August is separate from the one across the month end.
+    const before = charge(-1, 2000, 40)
+    const inside = charge(2, 1000, 40)
+    const calculate = createDrivingCalculator([...calibration, charge(-80, 200), charge(-79, 100), before, inside])
+    const october = { startUtc: new Date(2026, 9, 1), endUtc: new Date(2026, 10, 1) }
+    // Act
+    for (const window of [november, october]) {
+      const result = calculate(window, noPlans)
+      // Assert
+      expect(result).toMatchObject({ status: 'unavailable', reason: 'ambiguous', suspects: [], ambiguous: [before, inside] })
+    }
+  })
+
+  it('keeps a window measurable if the conflict lies entirely outside it', () => {
+    // Arrange
+    const calculate = createDrivingCalculator([...calibration, charge(-20, 200), charge(-19, 100),
+      charge(2, 1000, 40), charge(9, 2000, 40)])
+    // Act
+    const result = calculate(november, noPlans)
+    // Assert
+    expect(result).toMatchObject({ status: 'ready', ambiguous: [] })
   })
 
   it('keeps the unique minimum repair in this window despite an unrelated tie elsewhere', () => {

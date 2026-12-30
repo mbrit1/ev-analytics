@@ -902,6 +902,7 @@ describe('AnalyticsPage', () => {
     ['distance', 'Not enough distance yet'],
     ['calibration', 'Add start and end SoC to more sessions'],
     ['charges', 'Some sessions have no valid energy or cost'],
+    ['battery', 'Battery gained more than was charged. Check start SoC and missing charges'],
     ['ambiguous', 'Check the odometer values of these sessions'],
   ] as const)('explains unavailable %s in place of both metrics', (reason, message) => {
     // Arrange
@@ -911,7 +912,7 @@ describe('AnalyticsPage', () => {
     render(<AnalyticsPage onAddSession={vi.fn()} />)
     // Assert
     const driving = screen.getByRole('region', { name: 'Driving' })
-    expect(driving).toHaveTextContent(message)
+    expect(within(driving).getByText(message)).toBeVisible()
     expect(driving).not.toHaveTextContent(/previous period|€|kWh/)
   })
 
@@ -964,6 +965,35 @@ describe('AnalyticsPage', () => {
     expect(suspect.getByRole('button', { name: /99.999 km/ })).toBeVisible()
     const ambiguous = within(screen.getByRole('list', { name: 'Check the odometer values of these sessions' }))
     expect(ambiguous.getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('lists a conflict across both periods once, and keeps other previous warnings', () => {
+    // Arrange
+    const row = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
+      id, user_id: 'driver', session_timestamp: new Date(2026, 10, 1), odometer_km,
+      provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
+      session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
+      created_at: new Date(), updated_at: new Date(),
+    })
+    const unavailable = { status: 'unavailable' as const, reason: 'ambiguous' as const, suspects: [] }
+    const shared = [row('before', 2000), row('inside', 1000)]
+    const query = vi.mocked(useMonthlySessionSpend)
+    query.mockReturnValue({ ...emptyMonthlyQuery, driving: {
+      selected: { ...unavailable, ambiguous: shared }, previous: { ...unavailable, ambiguous: shared } } })
+    // Act
+    const { rerender } = render(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    const card = screen.getByRole('region', { name: 'Driving' })
+    expect(within(card).getAllByRole('button', { name: /^Review/ })).toHaveLength(2)
+    expect(card).not.toHaveTextContent('Previous period')
+    // Act
+    query.mockReturnValue({ ...emptyMonthlyQuery, driving: {
+      selected: { ...unavailable, ambiguous: shared },
+      previous: { ...unavailable, suspects: [row('typo', 99999)], ambiguous: shared } } })
+    rerender(<AnalyticsPage onAddSession={vi.fn()} />)
+    // Assert
+    expect(card).toHaveTextContent('Previous period')
+    expect(within(card).getAllByRole('button', { name: /^Review/ })).toHaveLength(3)
   })
 
   it('rounds the change after subtraction, including a half-tenth and a half-cent', () => {

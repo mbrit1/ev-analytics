@@ -61,10 +61,11 @@ is available in both windows. A session read failure suppresses stale results.
 A reading needs both an odometer and a start SoC. Sort by local calendar
 day, then odometer. The first and last eligible readings **inside the window**
 must be at least 500 km apart. A day with any missing or discarded odometer
-cannot supply an endpoint. A tied odometer rules out only the endpoint it
-would make ambiguous. Ties inside the interval still count, including on
-the first or last day. A missing start SoC alone does
-not prevent ordering a session by its odometer.
+cannot supply an endpoint. Sessions with the same odometer on the same day
+have no known order, so none of them can be an endpoint. Another reading on
+that day still can, because the tied sessions are all on one side of it. Ties
+inside the interval count in full. A missing start SoC alone does not prevent
+ordering a session by its odometer.
 
 [Odometer checks](../../src/features/analytics/model/drivingOdometers.ts)
 use all active odometer values, even outside the window or without SoC. Values
@@ -84,8 +85,11 @@ Count the longest compatible sequences forward and backward to distinguish
 values omitted in every solution from ones omitted in only some solutions.
 Report the former as suspect without removing their receipts. The latter
 make the affected window ambiguous. A tie elsewhere in the history does
-not invalidate a window on which every solution agrees. The warning opens
-Sessions and focuses the corresponding editable card.
+not invalidate a window on which every solution agrees. If a value inside the
+window contradicts an unresolved one outside it, name both, because either can
+be wrong. The card lists such a conflict once, even if it also affects the
+previous period. The warning opens Sessions and focuses the corresponding
+editable card.
 
 ### Calculating the two values
 
@@ -100,7 +104,9 @@ Sessions and focuses the corresponding editable card.
    of the middle two rates. This rate includes charging losses.
 3. Multiply the first start SoC minus the last start SoC by the median.
    Add this signed energy correction to billed kWh. A fuller battery at the
-   end reduces consumption. A nonpositive corrected total is unavailable.
+   end reduces consumption. A corrected total of zero or less is unavailable.
+   The battery then gained more than was charged, which points to a missing
+   charge or a wrong start SoC rather than an invalid receipt.
    Price only the correction at total included spend divided by total
    included billed kWh, then add it to the recorded spend.
 4. Add [base fees](#provider-base-fees) for the actual days from the first

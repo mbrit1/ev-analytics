@@ -15,9 +15,10 @@ export interface DrivingSlabProps {
 
 const reasons = {
   readings: 'Add odometer and start SoC to at least two sessions',
-  distance: 'Not enough distance yet. At least 500 km is needed between readings.',
+  distance: 'Not enough distance yet',
   calibration: 'Add start and end SoC to more sessions',
   charges: 'Some sessions have no valid energy or cost',
+  battery: 'Battery gained more than was charged. Check start SoC and missing charges',
   ambiguous: 'Check the odometer values of these sessions',
 }
 
@@ -90,15 +91,17 @@ function DrivingValues({ selected, previous, mobile }: {
   )
 }
 
-function ReadingWarnings({ result, previous, onReviewSession }: {
+function ReadingWarnings({ result, previous, listed = [], onReviewSession }: {
   result: DrivingResult
   previous?: boolean
+  /** Conflicts already shown for the selected period. */
+  listed?: DrivingResult['ambiguous']
   onReviewSession: DrivingSlabProps['onReviewSession']
 }) {
   const count = result.suspects.length
   const groups = [
     { rows: result.suspects, label: count === 1 ? '1 odometer value looks wrong' : `${count} odometer values look wrong` },
-    { rows: result.ambiguous, label: reasons.ambiguous },
+    { rows: result.ambiguous.filter(({ id }) => !listed.some(other => other.id === id)), label: reasons.ambiguous },
   ].filter(group => group.rows.length > 0)
   if (!groups.length) return null
   return (
@@ -167,7 +170,12 @@ export function DrivingSlab({ driving, layoutMode, error, onReviewSession }: Dri
         {error == null && driving && (
           <>
             <ReadingWarnings result={driving.selected} onReviewSession={onReviewSession} />
-            <ReadingWarnings result={driving.previous} previous onReviewSession={onReviewSession} />
+            <ReadingWarnings
+              result={driving.previous}
+              previous
+              listed={driving.selected.ambiguous}
+              onReviewSession={onReviewSession}
+            />
           </>
         )}
       </Slab>

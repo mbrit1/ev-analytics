@@ -28,6 +28,23 @@ function compatible(earlier: DailyRange, later: DailyRange) {
     && later.low - earlier.high <= odometerDistanceLimit(later.day - earlier.day)
 }
 
+/**
+ * Whether two odometer values contradict each other when compared directly.
+ *
+ * Values recorded between them can still make a long distance plausible. Use
+ * this only to relate values that are already part of an unresolved conflict.
+ */
+export function contradicts(a: WithOdometer, b: WithOdometer): boolean {
+  const [earlier, later] = [a, b]
+    .map(({ session_timestamp, odometer_km }) => (
+      { day: localDayNumber(session_timestamp), low: odometer_km, high: odometer_km }
+    ))
+    .sort((x, y) => x.day - y.day)
+  return earlier.day === later.day
+    ? Math.abs(later.low - earlier.low) > odometerDistanceLimit(0)
+    : !compatible(earlier, later)
+}
+
 // Most histories need no repair. Check complete days in one pass before
 // constructing candidates for histories with conflicts.
 function consistent(rows: WithOdometer[]) {
