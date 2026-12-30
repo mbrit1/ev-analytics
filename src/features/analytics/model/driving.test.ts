@@ -153,9 +153,10 @@ describe('Driving per 100 km', () => {
   it.each([
     [charge(2, 2000, 10), charge(3, 1000, 20)],
     [charge(2, 1000, 10), charge(2, 2501, 20)],
+    [charge(2, 0, 10), charge(2, 1000, 20), charge(2, 2000, 30)],
     [charge(2, 0, 10), charge(2, 1000, 20), charge(3, 2501, 30), charge(3, 2600, 40)],
     [charge(2, 0, 10), charge(3, 100, 20), charge(5, 4100, 30), charge(6, 4200, 40)],
-  ])('withholds ambiguous repairs, including nonadjacent pairs (%#)', (...rows) => {
+  ])('withholds ambiguous repairs within a day or between days (%#)', (...rows) => {
     // Arrange
     const calculate = createDrivingCalculator([...calibration, ...rows])
     // Act
@@ -168,6 +169,7 @@ describe('Driving per 100 km', () => {
     ['two full driving days', [[10, 10000], [10, 10300], [10, 10600], [10, 10850], [11, 11100], [11, 11400], [11, 11650]]],
     ['one fewer stop on the second day', [[10, 10000], [10, 10050], [10, 10600], [11, 10900], [11, 11600]]],
     ['a single stop on the second day', [[10, 10000], [10, 11000], [11, 12000]]],
+    ['most of the distance on the second day', [[10, 10000], [11, 10500], [11, 11900]]],
     ['three driving days', [[10, 10000], [10, 10900], [11, 11200], [11, 11800], [12, 12100], [12, 12400]]],
     ['the full limit within and between days', [[10, 9500], [10, 11000], [11, 12500]]],
   ] as const)('accepts a long trip with %s', (_, stops) => {
