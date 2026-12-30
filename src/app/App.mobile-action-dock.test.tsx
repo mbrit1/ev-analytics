@@ -4,6 +4,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthError } from '@supabase/supabase-js';
 import App from './App';
+import { applyDeviceProfile } from '../test/deviceProfile';
 import { useAuth } from '../features/auth';
 import type { ChargingSession } from '../infra/db';
 import { useSyncStatus } from '../features/offline-sync';
@@ -264,6 +265,7 @@ describe('App mobile action dock', () => {
   };
 
   beforeEach(() => {
+    applyDeviceProfile('touch');
     vi.clearAllMocks();
     localSessions.length = 0;
     window.history.replaceState({}, '', '/');

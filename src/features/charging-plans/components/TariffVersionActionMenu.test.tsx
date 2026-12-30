@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyDeviceProfile } from '../../../test/deviceProfile';
 import * as SharedUi from '../../../shared/ui';
 import * as tariffActionMenuModule from './TariffVersionActionMenu';
 
@@ -36,6 +37,8 @@ const tariffActionContract = tariffActionMenuModule as TariffActionModuleContrac
  * Verifies required menu labels, action callbacks, and governed control sizing.
  */
 describe('TariffVersionActionMenu', () => {
+  beforeEach(() => applyDeviceProfile('touch'));
+
   it('keeps tariff overlay policy inside charging-plans without a shared or app-owned overlay API', () => {
     // Arrange: Read the app composition boundary and the shared UI public surface.
     const appSource = readFileSync(resolve(process.cwd(), 'src/app/App.tsx'), 'utf8');
@@ -101,6 +104,39 @@ describe('TariffVersionActionMenu', () => {
 
     // Assert: Only fine-pointer hover input at 768px or wider receives the menu.
     expect(presentation).toBe(expectedPresentation);
+  });
+
+  it.each([
+    ['touch', 'dialog', 'button'],
+    ['desktop', 'menu', 'menuitem'],
+    ['unavailable', 'dialog', 'button'],
+  ] as const)('renders reachable actions for the %s profile as a %s', async (profile, surfaceRole, actionRole) => {
+    // Arrange: Render the menu on the requested device profile.
+    applyDeviceProfile(profile);
+    const onPromotion = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <TariffVersionActionMenu
+        label="Ionity Lidl"
+        displayIdentity="Ionity"
+        onRetire={vi.fn()}
+        onPromotion={onPromotion}
+        onDelete={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Tariff actions for Ionity Lidl' });
+
+    // Act: Open the surface and choose the promotion action.
+    expect(trigger).toHaveAttribute('aria-haspopup', surfaceRole);
+    await user.click(trigger);
+    const surface = screen.getByRole(surfaceRole, { name: 'Tariff actions for Ionity Lidl' });
+    for (const name of ['Run temporary promotion', 'Retire tariff', 'Delete tariff']) {
+      expect(within(surface).getByRole(actionRole, { name })).toBeInTheDocument();
+    }
+    await user.click(within(surface).getByRole(actionRole, { name: 'Run temporary promotion' }));
+
+    // Assert: The chosen action is dispatched once.
+    expect(onPromotion).toHaveBeenCalledTimes(1);
   });
 
   it('renders Retire alongside the unchanged promotion and delete actions', async () => {

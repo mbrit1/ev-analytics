@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { applyDeviceProfile } from '../../../test/deviceProfile';
 import { TariffList } from './TariffList';
 import { useChargingPlans } from '../hooks/useChargingPlans';
 import { useProviders } from '../hooks/useProviders';
@@ -261,6 +262,7 @@ async function openMenuAndChoose(label: string): Promise<void> {
 describe('TariffList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    applyDeviceProfile('touch');
     mockedCreatePlanOverrides = {};
     mockedStagedProvider = undefined;
     replaceSubmitDuringAsyncOpen = false;
@@ -313,9 +315,7 @@ describe('TariffList', () => {
   });
 
   it('uses the provider identity in the mobile action-sheet header while retaining the full accessible label', async () => {
-    // Arrange: Render a combined provider and tariff label at the compact breakpoint.
-    const originalInnerWidth = window.innerWidth;
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    // Arrange: Render a combined provider and tariff label on the compact touch profile.
     vi.mocked(useProviders).mockReturnValue({
       providers: [{
         id: 'p1', name: 'EnBW', user_id: 'user-1', created_at: utc('2026-01-01'), updated_at: utc('2026-01-01'),
@@ -327,20 +327,16 @@ describe('TariffList', () => {
     }));
     const user = userEvent.setup();
 
-    try {
-      renderTariffList();
+    renderTariffList();
 
-      // Act: Open the compact action sheet for the combined logical tariff.
-      await user.click(screen.getByRole('button', { name: 'Tariff actions for EnBW mobility+ ADAC Full' }));
+    // Act: Open the compact action sheet for the combined logical tariff.
+    await user.click(screen.getByRole('button', { name: 'Tariff actions for EnBW mobility+ ADAC Full' }));
 
-      // Assert: Accessible naming stays complete while the visible identity is provider-only.
-      expect(screen.getByRole('dialog', { name: 'Tariff actions for EnBW mobility+ ADAC Full' })).toBeInTheDocument();
-      expect(within(screen.getByRole('dialog', { name: 'Tariff actions for EnBW mobility+ ADAC Full' }))
-        .getByRole('heading', { name: 'EnBW', level: 2 })).toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'EnBW mobility+ ADAC Full', level: 2 })).not.toBeInTheDocument();
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
-    }
+    // Assert: Accessible naming stays complete while the visible identity is provider-only.
+    expect(screen.getByRole('dialog', { name: 'Tariff actions for EnBW mobility+ ADAC Full' })).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog', { name: 'Tariff actions for EnBW mobility+ ADAC Full' }))
+      .getByRole('heading', { name: 'EnBW', level: 2 })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'EnBW mobility+ ADAC Full', level: 2 })).not.toBeInTheDocument();
   });
 
   it('hides optional fee rows that have no current value', () => {

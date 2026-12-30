@@ -5,6 +5,7 @@ import { prepareSession, saveSession } from '../features/charging-sessions';
 import { createSyncOutboxEntry, db, type SyncOutbox } from '../infra/db';
 import { MOCK_AUTH_SESSION } from '../infra/mocks/mockAuth';
 import App from './App';
+import { applyDeviceProfile } from '../test/deviceProfile';
 
 const api = vi.hoisted(() => ({ from: vi.fn(), getSession: vi.fn(), getUser: vi.fn() }));
 vi.mock('../infra/supabase', () => ({ supabase: { from: api.from, auth: api } }));
@@ -51,6 +52,7 @@ describe('upload recovery', () => {
   const locks = Object.getOwnPropertyDescriptor(navigator, 'locks');
 
   beforeEach(async () => {
+    applyDeviceProfile('touch');
     await db.sync_outbox.clear();
     await db.sessions.clear();
     await db.providers.clear();
