@@ -59,7 +59,12 @@ export function AnalyticsDesktopPeriodSelector({
       if (!rootRef.current?.contains(event.target as Node)) setPopup(null)
     }
     const dismissOutsideFocus = (event: FocusEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setPopup(null)
+      const root = rootRef.current
+      const target = event.target as Node
+      // Safari focuses a focusable ancestor instead of a clicked button. That is not
+      // leaving the selector, and closing here would remove the option before its click.
+      if (!root || root.contains(target) || target.contains(root)) return
+      setPopup(null)
     }
     const dismissOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return

@@ -598,4 +598,34 @@ describe('AnalyticsMonthSelector', () => {
     expect(screen.queryByRole('dialog', { name: 'Other ranges' })).not.toBeInTheDocument()
     expect(outside).toHaveFocus()
   })
+
+  it.each([
+    ['range', 'Other ranges', 'Other ranges', 'Year', { kind: 'preset', preset: 'year' }],
+    ['month', /^Choose calendar month/, 'Choose month and year', 'March', { kind: 'month', month: { year: 2026, month: 2 } }],
+  ] as const)('keeps the %s popup open when focus falls back to a focusable ancestor', async (_name, triggerName, dialogName, optionName, expected) => {
+    // Arrange: Safari does not focus clicked buttons; it focuses the closest focusable ancestor.
+    const user = userEvent.setup()
+    const onChange = vi.fn<(selection: AnalyticsPeriodSelection) => void>()
+    render(
+      <main tabIndex={-1}>
+        <AnalyticsMonthSelector
+          layoutMode="sidebar"
+          selection={{ kind: 'month', month: { year: 2026, month: 6 } }}
+          selectedMonth={{ year: 2026, month: 6 }}
+          currentMonth={{ year: 2026, month: 6 }}
+          onChange={onChange}
+        />
+      </main>,
+    )
+    await user.click(screen.getByRole('button', { name: triggerName }))
+    const dialog = screen.getByRole('dialog', { name: dialogName })
+
+    // Act: Move focus to the ancestor, as mousedown on an option does in Safari, then finish the click.
+    act(() => screen.getByRole('main').focus())
+    expect(dialog).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: optionName }))
+
+    // Assert: The choice is committed.
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(expected)
+  })
 })
