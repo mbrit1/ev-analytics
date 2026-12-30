@@ -63,7 +63,8 @@ vi.mock('../features/auth', () => ({
   useAuth: vi.fn(),
   LoginForm: () => <div data-testid="login-form">Login Form</div>,
 }));
-vi.mock('../features/charging-plans/components/TariffList', () => ({
+vi.mock('../features/charging-plans', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../features/charging-plans')>(),
   TariffList: ({
     tariffFormState,
     onCreateTariff,
@@ -161,6 +162,7 @@ vi.mock('../features/charging-sessions', () => ({
   saveSession: mockSaveSession,
   useSessions: () => ({ sessions: localSessions, pendingSyncIds: new Set<string>(), isLoading: false }),
 }));
+// eslint-disable-next-line boundaries/feature-public-api -- AnalyticsPage imports this hook inside its feature, so mocking the index would not reach it.
 vi.mock('../features/analytics/hooks/useOverallChargingPrice', () => ({
   useOverallChargingPrice: mockUseOverallChargingPrice,
 }));

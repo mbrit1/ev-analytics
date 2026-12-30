@@ -4,6 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import featureBoundaries from './scripts/eslint-feature-boundaries.mjs'
 
 export default defineConfig([
   // .claude holds local agent worktrees, which are other checkouts of this repository.
@@ -19,18 +20,11 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    plugins: {
+      boundaries: featureBoundaries,
+    },
     rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['**/features/*/*/*'],
-              message: 'Import cross-feature modules through features/<domain>/index.ts only.',
-            },
-          ],
-        },
-      ],
+      'boundaries/feature-public-api': 'error',
     },
   },
   {
@@ -59,26 +53,6 @@ export default defineConfig([
             {
               group: ['**/features/**'],
               message: 'Infrastructure layer may not import from features.',
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ['src/features/*/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['../../*/components/**', '../../*/hooks/**', '../../*/services/**', '../../*/model/**'],
-              message: 'Cross-feature imports must use the target feature index.ts API.',
-            },
-            {
-              group: ['../../../features/*/*/**'],
-              message: 'Cross-feature deep imports are not allowed; import from features/<domain> instead.',
             },
           ],
         },
