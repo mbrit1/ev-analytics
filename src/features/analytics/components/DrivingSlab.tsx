@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { formatCentsToDecimal } from '../../../shared/lib'
+import { formatCentsToDecimal, formatCurrency } from '../../../shared/lib'
 import { Slab } from '../../../shared/ui'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import type { DrivingResult } from '../model/driving'
@@ -32,7 +32,7 @@ function difference(current: number | null, previous: number | null, cost: boole
   // without comparing the two rounded display values.
   const delta = Number((current - previous).toFixed(10))
   const sign = Math.abs(delta) < (cost ? 0.5 : 0.05) ? '' : delta < 0 ? '−' : '+'
-  return sign + (cost ? formatCentsToDecimal(Math.abs(delta)) + ' €' : consumption.format(Math.abs(delta)) + ' kWh')
+  return sign + (cost ? formatCurrency(Math.abs(delta)) : consumption.format(Math.abs(delta)) + ' kWh')
 }
 
 function DrivingValues({ selected, previous, mobile }: {

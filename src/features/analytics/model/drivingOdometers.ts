@@ -1,4 +1,4 @@
-import { odometerDistanceLimit } from '../../../shared/lib/odometer'
+import { isValidOdometer, odometerDistanceLimit } from '../../../shared/lib/odometer'
 import type { ChargingSession } from '../../charging-sessions'
 import { localDayNumber } from './analyticsPeriods'
 
@@ -7,7 +7,7 @@ export type WithOdometer = ChargingSession & { odometer_km: number }
 
 /** A missing or malformed odometer cannot establish the order of a charge. */
 export function hasOdometer(s: ChargingSession): s is WithOdometer {
-  return s.odometer_km != null && Number.isSafeInteger(s.odometer_km) && s.odometer_km >= 0
+  return isValidOdometer(s.odometer_km)
 }
 
 interface DailyRange {

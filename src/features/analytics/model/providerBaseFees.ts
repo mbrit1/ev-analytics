@@ -93,7 +93,13 @@ function findRowByProvider(
   ]))
 }
 
-/** Qualify entire local months, then charge only the requested calendar days. */
+/**
+ * Finds the providers' base fees for an interval.
+ *
+ * Any session in a month the interval touches can qualify a tariff. The fee
+ * then counts for the days of the interval, or through the end of its last
+ * month if `fullMonth` is set, so that a month in progress counts in full.
+ */
 export function feesForInterval(
   sessions: readonly ChargingSession[],
   planVersions: readonly ChargingPlan[],
