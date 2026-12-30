@@ -67,16 +67,19 @@ the first or last day. A missing start SoC alone does
 not prevent ordering a session by its odometer.
 
 [Odometer checks](../../src/features/analytics/model/drivingOdometers.ts)
-use all active odometers, even outside the window or without SoC. Distances
-must never decrease across days. Every pair must be within 1.500 km per
-calendar day, allowing 1.500 km on the same day. Driving uses local days
-throughout, including for historical receipts with times. The
+use all active odometer values, even outside the window or without SoC. Values
+must never decrease across days. Within a day they may span up to 1.500 km.
+From the last value of one day to the first of the next recorded day, allow
+1.500 km per calendar day. The two limits are separate, so a long trip over
+several days does not look like an error. Driving uses local days throughout,
+including for historical receipts with times. The
 [entry warning](sessions.md#session-entry-assistance) uses the entered UTC
-day and checks the distance to the nearest reading.
+day. It compares with the farthest value on the nearest day, so it can still
+question a plausible stop on the day after a long drive.
 
-When the history conflicts, find the largest consistent sets of odometers.
-For each day the retained readings form a contiguous range in odometer order.
-Checking the extremes of adjacent ranges enforces the limits for all pairs.
+When the history conflicts, find the largest consistent sets of odometer
+values. For each day the retained values form a contiguous range in odometer
+order. Checking the order and gap between adjacent ranges is sufficient.
 Count the longest compatible sequences forward and backward to distinguish
 values omitted in every solution from ones omitted in only some solutions.
 Report the former as suspect without removing their receipts. The latter

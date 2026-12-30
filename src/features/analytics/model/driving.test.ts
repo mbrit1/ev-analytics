@@ -153,7 +153,7 @@ describe('Driving per 100 km', () => {
   it.each([
     [charge(2, 2000, 10), charge(3, 1000, 20)],
     [charge(2, 1000, 10), charge(2, 2501, 20)],
-    [charge(2, 0, 10), charge(2, 1000, 20), charge(3, 2000, 30)],
+    [charge(2, 0, 10), charge(2, 1000, 20), charge(3, 2501, 30), charge(3, 2600, 40)],
     [charge(2, 0, 10), charge(3, 100, 20), charge(5, 4100, 30), charge(6, 4200, 40)],
   ])('withholds ambiguous repairs, including nonadjacent pairs (%#)', (...rows) => {
     // Arrange
@@ -162,6 +162,38 @@ describe('Driving per 100 km', () => {
     const result = calculate(november, noPlans)
     // Assert
     expect(result).toMatchObject({ status: 'unavailable', reason: 'ambiguous' })
+  })
+
+  it.each([
+    ['two full driving days', [[10, 10000], [10, 10300], [10, 10600], [10, 10850], [11, 11100], [11, 11400], [11, 11650]]],
+    ['one fewer stop on the second day', [[10, 10000], [10, 10050], [10, 10600], [11, 10900], [11, 11600]]],
+    ['a single stop on the second day', [[10, 10000], [10, 11000], [11, 12000]]],
+    ['three driving days', [[10, 10000], [10, 10900], [11, 11200], [11, 11800], [12, 12100], [12, 12400]]],
+    ['the full limit within and between days', [[10, 9500], [10, 11000], [11, 12500]]],
+  ] as const)('accepts a long trip with %s', (_, stops) => {
+    // Arrange: Each value is plausible beside its neighbours. Only the whole trip exceeds one day's limit.
+    const calculate = createDrivingCalculator([...calibration, charge(2, 9000, 40),
+      ...stops.map(([day, km]) => charge(day, km, 40)), charge(20, 13000, 40)])
+    // Act
+    const result = calculate(november, noPlans)
+    // Assert
+    expect(result).toMatchObject({ status: 'ready', distanceKm: 4000, suspects: [], ambiguous: [] })
+  })
+
+  it.each([
+    ['high', 71400],
+    ['low', 1400],
+    ['just beyond the limit from the previous day', 12351],
+  ])('still finds a %s odometer during a long trip', (_, km) => {
+    // Arrange
+    const typo = charge(11, km, 40)
+    const calculate = createDrivingCalculator([...calibration, charge(2, 9000, 40),
+      charge(10, 10000, 40), charge(10, 10300, 40), charge(10, 10850, 40), typo,
+      charge(12, 12400, 40), charge(12, 12600, 40), charge(20, 13000, 40)])
+    // Act
+    const result = calculate(november, noPlans)
+    // Assert
+    expect(result).toMatchObject({ status: 'ready', distanceKm: 4000, suspects: [typo], ambiguous: [] })
   })
 
   it('keeps the unique minimum repair in this window despite an unrelated tie elsewhere', () => {

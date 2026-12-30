@@ -21,9 +21,11 @@ interface Span extends DailyRange {
   size: number
 }
 
+// Measure from the last value of one day to the first of the next. The distance
+// within each day has its own limit, so a long trip over two days is plausible.
 function compatible(earlier: DailyRange, later: DailyRange) {
   return earlier.day < later.day && earlier.high <= later.low
-    && later.high - earlier.low <= odometerDistanceLimit(later.day - earlier.day)
+    && later.low - earlier.high <= odometerDistanceLimit(later.day - earlier.day)
 }
 
 // Most histories need no repair. Check complete days in one pass before
@@ -45,7 +47,7 @@ function consistent(rows: WithOdometer[]) {
   return true
 }
 
-// For fixed daily extremes, omitting any reading between them could only
+// For fixed daily extremes, omitting any odometer value between them could only
 // shorten a consistent history. Thus each day contributes one contiguous span.
 function daySpans(rows: WithOdometer[]) {
   const spans: Span[] = []
@@ -61,8 +63,8 @@ function daySpans(rows: WithOdometer[]) {
   return spans
 }
 
-// Compatibility is transitive across distinct days. Comparing adjacent spans
-// checks even the largest jump between any two dates in the retained chain.
+// Order is transitive across distinct days, and the distance limit applies only
+// between neighbouring retained days. Comparing adjacent spans checks both.
 function bestChains(spans: Span[], backwards: boolean) {
   const lengths = spans.map(span => span.size)
   const counts = spans.map(() => 1n)
