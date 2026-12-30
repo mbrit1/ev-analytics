@@ -35,6 +35,14 @@ function isPublicIndex(target, rest) {
 
   if (suffix !== '' && suffix !== 'index') return false
 
+  if (
+    suffix === ''
+    && ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
+      .some((extension) => existsSync(`${target}${extension}`))
+  ) {
+    return false
+  }
+
   const directory = suffix === 'index' ? path.dirname(target) : target
   if (['.mjs', '.js', '.mts'].some((extension) => existsSync(path.join(directory, `index${extension}`)))) {
     return false

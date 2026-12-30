@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 
 const eslint = new ESLint({ cwd: fileURLToPath(new URL('..', import.meta.url)) });
 
 const BOUNDARY_RULES = ['boundaries/feature-public-api', 'no-restricted-imports'];
+const featuresRoot = fileURLToPath(new URL('../src/features/', import.meta.url));
 
 /** Lints a probe module that does not exist on disk and returns the boundary rules it broke. */
 async function brokenRules(filePath: string, code: string): Promise<string[]> {
@@ -101,5 +105,37 @@ describe('ESLint layer boundaries', () => {
 
     // Assert
     expect(broken).toEqual(['no-restricted-imports']);
+  });
+
+  it('rejects feature files that shadow the TypeScript barrel', async () => {
+    // Arrange
+    const domain = `boundary-probe-${randomUUID()}`;
+    const featureDirectory = path.join(featuresRoot, domain);
+    const siblingFile = `${featureDirectory}.ts`;
+
+    try {
+      await mkdir(featureDirectory);
+      await Promise.all([
+        writeFile(path.join(featureDirectory, 'index.ts'), 'export {};\n'),
+        writeFile(path.join(featureDirectory, 'index.js'), 'export {};\n'),
+        writeFile(siblingFile, 'export {};\n'),
+      ]);
+
+      // Act
+      const extensionless = await brokenRules('src/app/Probe.tsx', `import '../features/${domain}';\n`);
+      const explicitJavaScript = await brokenRules(
+        'src/app/Probe.tsx',
+        `import '../features/${domain}/index.js';\n`,
+      );
+
+      // Assert
+      expect(extensionless).toEqual(['boundaries/feature-public-api']);
+      expect(explicitJavaScript).toEqual(['boundaries/feature-public-api']);
+    } finally {
+      await Promise.all([
+        rm(featureDirectory, { recursive: true, force: true }),
+        rm(siblingFile, { force: true }),
+      ]);
+    }
   });
 });
