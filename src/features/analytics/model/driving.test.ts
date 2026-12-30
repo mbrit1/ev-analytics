@@ -226,6 +226,17 @@ describe('Driving per 100 km', () => {
     }
   })
 
+  it('names an implausible jump across the boundary without a separate later conflict', () => {
+    // Arrange: Both December values are plausible after November but contradict each other.
+    const before = charge(-1, 1000, 40)
+    const inside = charge(2, 9000, 40)
+    const calculate = createDrivingCalculator([...calibration, before, inside, charge(40, 10000), charge(41, 9500)])
+    // Act
+    const result = calculate(november, noPlans)
+    // Assert
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'ambiguous', ambiguous: [before, inside] })
+  })
+
   it('keeps a window measurable if the conflict lies entirely outside it', () => {
     // Arrange
     const calculate = createDrivingCalculator([...calibration, charge(-20, 200), charge(-19, 100),

@@ -105,8 +105,8 @@ editable card.
 3. Multiply the first start SoC minus the last start SoC by the median.
    Add this signed energy correction to billed kWh. A fuller battery at the
    end reduces consumption. A corrected total of zero or less is unavailable.
-   The battery then gained more than was charged, which points to a missing
-   charge or a wrong start SoC rather than an invalid receipt.
+   The battery then gained at least as much as was charged, which usually
+   points to a missing charge or a wrong start SoC.
    Price only the correction at total included spend divided by total
    included billed kWh, then add it to the recorded spend.
 4. Add [base fees](#provider-base-fees) for the actual days from the first
