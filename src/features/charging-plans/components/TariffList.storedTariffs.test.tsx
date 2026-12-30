@@ -9,6 +9,7 @@ import { addUtcDays, formatLongDisplayDate, formatUtcDate, resolveEffectivePlanF
 import { snapshotTariffVersions } from '../model/tariffTimelineRules';
 import { getChargingPlanVersions } from '../services/planService';
 import { changeTariff } from '../services/tariffTimeline';
+import { applyDeviceProfile } from '../../../test/deviceProfile';
 import { TariffList } from './TariffList';
 
 vi.mock('../../auth');
@@ -94,6 +95,7 @@ describe('TariffList with stored tariffs', () => {
   afterEach(() => vi.restoreAllMocks());
 
   beforeEach(async () => {
+    applyDeviceProfile('touch');
     await Promise.all([db.providers.clear(), db.charging_plans.clear(), db.sync_outbox.clear()]);
     vi.mocked(useAuth).mockReturnValue({
       user: { id: 'user-1' } as never, session: null, loading: false, signIn: vi.fn(), signOut: vi.fn(),
