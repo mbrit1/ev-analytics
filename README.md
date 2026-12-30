@@ -29,9 +29,9 @@ check fails, the app stops sign-out to protect work that may exist only on
 this device. Choose **Keep working** or press Escape to return to your form.
 While signed in, you can still record receipts offline.
 
-Keep this browser’s data, and keep a private window open until sync finishes.
-Reconnect before retrying. **Check again** only checks the queue and your
-session. **Retry sync** requests a sync pass when eligible work is waiting.
+Keep this browser’s data, and in private browsing keep the tab open until sync
+finishes. Reconnect before retrying. **Check again** only checks the queue and
+your session. **Retry sync** requests a sync pass when eligible work is waiting.
 If you see **Review provider conflict**, review the two providers before
 confirming any changes. After recovery, choose **Sign Out** again.
 

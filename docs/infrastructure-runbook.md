@@ -691,9 +691,10 @@ route to confirm Cloudflare is serving the emitted policy.
 
 ### Blocked sign-out
 
-Keep the current browser profile and its site data intact. Keep private windows
-open. Save any open form before leaving the page. A queued upload may be the
-only copy of a change. Never delete queue rows or clear storage to force logout.
+Keep the current browser profile and its site data intact. In private browsing,
+keep the tab open. Save any open form before leaving the page. A queued upload
+may be the only copy of a change. Never delete queue rows or clear storage to
+force logout.
 
 - **Unable to check your changes** — Verify that the expected owner is signed
   in and browser storage is available. An expired session cannot be verified
