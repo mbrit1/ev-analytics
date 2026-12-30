@@ -60,7 +60,7 @@ Session entry derives its help from the signed-in user's local sessions, so it
 works offline. Up to four [recent providers](../../src/features/charging-sessions/model/recentProviders.ts)
 with a tariff on the selected date can restore the last tariff and charging rate.
 [Odometer guidance](../../src/features/charging-sessions/model/sessionOdometerGuidance.ts)
-compares a reading with other readings by UTC day: against their order, and
+compares an odometer value with other values by UTC day: against their order, and
 against a distance of 1.500 km per day. The warning is advisory. A save whose
 warning has not been shown is held once, and saving again stores the value.
 

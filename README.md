@@ -18,6 +18,7 @@ This app replaces spreadsheet workflows with structured EV charging session trac
 - Private, single-user Supabase backend with default-deny RLS
 - Tariff, provider, and charging plan modeling
 - Monthly charging-session spend and provider-billed energy analytics
+- Driving cost and consumption per 100 km, measured between recorded odometer and start SoC values ([calculation semantics](./docs/architecture/analytics.md#driving))
 - Lifetime Overall Price, including applicable fixed costs ([calculation semantics](./docs/architecture/analytics.md#lifetime-overall-price))
 - PWA service worker and mobile-first UX
 

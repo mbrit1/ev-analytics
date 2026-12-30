@@ -243,6 +243,24 @@ the row and name the provider and the reason beside the other data warnings, so
 that a reason for a member of Others is visible without opening it. List the fee
 amounts in the information text, not in the rows.
 
+### Driving in Analytics
+
+Issue #478 is an Analytics-local exception. Driving comes immediately after
+the period selector. Lead with driving cost including base fees. Place
+consumption alongside it on wide screens and below it on mobile, with an
+accessible label. Use neutral signed changes only for comparable metrics.
+Keep the measured distance and actual dates visible below a divider. Reflow
+the values, units and changes as text grows. Keep the existing Summary,
+period comparison, Billing providers and Lifetime in their usual order.
+
+Keep the information button available in every state. Explain the need to
+log every charge in the existing popover or sheet. Show missing data reasons
+in the card and preserve consumption if only the fee is unavailable. Separate
+known suspect odometers from unresolved conflicts and label previous-period
+warnings. List a conflict across both periods only once. Each action needs a
+44px target and visible keyboard focus and takes the driver to that specific
+session card.
+
 ### Charging session entry
 
 Issue #408 keeps the native Provider and Plan fields visible on the Sessions
@@ -255,10 +273,10 @@ applied tariff, priced rate, or choice still needed after applying a shortcut or
 changing the date.
 
 Keep kWh Billed, Odometer, Start SoC, and End SoC in the main field order. Place a
-previous reading and any polite, non-blocking warning directly below Odometer.
+previous odometer value and any polite, non-blocking warning directly below Odometer.
 Use the slab secondary foreground for history and the warning foreground for
-advice, with the comparison reading and date in the warning text. Show order and
-distance warnings together, one line each, and name a reading only once. When a save
+advice, with the compared value and its date in the warning text. Show order and
+distance warnings together, one line each, and name a value only once. When a save
 would store a value whose warning has not been shown yet, hold that save once:
 keep the form open, focus Odometer, and say that saving again keeps the value.
 The next save stores it. This one-time hold is part of the Sessions local

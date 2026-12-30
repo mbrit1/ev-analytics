@@ -62,3 +62,12 @@ _Avoid_: Provider price, tariff price
 **Price incl. base fee**:
 Recorded session spend plus the base fees counted for the period, divided by billed energy.
 _Avoid_: Effective price, total price
+
+**Reading**:
+A charging session with both an odometer value and the battery state of charge (SoC) at the start of charging.
+
+**Driving cost**:
+The cost of driving 100 km between two readings, including the cost of the change in battery level and the applicable base fees.
+
+**Consumption**:
+Billed energy used per 100 km between two readings, adjusted for the change in battery level. It includes charging losses.

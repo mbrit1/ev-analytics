@@ -85,6 +85,11 @@ Code and tests: [build configuration](../vite.config.ts) ·
   measurements as unavailable. Tariff dates use UTC days and Analytics
   groups sessions by local calendar periods.
 
+[Driving](architecture/analytics.md#driving) measures the distance between
+two readings within each reporting window. It corrects billed energy and
+stored spend for the change in battery level and adds qualifying base fees
+for the measured days before calculating cost per 100 km.
+
 ## Code ownership and dependencies
 
 | Layer | Owns | May depend on |

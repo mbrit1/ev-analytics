@@ -4,6 +4,7 @@ import { createAnalyticsPeriod, createPreviousAnalyticsPeriod, getCalendarMonth,
 import { useAnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import { useMonthlySessionSpend } from '../hooks/useMonthlySessionSpend'
 import { useOverallChargingPrice } from '../hooks/useOverallChargingPrice'
+import { DrivingSlab } from './DrivingSlab'
 import { AnalyticsMonthSelector } from './AnalyticsMonthSelector'
 import { MonthlySessionSpendSlab } from './MonthlySessionSpendSlab'
 import { PeriodComparisonSlab, type PeriodComparisonMetric } from './PeriodComparisonSlab'
@@ -14,6 +15,8 @@ import { BillingProviderBreakdownSlab } from './BillingProviderBreakdownSlab'
 export interface AnalyticsPageProps {
   /** Opens the established session-entry flow. */
   onAddSession: () => void
+  /** Focuses a specific editable receipt in Sessions. */
+  onReviewSession: (id: string) => void
   /** Opens the established tariff-management destination. */
   onReviewTariffs?: () => void
 }
@@ -28,6 +31,7 @@ function formatLocalDateKey(value: Date): string {
 /** Selected-period and lifetime Analytics route composed from local-first query state. */
 export function AnalyticsPage({
   onAddSession,
+  onReviewSession,
   onReviewTariffs = () => {},
 }: AnalyticsPageProps) {
   const [now, setNow] = useState(() => new Date())
@@ -43,6 +47,7 @@ export function AnalyticsPage({
     previousResult,
     comparison,
     providerBreakdown,
+    driving,
     isProviderBreakdownLoading,
     isLoading: isMonthlyLoading,
     error: monthlyError,
@@ -97,6 +102,7 @@ export function AnalyticsPage({
           setSelection(nextSelection)
         }}
       />
+      <DrivingSlab driving={driving} layoutMode={layoutMode} error={monthlyError} onReviewSession={onReviewSession} />
       <section aria-label="Selected-period analytics" className="space-y-4">
         <MonthlySessionSpendSlab
           period={period}

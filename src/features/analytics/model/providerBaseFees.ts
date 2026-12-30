@@ -30,7 +30,7 @@ export interface ProviderBaseFeesOfPeriodInput {
 }
 
 /** Local instants that bound the calendar months a period touches. */
-function getTouchedMonths(period: AnalyticsPeriod): { start: Date; end: Date } {
+function getTouchedMonths(period: Pick<AnalyticsPeriod, 'startUtc' | 'endUtc'>): { start: Date; end: Date } {
   const lastDay = new Date(period.endUtc)
   lastDay.setDate(lastDay.getDate() - 1)
   return {
@@ -94,17 +94,18 @@ function findRowByProvider(
 }
 
 /**
- * Adds the base fees counted for the selected period to the provider rows.
+ * Finds the providers' base fees for an interval.
  *
- * A calendar month counts in full, also while it is in progress; a rolling
- * range counts its own days. Every session in a month the period touches can
- * qualify a tariff, including those outside the period.
+ * Any session in a month the interval touches can qualify a tariff. The fee
+ * then counts for the days of the interval, or through the end of its last
+ * month if `fullMonth` is set, so that a month in progress counts in full.
  */
-export function addProviderBaseFees(
-  breakdown: BillingProviderBreakdown,
-  { sessions, tariffHistory, period }: ProviderBaseFeesOfPeriodInput,
-): BillingProviderBreakdown {
-  const planVersions = tariffHistory.status === 'ready' ? tariffHistory.planVersions : []
+export function feesForInterval(
+  sessions: readonly ChargingSession[],
+  planVersions: readonly ChargingPlan[],
+  period: Pick<AnalyticsPeriod, 'startUtc' | 'endUtc'>,
+  fullMonth = false,
+) {
   const touchedMonths = getTouchedMonths(period)
   const qualifyingSessions = sessions.filter((session) => {
     const timestamp = new Date(session.session_timestamp)
@@ -116,9 +117,27 @@ export function addProviderBaseFees(
     activeSessions: qualifyingSessions,
     chargingPlanVersions: planVersions,
     countedFrom: toCalendarDay(period.startUtc),
-    countedUntil: toCalendarDay(period.selection.kind === 'month' ? touchedMonths.end : period.endUtc),
+    countedUntil: toCalendarDay(fullMonth ? touchedMonths.end : period.endUtc),
   })
 
+  return { qualifyingSessions, feesByProvider }
+}
+
+/**
+ * Adds the base fees counted for the selected period to the provider rows.
+ *
+ * A calendar month counts in full, also while it is in progress; a rolling
+ * range counts its own days. Every session in a month the period touches can
+ * qualify a tariff, including those outside the period.
+ */
+export function addProviderBaseFees(
+  breakdown: BillingProviderBreakdown,
+  { sessions, tariffHistory, period }: ProviderBaseFeesOfPeriodInput,
+): BillingProviderBreakdown {
+  const planVersions = tariffHistory.status === 'ready' ? tariffHistory.planVersions : []
+  const { qualifyingSessions, feesByProvider } = feesForInterval(
+    sessions, planVersions, period, period.selection.kind === 'month',
+  )
   const baseFeesByRow = new Map<string, (ProviderRowBaseFee | undefined)[]>()
   for (const [providerId, row] of findRowByProvider(qualifyingSessions, period, planVersions)) {
     const baseFee: ProviderRowBaseFee | undefined = tariffHistory.status === 'unreadable'

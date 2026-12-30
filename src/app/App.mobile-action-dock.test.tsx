@@ -14,6 +14,7 @@ const {
   submittedSession,
   mockSaveSession,
   mockUseOverallChargingPrice,
+  localSessions,
 } = vi.hoisted(() => {
   const timestamp = new Date('2026-06-01T08:00:00.000Z');
   const baseSession = {
@@ -54,6 +55,7 @@ const {
     } satisfies SaveSessionRequest,
     mockSaveSession: vi.fn(),
     mockUseOverallChargingPrice: vi.fn(),
+    localSessions: [] as ChargingSession[],
   };
 });
 
@@ -157,7 +159,7 @@ vi.mock('../features/charging-sessions', () => ({
     </div>
   ),
   saveSession: mockSaveSession,
-  useSessions: () => ({ sessions: [], pendingSyncIds: new Set<string>(), isLoading: false }),
+  useSessions: () => ({ sessions: localSessions, pendingSyncIds: new Set<string>(), isLoading: false }),
 }));
 vi.mock('../features/analytics/hooks/useOverallChargingPrice', () => ({
   useOverallChargingPrice: mockUseOverallChargingPrice,
@@ -261,6 +263,7 @@ describe('App mobile action dock', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localSessions.length = 0;
     window.history.replaceState({}, '', '/');
     vi.stubGlobal('scrollTo', mockScrollTo);
     Object.defineProperty(window, 'scrollY', {
@@ -335,6 +338,36 @@ describe('App mobile action dock', () => {
 
     await user.click(screen.getByRole('button', { name: 'Sessions' }));
     expect(await screen.findByRole('heading', { name: 'Charging History' })).toBeInTheDocument();
+  });
+
+  it.each(['direct', 'Add Session', 'Open Existing Session'])('opens the suspect Driving session after %s', async entry => {
+    // Arrange: Show an unambiguous typo in the last completed month.
+    const now = new Date();
+    const user = userEvent.setup();
+    for (const [index, km] of [10000, 11000, 99000, 12000, 13000].entries()) {
+      localSessions.push({
+        ...existingSession, id: 'reading-' + index, start_soc_percentage: 40, odometer_km: km,
+        session_timestamp: new Date(now.getFullYear(), now.getMonth() - 1, index + 1, 12),
+      });
+    }
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Analytics' }));
+    if (entry !== 'direct') {
+      await user.click(screen.getByRole('button', { name: 'Sessions' }));
+      await user.click(screen.getByRole('button', { name: entry }));
+      expect(screen.getByRole('button', { name: 'Cancel Session Form' })).toBeVisible();
+      window.history.back();
+      await screen.findByRole('region', { name: 'Driving' });
+    }
+    await user.click(screen.getByRole('button', { name: 'Previous month' }));
+
+    // Act
+    const driving = within(screen.getByRole('region', { name: 'Driving' }));
+    expect(await driving.findByText('1 odometer value looks wrong')).toBeVisible();
+    await user.click(driving.getByRole('button', { name: /99.000 km/ }));
+
+    // Assert
+    expect(screen.getByTestId('restore-session')).toHaveTextContent('Restore Session reading-2');
   });
 
   it('does not show a contextual create pill on analytics', async () => {

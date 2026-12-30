@@ -312,6 +312,12 @@ function App() {
                 <AnalyticsPage
                   onAddSession={handleAddSessionFromAnalytics}
                   onReviewTariffs={handleReviewTariffsFromAnalytics}
+                  onReviewSession={sessionId => {
+                    handleTabChange('sessions')
+                    // Browser Back can leave a session form behind the Analytics tab.
+                    setSessionFormState({ mode: 'closed' })
+                    setHistoryRestoreRequest({ type: 'session', sessionId })
+                  }}
                 />
               ) : activeTab === 'tariffs' ? (
                 <TariffList
