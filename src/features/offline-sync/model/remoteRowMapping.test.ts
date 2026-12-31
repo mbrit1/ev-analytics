@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { ChargingSession } from '../../../infra/db';
 import {
   decodeChargingSessions, encodeChargingSession,
@@ -355,4 +355,76 @@ describe('charging session mapping', () => {
       expect(result).toMatchObject({ status: 'malformed', field });
     },
   );
+});
+
+/** A timestamp must name its zone so that every device decodes the same instant. */
+describe.each(['UTC', 'America/Los_Angeles'])('remote dates on a device in %s', (timeZone) => {
+  beforeEach(() => { vi.stubEnv('TZ', timeZone); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const base = { id: 'row', user_id: 'owner', provider_id: 'provider', valid_from: timestamp,
+    created_at: timestamp, updated_at: timestamp };
+  const tariff = { ...base, name: 'Drive', monthly_base_fee: 0, session_fee: 0 };
+  const selection = { ...base, tariff_plan_id: 'plan', price_snapshot: { label: 'Drive', kWhPrice: 0 } };
+  const session = { ...wireReceipt, ...plan };
+  const auditFields = ['created_at', 'updated_at', 'deleted_at'] as const;
+  const validityFields = ['valid_from', 'valid_to'] as const;
+  const targets = [
+    ...auditFields.map((field) => ['providers', field, (value: unknown) => {
+      const result = decodeProvider({ ...wire, [field]: value });
+      return result.status === 'decoded' ? { ...result, value: result.value[field] } : result;
+    }] as const),
+    ...([
+      ['charging_plans', tariff, decodeChargingPlans],
+      ['provider_plan_selections', selection, decodeProviderPlanSelections],
+      ['sessions', session, decodeChargingSessions],
+    ] as const).flatMap(([entity, row, decode]) => [
+      ...auditFields,
+      ...(entity === 'sessions' ? ['session_timestamp'] as const : validityFields),
+    ].map((field) => [entity, field, (value: unknown) => {
+      const result = decode([{ ...row, [field]: value }]);
+      if (result.status !== 'decoded') return result;
+      const decoded = result.value[0].row as unknown as Record<string, unknown>;
+      return { status: result.status, value: decoded[field] };
+    }] as const)),
+  ];
+
+  it.each([
+    ['2024-02-29', '2024-02-29T00:00:00.000Z'],
+    [new Date('2026-08-25T10:00:00.000Z'), '2026-08-25T10:00:00.000Z'],
+    ['2026-08-25T10:00Z', '2026-08-25T10:00:00.000Z'],
+    ['2026-08-25 10:00:00z', '2026-08-25T10:00:00.000Z'],
+    ['2026-08-25T12:00:00.000001+02:00', '2026-08-25T10:00:00.000Z'],
+    ['2026-08-25 10:00:00.5+00', '2026-08-25T10:00:00.500Z'],
+    ['2026-08-25T09:00:00-0100', '2026-08-25T10:00:00.000Z'],
+    ['2024-02-29 23:30:00-02', '2024-03-01T01:30:00.000Z'],
+    ['2026-01-01T00:30+01:00', '2025-12-31T23:30:00.000Z'],
+  ])('decodes %s to the same instant in every date field', (input, expected) => {
+    // Arrange
+    const instant = new Date(expected);
+
+    // Act
+    const results = targets.map(([, , decode]) => decode(input));
+
+    // Assert
+    expect(results).toStrictEqual(targets.map(() => ({ status: 'decoded', value: instant })));
+  });
+
+  it.each([
+    '2026-08-25T10:00', '2026-08-25 10:00', '2026-08-25T10:00:00', '2026-08-25 10:00:00',
+    '2026-08-25T10:00:00.000001', '2026-08-25 10:00:00.5',
+    '2026-02-29T10:00:00Z', '2026-08-25T24:00:00Z', '2026-08-25T10:60Z',
+    '2026-08-25T10:00:00+25:00', '2026-08-25T10:00:00+02:60', '2026-08-25T10:00:00+2',
+    '2026-08-25T10:00:00Zjunk', '2026-08-25T10:00:00 +02:00', '2026-08-25Z',
+  ])('rejects %s in every date field without reporting the value', (input) => {
+    // Arrange
+    const expected = targets.map(([entity, field]) => (
+      { status: 'malformed', entity, field, category: 'invalid-date' }));
+
+    // Act
+    const results = targets.map(([, , decode]) => decode(input));
+
+    // Assert
+    expect(results).toStrictEqual(expected);
+  });
 });

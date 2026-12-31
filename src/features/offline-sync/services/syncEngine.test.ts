@@ -2833,6 +2833,52 @@ describe('syncEngine', () => {
     expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: 'charging_plans', category, field })
   })
 
+  it.each([
+    ['providers', 'providers', 'updated_at'],
+    ['charging_plans', 'charging_plans', 'valid_from'],
+    ['charging_sessions', 'sessions', 'session_timestamp'],
+  ] as const)('keeps local %s when a download has a time without a zone', async (remoteTable, localTable, field) => {
+    // Arrange
+    const local = {
+      providers: buildProvider(),
+      charging_plans: buildChargingPlan(),
+      sessions: buildChargingSession(),
+    }
+    await db.providers.add(local.providers)
+    await db.charging_plans.add(local.charging_plans)
+    await db.sessions.add(local.sessions)
+    const downloaded = {
+      providers: { ...local.providers, name: 'Remote provider' },
+      charging_sessions: { ...local.sessions, provider_name_snapshot: 'Remote provider' },
+      charging_plans: { ...local.charging_plans, name: 'Remote tariff' },
+    }
+    vi.mocked(supabase.from).mockImplementation((table: string) => ({
+      select: async () => {
+        const row = downloaded[table as keyof typeof downloaded]
+        return { data: [table === remoteTable ? { ...row, [field]: '2026-05-21T10:00:00' } : row], error: null }
+      },
+    }) as unknown as ReturnType<typeof supabase.from>)
+
+    // Act
+    const result = await initialSync()
+
+    // Assert
+    const failed = { status: 'failed', failureKind: 'invalid_data' }
+    const ready = { status: 'ready' }
+    expect(result).toEqual({
+      providers: localTable === 'providers' ? failed : ready,
+      charging_plans: localTable === 'charging_plans' ? failed : ready,
+      sessions: localTable === 'sessions' ? failed : ready,
+    })
+    expect((await db.providers.get(local.providers.id))?.name)
+      .toBe(localTable === 'providers' ? local.providers.name : 'Remote provider')
+    expect((await db.charging_plans.get(local.charging_plans.id))?.name)
+      .toBe(localTable === 'charging_plans' ? local.charging_plans.name : 'Remote tariff')
+    expect((await db.sessions.get(local.sessions.id))?.provider_name_snapshot)
+      .toBe(localTable === 'sessions' ? local.sessions.provider_name_snapshot : 'Remote provider')
+    expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith({ entity: localTable, category: 'invalid-date', field })
+  })
+
   describe('provider refresh', () => {
     function serveProviders(rows: unknown) {
       const download = vi.fn(async () => ({ data: await rows, error: null }))

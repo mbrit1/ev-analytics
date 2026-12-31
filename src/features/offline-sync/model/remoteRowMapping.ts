@@ -165,15 +165,16 @@ function asDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-// Accept a calendar date or an ISO/Postgres timestamp. Never let the
-// runtime reinterpret trailing text or extra day digits as another date.
-const remoteDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+// Accept a calendar date or an ISO/Postgres timestamp with an explicit zone.
+// Never let the runtime apply the device timezone, or reinterpret trailing
+// text or extra day digits as another date.
+const remoteDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?))?$/i;
 
 function decodeDate(value: unknown): Date | null {
   if (typeof value !== 'string') return asDate(value);
   const match = remoteDatePattern.exec(value);
   if (!match) return null;
-  const [, day, time, offset = ''] = match;
+  const [, day, time, offset] = match;
 
   // Check for calendar rollover before the offset can shift the UTC day.
   const date = asDate(day);
@@ -509,8 +510,8 @@ type UploadPayload<Row, Definition extends Record<string, FieldPolicy>> = {
 export function deletionDateForUpload<T>(value: T): T | undefined {
   const serialized = value instanceof Date ? value.toJSON() : value;
   if (typeof serialized !== 'string') return undefined;
-  const [, day, time, offset] = remoteDatePattern.exec(serialized) ?? [];
-  if (!day || (time && !offset)) return undefined;
+  const [, day, , offset] = remoteDatePattern.exec(serialized) ?? [];
+  if (!day) return undefined;
   // PostgreSQL has no year zero and limits numeric offsets to 15:59.
   if (day.startsWith('0000') || (offset && Number(offset.slice(1, 3)) > 15)) return undefined;
   return decodeDate(serialized) ? value : undefined;

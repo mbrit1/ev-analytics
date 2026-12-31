@@ -1199,6 +1199,9 @@ describe('confirmProviderConflictRecovery', () => {
     ['confirmation final read', 3, 'ad_hoc_pricing', { pricePerKwh: 79 }, 'invalid-snapshot'],
     ['preparation', 1, 'session_timestamp', '2026-08-025 10:00:00Z', 'invalid-date'],
     ['confirmation final read', 3, 'session_timestamp', '2026-08-025 10:00:00Z', 'invalid-date'],
+    ['preparation', 1, 'session_timestamp', '2026-08-25T10:00:00', 'invalid-date'],
+    ['confirmation preflight', 2, 'session_timestamp', '2026-08-25 10:00', 'invalid-date'],
+    ['confirmation final read', 3, 'session_timestamp', '2026-08-25 10:00:00.5', 'invalid-date'],
   ] as const)('blocks malformed sessions at %s (%#) without changing the graph', async (_phase, invalidRead, field, value, category) => {
     // Arrange
     const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
@@ -1298,6 +1301,7 @@ describe('confirmProviderConflictRecovery', () => {
     ['invalid sibling', [buildStagedProvider({ id: 'canonical-provider' }), { id: 'other' }]],
     ['invalid name', [buildStagedProvider({ id: 'canonical-provider' }), buildStagedProvider({ name: '' })]],
     ['duplicate', [buildStagedProvider({ id: 'canonical-provider' }), buildStagedProvider({ id: 'canonical-provider' })]],
+    ['zoneless date', [{ ...buildStagedProvider({ id: 'canonical-provider' }), updated_at: '2026-08-25T10:00:00' }]],
   ])('blocks %s on the final provider read without rewriting the graph', async (_label, data) => {
     // Arrange
     await db.providers.add(buildStagedProvider());
@@ -1330,6 +1334,8 @@ describe('confirmProviderConflictRecovery', () => {
     ['monthly_base_fee', 'charging_plans', 'invalid-number', withValues({ monthly_base_fee: Infinity })],
     ['valid_from', 'charging_plans', 'invalid-date', withValues({ valid_from: '2026-02-30' })],
     ['price_snapshot', 'provider_plan_selections', 'invalid-snapshot', withValues({ price_snapshot: { kWhPrice: 79 } })],
+    ['updated_at', 'charging_plans', 'invalid-date', withValues({ updated_at: '2026-08-25T10:00' })],
+    ['valid_to', 'provider_plan_selections', 'invalid-date', withValues({ valid_to: '2026-08-25 10:00:00' })],
     ['tariff_plan_id', 'provider_plan_selections', 'invalid-id', withValues({ tariff_plan_id: ' padded' })],
   ];
 
