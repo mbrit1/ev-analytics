@@ -306,8 +306,8 @@ describe('TariffList with stored tariffs', () => {
   describe('adding a paid tariff that reaches into the time of another one', () => {
     const lastDay = addUtcDays(today, -5);
     const start = addUtcDays(today, -10);
-    const refusal = `“Lidl Plus” has a monthly base fee up to ${formatLongDisplayDate(lastDay)}. `
-      + 'Start the new tariff after that day, or add it without a monthly base fee.';
+    const refusal = 'These dates overlap “Lidl Plus”, a retired tariff with a monthly base fee. '
+      + `Set “Valid from” after ${formatLongDisplayDate(lastDay)}, or add the new tariff without a monthly base fee.`;
 
     const addPaidVersion = async (
       id: string, firstDay: Date, endsBefore: Date | null, name = 'Lidl Plus',

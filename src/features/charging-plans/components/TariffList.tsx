@@ -523,9 +523,10 @@ export function TariffList({
       if (retired?.lifecycle.finalActiveDate) {
         throw new TariffChangeRefusedError(
           'paid-overlap',
-          `${quoteTariffName(retired.name, 'Another tariff')} has a monthly base fee up to `
-          + `${formatLongDisplayDate(parseUtcDateInput(retired.lifecycle.finalActiveDate))}. `
-          + 'Start the new tariff after that day, or add it without a monthly base fee.',
+          `These dates overlap ${quoteTariffName(retired.name, 'the tariff without a name')}, `
+          + 'a retired tariff with a monthly base fee. Set “Valid from” after '
+          + `${formatLongDisplayDate(parseUtcDateInput(retired.lifecycle.finalActiveDate))}, `
+          + 'or add the new tariff without a monthly base fee.',
         );
       }
       const incumbent = error.conflicts.length === 1 ? error.conflicts[0] : null;
