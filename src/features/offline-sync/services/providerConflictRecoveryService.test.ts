@@ -496,6 +496,33 @@ describe('prepareProviderConflictRecovery', () => {
       .resolves.toMatchObject({ status: 'ready' });
   });
 
+  it.each([
+    ['providers', { name: 'IONITY' }, 'malformed-graph'],
+    ['charging_plans', { roaming_dc_price_per_kwh: 0 }, 'tariff-ambiguity'],
+    ['provider_plan_selections', { price_snapshot: { label: 'Ionity', kWhPrice: 80 } }, 'malformed-graph'],
+    ['charging_sessions', { applied_monthly_base_fee: 0 }, 'malformed-graph'],
+    ['charging_sessions', { odometer_km: 0 }, 'malformed-graph'],
+  ] as const)('blocks a conflicting decoded value in %s (%#)', async (table, change, reason) => {
+    // Arrange
+    const { terminalOutboxId, stagedPlan, selection, session, remote } = await seedStagedGraph();
+    await db.providers.add(remote.providers);
+    const queued = await db.sync_outbox.toArray();
+    supabaseMock.from.mockImplementation((name: keyof typeof remote) =>
+      createRemoteQuery([name === table ? { ...remote[name], ...change } : remote[name]]));
+
+    // Act
+    const result = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+    // Assert
+    expect(result).toEqual({ status: 'blocked', reason });
+    expect(await db.providers.get(remote.providers.id)).toStrictEqual(remote.providers);
+    expect(await db.charging_plans.get(stagedPlan.id)).toStrictEqual(stagedPlan);
+    expect(await db.provider_plan_selections.get(selection.id)).toStrictEqual(selection);
+    expect(await db.sessions.get(session.id)).toStrictEqual(session);
+    expect(await db.sync_outbox.toArray()).toStrictEqual(queued);
+    expect(await db.provider_reconciliations.count()).toBe(0);
+  });
+
   it('blocks an incompatible remotely persisted selection before rebinding its local graph', async () => {
     // Arrange: a partially synced selection with an invalid remote owner is an integrity conflict.
     const stagedProvider = buildStagedProvider();
@@ -1423,6 +1450,7 @@ describe('confirmProviderConflictRecovery', () => {
         ...remote[name],
         updated_at: '2026-08-25T10:00:00.000001Z',
         valid_period: extra,
+        pricing_context: extra,
         unexpected: extra,
       }]));
     const descriptor = await prepareReadyReview(terminalOutboxId);

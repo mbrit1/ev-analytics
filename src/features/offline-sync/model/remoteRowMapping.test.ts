@@ -91,6 +91,21 @@ describe('tariff mapping', () => {
     [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
   ] as const;
 
+  it('omits absent end dates on upload even though recovery treats them as null', () => {
+    // Arrange
+    const local = { id: 'row', user_id: 'owner', provider_id: 'provider', valid_from: date,
+      created_at: date, updated_at: date };
+
+    // Act
+    const version = encodeChargingPlan({ ...local, name: 'Drive', monthly_base_fee: 0, session_fee: 0 });
+    const chosen = encodeProviderPlanSelection({ ...local, tariff_plan_id: 'plan', price_snapshot: selection.price_snapshot });
+
+    // Assert
+    for (const upload of [version, chosen]) {
+      expect(JSON.parse(JSON.stringify(upload))).not.toHaveProperty('valid_to');
+    }
+  });
+
   it.each([
     [wrapper, 'Club'],
     [{ ...wrapper, extra: null }, { ...wrapper, extra: null }],
