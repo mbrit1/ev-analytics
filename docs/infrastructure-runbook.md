@@ -68,6 +68,22 @@ Before switching fixtures, clear `EVAnalyticsDB` only on a dedicated mock-mode
 origin; this deletes local writes stored for that origin. Hydration upserts
 returned rows and does not remove rows omitted by a fixture.
 
+To inspect the session form's values, validation errors and dirty fields, opt
+in to the React Hook Form inspector:
+
+```bash
+VITE_ENABLE_MOCKS=true VITE_ENABLE_FORM_DEVTOOLS=true npm run dev
+```
+
+Open a new or saved session and select **Show dev panel** near the bottom left.
+You can drag the button elsewhere.
+To disable it, restart Vite without `VITE_ENABLE_FORM_DEVTOOLS` and remove it
+from `.env.local` if you set it there. Only the exact value `true` enables it,
+and only in mock mode. Use it with synthetic data on a dedicated mock-mode
+origin, because it shows every form value on screen. It keeps its own panel
+position in that origin's `localStorage`, not form values. Production builds do
+not contain it.
+
 Normal development startup unregisters service workers registered for that
 origin and may reload the page once. Use `npm run preview` or a deployment to
 check the production PWA worker. Mock mode is not enabled in preview or
