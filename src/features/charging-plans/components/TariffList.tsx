@@ -588,16 +588,18 @@ export function TariffList({
         && incumbent.monthly_base_fee > 0
         && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
       if (!canSwitch) throw error;
+      // If the driver left Tariffs, the confirmation cannot open and nothing would explain a stop.
+      const stoppedSignOut = tariffListFallbackRef.current !== null && stopSignOut();
       setPaidTariffSwitchError(null);
-      setPendingPaidTariffSwitch({
+      // In the same update as the stop, so that the two dialogs are never open together.
+      setPendingPaidTariffSwitch((replaced) => ({
         candidate,
         incumbent,
         openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
-        // In the same update, so that the two dialogs are never open together. If the driver
-        // left Tariffs, this dialog cannot open and nothing would explain a stopped sign-out.
-        stoppedSignOut: tariffListFallbackRef.current !== null && stopSignOut(),
-      });
+        // A save from a canceled form can have opened a confirmation that already explains the stop.
+        stoppedSignOut: stoppedSignOut || replaced?.stoppedSignOut === true,
+      }));
     }
   });
 

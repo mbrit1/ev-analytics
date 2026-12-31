@@ -466,7 +466,10 @@ An unsaved tariff now wins over sign-out:
 - If the save needs the switch confirmation, the sign-out dialog closes in the
   update that opens the confirmation. After any other failure it closes as well,
   and the form keeps its input and shows the error. Both say that sign-out was
-  stopped. It never resumes by itself.
+  stopped. It never resumes by itself. A confirmation that replaces another one
+  keeps this note.
+- A waiting sign-out belongs to the session that asked for it. If that session
+  ends, the request is dropped, even if the same account signs in again.
 - If live data removes the tariff meanwhile, its form disappears as in rule 9.
   The view that replaces it then says that sign-out was stopped.
 - If the driver left the form before the save failed, the input was given up and

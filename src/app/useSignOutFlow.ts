@@ -33,7 +33,8 @@ export function useSignOutFlow(
     setDialog(null)
     // The next sign-in has not seen a failure that this owner's dialog reported.
     setFailure(current => current && 'unshown')
-  }, [userId])
+    // The signal also changes when the same account signs out and in before React rerenders.
+  }, [userId, ownerSignal])
 
   function dismiss() {
     if (active.current?.executing) return
@@ -70,7 +71,8 @@ export function useSignOutFlow(
     setDialog({ trigger, view: { kind: 'checking' } })
     // A running save is not in the queue yet, so the checks could not see it.
     while (runningSaves.current.size > 0) await Promise.all(runningSaves.current)
-    if (active.current !== attempt) return
+    // Only now does signOut bind to a session, so make sure that it is still the one that asked.
+    if (active.current !== attempt || ownerSignal?.aborted) return
     try {
       const result = await signOut({
         signal: attempt.controller.signal,

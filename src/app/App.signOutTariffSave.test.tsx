@@ -14,7 +14,7 @@ const auth = vi.hoisted(() => ({
   onAuthStateChange: vi.fn(),
   signOut: vi.fn(),
 }));
-const slowSave = { started: 0, gate: Promise.resolve(), finish: () => {} };
+const slowSave = { started: 0, gate: Promise.resolve(), finish: () => {}, resultGate: Promise.resolve(), report: () => {} };
 
 vi.mock('../infra/supabase', () => ({ supabase: { auth, from: vi.fn() } }));
 vi.mock('../infra/mocks', () => ({ isMockMode: () => false }));
@@ -48,7 +48,7 @@ function delaySaves() {
   vi.spyOn(db, 'transaction').mockImplementation(((...args: unknown[]) => {
     if (args[0] !== 'rw') return transaction(...args);
     slowSave.started += 1;
-    return slowSave.gate.then(() => transaction(...args));
+    return slowSave.gate.then(() => transaction(...args)).finally(() => slowSave.resultGate);
   }) as never);
 }
 
@@ -110,9 +110,12 @@ function pickDay(label: RegExp, date: Date) {
   fireEvent.click(screen.queryByRole('button', { name: /apply/i }) ?? screen.getByRole('button', { name: /set date/i }));
 }
 
-function expectUsablePage() {
-  expect(document.querySelector('[inert]')).toBeNull();
-  expect(document.body.style.overflow).toBe('');
+/** Waits, because the closing dialog releases the page just after its content is gone. */
+async function expectUsablePage() {
+  await waitFor(() => {
+    expect(document.querySelector('[inert]')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+  });
 }
 
 async function startSave(user: UserEvent, name: string) {
@@ -148,6 +151,7 @@ describe('App sign-out during a tariff save', () => {
     vi.stubGlobal('scrollTo', vi.fn());
     slowSave.started = 0;
     slowSave.gate = Promise.resolve();
+    slowSave.resultGate = Promise.resolve();
     await Promise.all([db.providers.clear(), db.charging_plans.clear(), db.sync_outbox.clear()]);
     const createdAt = dayFromToday(-100);
     await db.providers.add({ id: 'ionity', user_id: userId, name: 'Ionity', created_at: createdAt, updated_at: createdAt });
@@ -258,7 +262,7 @@ describe('App sign-out during a tariff save', () => {
     expect(screen.getByText(NOTE)).toBeInTheDocument();
     expect(screen.getByLabelText(label)).toHaveValue(value);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expectUsablePage();
+    await expectUsablePage();
     expect(control).toHaveFocus();
     await settle();
     expect(auth.signOut).not.toHaveBeenCalled();
@@ -349,7 +353,7 @@ describe('App sign-out during a tariff save', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Power');
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
-    expectUsablePage();
+    await expectUsablePage();
     await settle();
     expect(auth.signOut).not.toHaveBeenCalled();
     await selectSignOut(user);
@@ -374,7 +378,7 @@ describe('App sign-out during a tariff save', () => {
     // Assert
     await waitFor(() => expect(screen.getByRole('link', { name: 'Open tariff Ionity Power' })).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expectUsablePage();
+    await expectUsablePage();
     await settle();
     expect(auth.signOut).not.toHaveBeenCalled();
   });
@@ -506,7 +510,7 @@ describe('App sign-out during a tariff save', () => {
     expect(await screen.findByText(NOTE)).toBeInTheDocument();
     expect(screen.getByText('Tariff is no longer available')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expectUsablePage();
+    await expectUsablePage();
     await settle();
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
     expect(auth.signOut).not.toHaveBeenCalled();
@@ -530,5 +534,90 @@ describe('App sign-out during a tariff save', () => {
     // Assert
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it.each(['fails', 'succeeds'])('does not sign out a session that began during the wait when the save %s', async (outcome) => {
+    // Arrange
+    const user = userEvent.setup();
+    if (outcome === 'fails') {
+      await openNewTariff(user);
+    } else {
+      await openTariffs(user);
+      await fillNewTariff(user, '0,00');
+    }
+    holdSaves();
+    await startSave(user, 'Save Tariff');
+    await selectSignOut(user);
+    expect(screen.getByRole('dialog', { name: CHECKING })).toBeInTheDocument();
+
+    // Act: The same account leaves and returns before React renders again.
+    const emit = auth.onAuthStateChange.mock.calls[0][0];
+    await act(async () => {
+      emit('SIGNED_OUT', null);
+      emit('SIGNED_IN', MOCK_AUTH_SESSION);
+    });
+
+    // Assert: The old request is gone at once, and the save cannot revive it.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await expectUsablePage();
+    await finishSave();
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(auth.signOut).not.toHaveBeenCalled();
+
+    // A fresh request in the new session still works.
+    await db.sync_outbox.clear();
+    await selectSignOut(user);
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not sign out a new session when the save ends before React renders it', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    // A failed save of a canceled form changes nothing on screen, so nothing makes React render sooner.
+    await openNewTariff(user);
+    slowSave.resultGate = new Promise((resolve) => { slowSave.report = resolve; });
+    await startSave(user, 'Save Tariff');
+    await user.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    await selectSignOut(user);
+    await settle();
+    // The queue is read at once, so the checks could pass before React renders.
+    vi.spyOn(db.sync_outbox, 'toArray').mockResolvedValue([]);
+
+    // Act: The save reports back together with the change of session.
+    const emit = auth.onAuthStateChange.mock.calls[0][0];
+    emit('SIGNED_OUT', null);
+    emit('SIGNED_IN', MOCK_AUTH_SESSION);
+    slowSave.report();
+    await settle();
+
+    // Assert
+    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await expectUsablePage();
+  });
+
+  it('keeps the note when the confirmation of a second save replaces the first one', async () => {
+    // Arrange: Cancel the form of a running save, then save another tariff that overlaps as well.
+    const user = userEvent.setup();
+    await storeTariff('Go', 599);
+    await openTariffs(user);
+    await fillNewTariff(user, '9,99');
+    holdSaves();
+    await startSave(user, 'Save Tariff');
+    await user.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    await fillNewTariff(user, '8,99');
+    await startSave(user, 'Save Tariff');
+
+    // Act
+    await selectSignOut(user);
+    await finishSave();
+    await settle();
+
+    // Assert
+    const confirmation = screen.getByRole('dialog', { name: 'Switch tariff?' });
+    expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
+    expect(confirmation).toHaveAccessibleDescription(expect.stringContaining(NOTE));
+    expect(auth.signOut).not.toHaveBeenCalled();
   });
 });
