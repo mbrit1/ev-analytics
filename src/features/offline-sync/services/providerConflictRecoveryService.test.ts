@@ -479,6 +479,28 @@ describe('prepareProviderConflictRecovery', () => {
     expect(await db.charging_plans.get('canonical-plan')).toMatchObject(buildChargingPlan());
   });
 
+  it.each(['created_at', 'updated_at', 'deleted_at'] as const)(
+    'blocks an invalid local canonical provider %s without losing the conflict',
+    async (key) => {
+      // Arrange
+      const staged = buildStagedProvider();
+      const canonical = buildStagedProvider({ id: 'canonical-provider', [key]: new Date(NaN) });
+      await db.providers.bulkAdd([staged, canonical]);
+      const terminalOutboxId = await db.sync_outbox.add(buildTerminalOutbox());
+      const queued = await db.sync_outbox.toArray();
+
+      // Act
+      const result = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+
+      // Assert
+      expect(result).toEqual({ status: 'blocked', reason: 'malformed-graph' });
+      expect(await db.providers.get(staged.id)).toStrictEqual(staged);
+      expect((await db.providers.get(canonical.id))?.[key]?.getTime()).toBeNaN();
+      expect(await db.sync_outbox.toArray()).toStrictEqual(queued);
+      expect(await db.provider_reconciliations.count()).toBe(0);
+    },
+  );
+
   it('de-duplicates an equivalent canonical local plan during remote preflight', async () => {
     // Arrange: a hydrated canonical row matching the remote record is not unexplained divergence.
     const stagedProvider = buildStagedProvider();

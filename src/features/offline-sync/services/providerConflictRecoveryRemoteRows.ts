@@ -11,25 +11,40 @@ export interface ReviewedRows<T> {
   reviewRows: RemoteReviewRow[];
 }
 
+type ComparisonField<Key extends string> = { key: Key; compare: 'exact' | 'nullish' };
+
+function comparisonValue<Key extends string>(
+  row: Partial<Record<Key, unknown>>,
+  { key, compare }: ComparisonField<Key>,
+): unknown {
+  const value = row[key];
+  return compare === 'nullish' ? value ?? null : value;
+}
+
 /** Compare the existing canonical copy strictly, even when both names match after normalization. */
 export function matchesRemoteProvider(local: Provider, remote: Provider, userId: string): boolean {
-  return local.user_id === userId && REMOTE_FIELDS.providers.comparisons.every(({ key, compare }) => {
-    if (compare === 'nullish' && local[key] == null) return remote[key] == null;
+  return local.user_id === userId && REMOTE_FIELDS.providers.comparisons.every((field) => {
+    const { key } = field;
+    // Keep the original short-circuit and getTime semantics for malformed
+    // local audit dates. Serializing an invalid Date would throw instead.
     if (key === 'deleted_at') return local[key]?.getTime() === remote[key]?.getTime();
     if (key === 'created_at' || key === 'updated_at') return local[key].getTime() === remote[key].getTime();
-    return local[key] === remote[key];
+    const left = comparisonValue(local, field);
+    const right = comparisonValue(remote, field);
+    if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
+    if (left && right && typeof left === 'object' && typeof right === 'object') {
+      return createCanonicalSerialization(left) === createCanonicalSerialization(right);
+    }
+    return left === right;
   });
 }
 
 function serializeComparison<Key extends string>(
   row: Partial<Record<Key, unknown>>,
-  fields: readonly { key: Key; compare: 'exact' | 'nullish' }[],
+  fields: readonly ComparisonField<Key>[],
 ): string {
   const values: Record<string, unknown> = {};
-  for (const { key, compare } of fields) {
-    const value = row[key];
-    values[key] = compare === 'nullish' ? value ?? null : value;
-  }
+  for (const field of fields) values[field.key] = comparisonValue(row, field);
   return createCanonicalSerialization(values);
 }
 
