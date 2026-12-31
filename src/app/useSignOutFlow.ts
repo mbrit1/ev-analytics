@@ -3,7 +3,7 @@ import type { SignOutCheck, useAuth } from '../features/auth'
 import { retryActiveSyncRuntime, type ProviderConflictRecoveryOpenInput } from '../features/offline-sync'
 
 /** One shared presentation for both responsive header controls. */
-export type SignOutView = SignOutCheck | { kind: 'checking' | 'executing' | 'requested' }
+export type SignOutView = SignOutCheck | { kind: 'checking' | 'executing' | 'requested' | 'failed' }
 
 interface Attempt {
   controller: AbortController
@@ -17,15 +17,20 @@ export function useSignOutFlow(
   userId: string | undefined,
   signOut: ReturnType<typeof useAuth>['signOut'],
   openReview: (input: ProviderConflictRecoveryOpenInput) => void,
+  ownerSignal?: AbortSignal,
 ) {
   const active = useRef<Attempt | null>(null)
   const [dialog, setDialog] = useState<{ view: SignOutView; trigger: HTMLButtonElement } | null>(null)
-  const [failed, setFailed] = useState(false)
+  // The sign-in screen reports every failure. The signed-in page only reports
+  // those the dialog could not show.
+  const [failure, setFailure] = useState<'in-dialog' | 'unshown' | null>(null)
 
   useLayoutEffect(() => () => {
     active.current?.controller.abort()
     active.current = null
     setDialog(null)
+    // The next sign-in has not seen a failure that this owner's dialog reported.
+    setFailure(current => current && 'unshown')
   }, [userId])
 
   function dismiss() {
@@ -41,7 +46,7 @@ export function useSignOutFlow(
     active.current = attempt
     // Safari does not focus a clicked button. The dialogs return focus to where it was on opening.
     trigger.focus({ preventScroll: true })
-    setFailed(false)
+    setFailure(null)
     setDialog({ trigger, view: { kind: 'checking' } })
     try {
       const result = await signOut({
@@ -67,15 +72,28 @@ export function useSignOutFlow(
       // A dismissed check stays silent. Once execution started, the failure is
       // reported even if the owner changed, until the next explicit attempt.
       if (!attempt.executing && active.current !== attempt) return
-      setFailed(true)
+      // The owner signal aborts before React rerenders for the next identity.
+      if (active.current === attempt && !ownerSignal?.aborted) {
+        attempt.executing = false
+        setFailure('in-dialog')
+        setDialog({ trigger, view: { kind: 'failed' } })
+        return
+      }
+      setFailure('unshown')
       if (active.current !== attempt) return
     }
     active.current = null
     setDialog(null)
   }
 
-  async function recover(action: 'check' | 'retry' | 'provider') {
+  async function recover(action: 'check' | 'retry' | 'provider' | 'restart') {
     const attempt = active.current
+    // A failed sign-out starts over, including every check.
+    if (action === 'restart') {
+      if (!attempt || dialog?.view.kind !== 'failed') return
+      active.current = null
+      return begin(attempt.trigger)
+    }
     if (!attempt?.checkAgain || dialog?.view.kind === 'checking') return
     const { trigger } = attempt
     setDialog({ trigger, view: { kind: 'checking' } })
@@ -101,5 +119,5 @@ export function useSignOutFlow(
     setDialog({ trigger, view })
   }
 
-  return { begin, dialog, dismiss, recover, failed }
+  return { begin, dialog, dismiss, recover, failed: failure !== null, failedUnshown: failure === 'unshown' }
 }

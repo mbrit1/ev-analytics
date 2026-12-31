@@ -46,6 +46,10 @@ execution begins. Check again only reads state. Retry sync requests an ordinary
 runtime pass after rechecking eligibility. Provider review requires a typed
 conflict and both current identifiers. Recovery never resumes sign-out.
 
+If an attempt fails while its owner is still signed in, the dialog stays open.
+**Try again** starts a new attempt with every check. Nothing retries by itself.
+A failure after the session ended is reported on the login screen instead.
+
 ### Execution and cleanup
 
 Production calls Supabase sign-out with the existing default scope, then drains

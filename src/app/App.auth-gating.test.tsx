@@ -553,7 +553,8 @@ describe('App auth gating', () => {
 
     // Assert: Logout was attempted, error is surfaced, and app remains rendered.
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
+    expect(screen.getByRole('dialog', { name: 'Sign-out failed' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('Navigation')).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });
@@ -589,7 +590,8 @@ describe('App auth gating', () => {
     // Assert: Error path is handled, error is surfaced, and app remains mounted.
     expect(mockSignOut).toHaveBeenCalledTimes(1);
     expect(consoleErrorSpy).toHaveBeenCalledWith('Sign-out failed.');
-    expect(screen.getByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
+    expect(screen.getByRole('dialog', { name: 'Sign-out failed' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('Navigation')).toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });
