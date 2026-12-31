@@ -1,5 +1,6 @@
-import type { ChargingSession, ProviderPlanSelection } from '../../../infra/db';
+import type { ChargingPlan, ChargingSession, Provider, ProviderPlanSelection } from '../../../infra/db';
 import { createCanonicalSerialization } from '../model/canonicalSerialization';
+import { REMOTE_FIELDS } from '../model/remoteRowMapping';
 
 /** Selected fields before date conversion or other domain normalization. */
 export type RemoteReviewRow = Record<string, unknown> & { id: string };
@@ -8,6 +9,34 @@ export type RemoteReviewRow = Record<string, unknown> & { id: string };
 export interface ReviewedRows<T> {
   decodedRows: T[];
   reviewRows: RemoteReviewRow[];
+}
+
+/** Compare the existing canonical copy strictly, even when both names match after normalization. */
+export function matchesRemoteProvider(local: Provider, remote: Provider, userId: string): boolean {
+  return local.user_id === userId && REMOTE_FIELDS.providers.comparisons.every(({ key, compare }) => {
+    if (compare === 'nullish' && local[key] == null) return remote[key] == null;
+    if (key === 'deleted_at') return local[key]?.getTime() === remote[key]?.getTime();
+    if (key === 'created_at' || key === 'updated_at') return local[key].getTime() === remote[key].getTime();
+    return local[key] === remote[key];
+  });
+}
+
+function serializeComparison<Key extends string>(
+  row: Partial<Record<Key, unknown>>,
+  fields: readonly { key: Key; compare: 'exact' | 'nullish' }[],
+): string {
+  const values: Record<string, unknown> = {};
+  for (const { key, compare } of fields) {
+    const value = row[key];
+    values[key] = compare === 'nullish' ? value ?? null : value;
+  }
+  return createCanonicalSerialization(values);
+}
+
+/** Compare decoded versions after the caller has resolved the provider ID. */
+export function matchesRemoteChargingPlan(local: ChargingPlan, remote: ChargingPlan): boolean {
+  const { comparisons } = REMOTE_FIELDS.charging_plans;
+  return serializeComparison(local, comparisons) === serializeComparison(remote, comparisons);
 }
 
 export function areCompatibleRemoteSelections(
@@ -21,23 +50,8 @@ export function areCompatibleRemoteSelections(
     remoteSelections,
     canonicalProviderId,
     coveredLocalIds,
-    toCanonicalRemoteSelectionShape,
+    (row) => serializeComparison(row, REMOTE_FIELDS.provider_plan_selections.comparisons),
   );
-}
-
-function toCanonicalRemoteSelectionShape(selection: ProviderPlanSelection): Record<string, unknown> {
-  return {
-    id: selection.id,
-    user_id: selection.user_id,
-    provider_id: selection.provider_id,
-    tariff_plan_id: selection.tariff_plan_id,
-    valid_from: selection.valid_from,
-    valid_to: selection.valid_to ?? null,
-    price_snapshot: selection.price_snapshot,
-    created_at: selection.created_at,
-    updated_at: selection.updated_at,
-    deleted_at: selection.deleted_at ?? null,
-  };
 }
 
 export function areCompatibleRemoteSessions(
@@ -51,7 +65,8 @@ export function areCompatibleRemoteSessions(
     remoteSessions,
     canonicalProviderId,
     coveredLocalIds,
-    toCanonicalRemoteSessionShape,
+    // Recovery only rebinds plan sessions. Their canonical ad-hoc pricing is always null.
+    (row) => serializeComparison({ ...row, ad_hoc_pricing: null }, REMOTE_FIELDS.sessions.comparisons),
   );
 }
 
@@ -60,7 +75,7 @@ function areCompatibleRemoteRows<T extends { id: string; provider_id: string }>(
   remoteRows: readonly T[],
   canonicalProviderId: string,
   coveredLocalIds: ReadonlySet<string>,
-  toCanonicalShape: (row: T) => Record<string, unknown>,
+  serialize: (row: T) => string,
 ): boolean {
   const localById = new Map(localRows.map((row) => [row.id, row]));
   const remoteById = new Map<string, T>();
@@ -73,48 +88,12 @@ function areCompatibleRemoteRows<T extends { id: string; provider_id: string }>(
     const local = localById.get(remote.id);
     return local !== undefined
       && remote.provider_id === canonicalProviderId
-      && createCanonicalSerialization(toCanonicalShape({
+      && serialize({
         ...local,
         provider_id: canonicalProviderId,
-      })) === createCanonicalSerialization(toCanonicalShape(remote));
+      }) === serialize(remote);
   });
   if (!compatibleRemoteRows) return false;
 
   return localRows.every((local) => remoteById.has(local.id) || coveredLocalIds.has(local.id));
-}
-
-function toCanonicalRemoteSessionShape(
-  session: Extract<ChargingSession, { session_mode: 'plan' }>,
-): Record<string, unknown> {
-  return {
-    id: session.id,
-    user_id: session.user_id,
-    session_timestamp: session.session_timestamp,
-    provider_id: session.provider_id,
-    provider_name_snapshot: session.provider_name_snapshot,
-    charging_plan_name_snapshot: session.charging_plan_name_snapshot ?? null,
-    charging_type: session.charging_type,
-    kwh_billed: session.kwh_billed,
-    kwh_added: session.kwh_added ?? null,
-    total_cost: session.total_cost,
-    session_mode: session.session_mode,
-    tariff_plan_id: session.tariff_plan_id,
-    ad_hoc_pricing: null,
-    plan_selection_id: session.plan_selection_id ?? null,
-    price_snapshot: session.price_snapshot ?? null,
-    odometer_km: session.odometer_km ?? null,
-    start_soc_percentage: session.start_soc_percentage ?? null,
-    end_soc_percentage: session.end_soc_percentage ?? null,
-    notes: session.notes ?? null,
-    applied_price_per_kwh: session.applied_price_per_kwh ?? null,
-    applied_ac_price_per_kwh: session.applied_ac_price_per_kwh ?? null,
-    applied_dc_price_per_kwh: session.applied_dc_price_per_kwh ?? null,
-    applied_roaming_ac_price_per_kwh: session.applied_roaming_ac_price_per_kwh ?? null,
-    applied_roaming_dc_price_per_kwh: session.applied_roaming_dc_price_per_kwh ?? null,
-    applied_monthly_base_fee: session.applied_monthly_base_fee ?? null,
-    applied_session_fee: session.applied_session_fee,
-    created_at: session.created_at,
-    updated_at: session.updated_at,
-    deleted_at: session.deleted_at ?? null,
-  };
 }
