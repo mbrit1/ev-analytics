@@ -37,7 +37,7 @@ than stored: it is current when a version applies on the UTC day, scheduled
 when only a future version exists, ending today when its final current version
 closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
-inclusive final active date.
+inclusive last day.
 
 ## Price changes on the tariff card
 
