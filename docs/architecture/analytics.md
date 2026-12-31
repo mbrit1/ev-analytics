@@ -68,7 +68,8 @@ Both plots share a month selection independent of the reporting period.
 Select a month in either plot, use the arrow keys or step with the buttons.
 A missing month keeps its position and breaks the line. A missing fee breaks
 only the cost line. The selected month explains the gap, and a table provides
-text equivalents for all twelve months to screen readers.
+text equivalents for all twelve months to screen readers. Suspect or
+conflicting readings in the selected month link to the affected sessions.
 
 ### Finding the measured interval
 

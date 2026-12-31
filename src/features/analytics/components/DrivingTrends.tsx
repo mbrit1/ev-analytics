@@ -5,6 +5,7 @@ import { Slab } from '../../../shared/ui'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import type { DrivingMonth } from '../model/driving'
 import { AnalyticsInfoDisclosure } from './AnalyticsInfoDisclosure'
+import { ReadingWarnings } from './DrivingSlab'
 import { DrivingTrendChart } from './DrivingTrendChart'
 import { consumption, reasons } from './drivingLabels'
 
@@ -18,10 +19,11 @@ export interface DrivingTrendsProps {
   months: DrivingMonth[] | null
   layoutMode: AnalyticsLayoutMode
   error: unknown
+  onReviewSession: (id: string) => void
 }
 
 /** Compares measured driving intervals over the last twelve local calendar months. */
-export function DrivingTrends({ months, layoutMode, error }: DrivingTrendsProps) {
+export function DrivingTrends({ months, layoutMode, error, onReviewSession }: DrivingTrendsProps) {
   const heading = useId()
   const [picked, setPicked] = useState<number | null>(null)
   const latest = months?.at(-1)
@@ -88,7 +90,8 @@ export function DrivingTrends({ months, layoutMode, error }: DrivingTrendsProps)
             <div className="sr-only" aria-live="polite" aria-atomic="true">
               {full.format(current.date)}, {metrics.map(metric => metric.label + ', ' + describe(metric, selected)).join('. ')}
             </div>
-            {current.result.status === 'unavailable' && <p>{reasons[current.result.reason]}</p>}
+            {current.result.status === 'unavailable' && !current.result.ambiguous.length && <p>{reasons[current.result.reason]}</p>}
+            <ReadingWarnings result={current.result} onReviewSession={onReviewSession} />
             <table className="sr-only">
               <caption>Driving trends by month</caption>
               <thead><tr><th>Month</th><th>Driving cost incl. base fees</th><th>Consumption</th></tr></thead>

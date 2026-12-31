@@ -140,7 +140,7 @@ export function AnalyticsPage({
       ) : (
         <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isProviderBreakdownLoading} error={monthlyError} layoutMode={layoutMode} />
       )}
-      <DrivingTrends months={trends} layoutMode={layoutMode} error={monthlyError} />
+      <DrivingTrends months={trends} layoutMode={layoutMode} error={monthlyError} onReviewSession={onReviewSession} />
       <section aria-label="Lifetime overall price" className="space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-slab-secondary">Lifetime · All recorded sessions</p>
         {overallContent}

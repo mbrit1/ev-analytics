@@ -1009,17 +1009,46 @@ describe('AnalyticsPage', () => {
     expect(card).not.toHaveTextContent(/previous period/i)
   })
 
+  const warningRow = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
+    id, user_id: 'driver', session_timestamp: new Date(2026, 10, 4), odometer_km,
+    provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
+    session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
+    created_at: new Date(), updated_at: new Date(),
+  })
+
+  it('opens the suspect or conflicting session for the selected trend month', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    const onReviewSession = vi.fn()
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i, 1),
+      result: i === 9 ? {
+        status: 'unavailable' as const, reason: 'ambiguous' as const, suspects: [],
+        ambiguous: [warningRow('first', 1000), warningRow('second', 500)],
+      } : { ...measured, suspects: i === 10 ? [warningRow('typo', 99999)] : [] },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    render(<AnalyticsRoute onAddSession={vi.fn()} onReviewSession={onReviewSession} />)
+    const trends = within(screen.getByRole('region', { name: 'Driving trends' }))
+    const previous = trends.getByRole('button', { name: 'Previous trend month' })
+    // Act
+    await user.click(previous)
+    // Assert
+    expect(trends.getByText('1 odometer value looks wrong')).toBeVisible()
+    await user.click(trends.getByRole('button', { name: /Review 99.999 km/ }))
+    expect(onReviewSession).toHaveBeenCalledWith('typo')
+    await user.click(previous)
+    expect(trends.queryByText('1 odometer value looks wrong')).toBeNull()
+    expect(trends.getAllByRole('button', { name: /^Review/ })).toHaveLength(2)
+    await user.click(trends.getByRole('button', { name: /Review 500 km/ }))
+    expect(onReviewSession).toHaveBeenLastCalledWith('second')
+  })
+
   it('separates a definite typo from two readings with equally good repairs', () => {
     // Arrange
-    const row = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
-      id, user_id: 'driver', session_timestamp: new Date(2026, 10, 4), odometer_km,
-      provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
-      session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
-      created_at: new Date(), updated_at: new Date(),
-    })
     const selected = {
       status: 'unavailable' as const, reason: 'ambiguous' as const,
-      suspects: [row('typo', 99999)], ambiguous: [row('first', 1000), row('second', 500)],
+      suspects: [warningRow('typo', 99999)], ambiguous: [warningRow('first', 1000), warningRow('second', 500)],
     }
     vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected, previous: measured } })
     // Act

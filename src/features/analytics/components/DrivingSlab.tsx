@@ -82,7 +82,8 @@ function DrivingValues({ selected, previous, mobile }: {
   )
 }
 
-function ReadingWarnings({ result, previous, listed = [], onReviewSession }: {
+/** Links suspect and unresolved readings to the corresponding session cards. */
+export function ReadingWarnings({ result, previous, listed = [], onReviewSession }: {
   result: DrivingResult
   previous?: boolean
   /** Conflicts already shown for the selected period. */
