@@ -25,6 +25,7 @@ import { ThinInput } from '../../../shared/ui';
 import { TactileMatrix } from '../../../shared/ui';
 import { MAX_SESSION_CENTS, parseOptionalFee } from '../model/parseOptionalFee';
 import { AdHocIdentityFields } from './AdHocIdentityFields';
+import { SessionFormDevTools } from './SessionFormDevTools';
 import { useSessions } from '../hooks/useSessions';
 import { getSessionOdometerGuidance } from '../model/sessionOdometerGuidance';
 import {
@@ -1612,6 +1613,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           </button>
         </div>
       </form>
+      <SessionFormDevTools control={control} />
     </Slab>
   );
 };
