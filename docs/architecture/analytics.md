@@ -56,6 +56,20 @@ windows. A local save can change either result before upload. A change is the
 signed difference of the two unrounded values, shown only when that metric
 is available in both windows. A session read failure suppresses stale results.
 
+### Driving trends
+
+[Driving trends](../../src/features/analytics/components/DrivingTrends.tsx)
+sits between Billing providers and Lifetime. The page clock anchors the
+window to eleven complete local months and the current month through today.
+Each month uses the same prepared Driving calculator and tariff history.
+Calibration and odometer checks still use the full local history.
+
+Both plots share a month selection independent of the reporting period.
+Select a month in either plot, use the arrow keys or step with the buttons.
+A missing month keeps its position and breaks the line. A missing fee breaks
+only the cost line. The selected month explains the gap, and a table provides
+text equivalents for all twelve months to screen readers.
+
 ### Finding the measured interval
 
 A reading needs both an odometer and a start SoC. Sort by local calendar

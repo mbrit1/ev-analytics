@@ -10,6 +10,7 @@ import { MonthlySessionSpendSlab } from './MonthlySessionSpendSlab'
 import { PeriodComparisonSlab, type PeriodComparisonMetric } from './PeriodComparisonSlab'
 import { OverallPriceSlab } from './OverallPriceSlab'
 import { BillingProviderBreakdownSlab } from './BillingProviderBreakdownSlab'
+import { DrivingTrends } from './DrivingTrends'
 
 /** Props for the responsive Analytics route composition. */
 export interface AnalyticsPageProps {
@@ -48,11 +49,12 @@ export function AnalyticsPage({
     comparison,
     providerBreakdown,
     driving,
+    trends,
     isProviderBreakdownLoading,
     isLoading: isMonthlyLoading,
     error: monthlyError,
     retry: retryMonthlySessions,
-  } = useMonthlySessionSpend(period, previousPeriod)
+  } = useMonthlySessionSpend(period, previousPeriod, now)
   const overallPriceQuery = useOverallChargingPrice(formatLocalDateKey(now))
 
   useEffect(() => {
@@ -138,6 +140,7 @@ export function AnalyticsPage({
       ) : (
         <BillingProviderBreakdownSlab breakdown={providerBreakdown} isLoading={isProviderBreakdownLoading} error={monthlyError} layoutMode={layoutMode} />
       )}
+      <DrivingTrends months={trends} layoutMode={layoutMode} error={monthlyError} />
       <section aria-label="Lifetime overall price" className="space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-slab-secondary">Lifetime · All recorded sessions</p>
         {overallContent}

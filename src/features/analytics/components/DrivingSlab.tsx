@@ -4,6 +4,7 @@ import { Slab } from '../../../shared/ui'
 import type { AnalyticsLayoutMode } from '../hooks/useAnalyticsLayoutMode'
 import type { DrivingResult } from '../model/driving'
 import { AnalyticsInfoDisclosure } from './AnalyticsInfoDisclosure'
+import { consumption, reasons } from './drivingLabels'
 
 /** Resolved driving windows share the charging summary's owner and selection. */
 export interface DrivingSlabProps {
@@ -13,17 +14,7 @@ export interface DrivingSlabProps {
   onReviewSession: (id: string) => void
 }
 
-const reasons = {
-  readings: 'Add odometer and start SoC to at least two sessions',
-  distance: 'Not enough distance yet',
-  calibration: 'Add start and end SoC to more sessions',
-  charges: 'Some sessions have no valid energy or cost',
-  battery: 'Check start SoC and add any missing charges',
-  ambiguous: 'Check the odometer values of these sessions',
-}
-
 const kilometres = new Intl.NumberFormat('de-DE')
-const consumption = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 

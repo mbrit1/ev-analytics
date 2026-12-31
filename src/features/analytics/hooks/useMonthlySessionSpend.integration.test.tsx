@@ -352,9 +352,12 @@ describe('selected-period summary local reactivity', () => {
       row(5, 2, 1600, 60, 190), { ...row(5, 3, 1800, 40, 50), user_id: 'someone-else' },
       { ...row(5, 4, 2000, 20, 50), deleted_at: new Date() },
     ])
-    const { result } = renderHook(() => useMonthlySessionSpend(period, createPreviousAnalyticsPeriod(period)))
+    const now = new Date(2026, 6, 1)
+    const { result } = renderHook(() => useMonthlySessionSpend(period, createPreviousAnalyticsPeriod(period), now))
     await waitFor(() => expect(result.current.isProviderBreakdownLoading).toBe(false))
     expect(result.current.driving?.selected).toMatchObject({ status: 'unavailable', reason: 'readings' })
+
+    expect(result.current.trends?.[10].result).toMatchObject({ status: 'unavailable', reason: 'readings' })
 
     // Act: No sync runtime is running.
     await act(() => saveSession({ mode: 'new', session: row(5, 20, 2600, 40, 50) }))
@@ -363,6 +366,7 @@ describe('selected-period summary local reactivity', () => {
     await waitFor(() => expect(result.current.driving?.selected).toMatchObject({
       status: 'ready', centsPer100Km: 820, kwhPer100Km: 20.5,
     }))
+    expect(result.current.trends?.[10].result).toMatchObject({ status: 'ready', centsPer100Km: 820, kwhPer100Km: 20.5 })
     expect(result.current.driving?.previous).toMatchObject({ status: 'ready', centsPer100Km: 700, kwhPer100Km: 17.5 })
     expect(result.current.result.totalSessionSpendCents).toBe(9600)
     expect(await db.sync_outbox.count()).toBe(1)
