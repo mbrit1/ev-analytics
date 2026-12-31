@@ -41,6 +41,17 @@ const optional = { ...stored, compare: 'nullish' } as const;
 const clearable = { ...optional, upload: 'clear' } as const;
 const auditFields = { created_at: stored, updated_at: stored, deleted_at: optional };
 
+// A field optional in either mode must clear stale server values on upsert.
+// Deletion markers and price snapshots allow omission. Pricing context stays local.
+type OptionalKeys<Row> = Row extends unknown
+  ? { [Key in keyof Row]-?: undefined extends Row[Key] ? Key : never }[keyof Row]
+  : never;
+type ClearableSessionKey = Exclude<
+  OptionalKeys<ChargingSession>,
+  'deleted_at' | 'price_snapshot' | 'pricing_context'
+>;
+type SessionFields = Fields<ChargingSession> & Record<ClearableSessionKey, typeof clearable>;
+
 const fieldDefinitions = {
   providers: {
     id: stored,
@@ -105,7 +116,7 @@ const fieldDefinitions = {
     applied_session_fee: stored,
     ...auditFields,
     pricing_context: { decode: 'local', upload: 'exclude', compare: 'exclude' },
-  } satisfies Fields<ChargingSession>,
+  } satisfies SessionFields,
 };
 
 function deriveFields<Key extends string>(definition: Record<Key, FieldPolicy>) {

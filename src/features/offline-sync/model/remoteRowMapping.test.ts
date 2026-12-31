@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { ChargingSession } from '../../../infra/db';
 import {
   decodeChargingSessions, encodeChargingSession,
@@ -237,6 +237,24 @@ const localReceipt = { ...receipt, session_timestamp: date, created_at: date, up
 
 /** Both pricing modes preserve the recorded prices, links and zero readings. */
 describe('charging session mapping', () => {
+  it('only allows deletion and snapshot keys to disappear from a serialized upload', () => {
+    // Arrange
+    const session = { ...localReceipt, ...plan, price_snapshot: undefined, kwh_added: undefined };
+
+    // Act
+    const payload = encodeChargingSession(session);
+    type Omissible = {
+      [Key in keyof typeof payload]: undefined extends typeof payload[Key] ? Key : never
+    }[keyof typeof payload];
+
+    // Assert
+    expectTypeOf<Omissible>().toEqualTypeOf<'deleted_at' | 'price_snapshot'>();
+    const sent = JSON.parse(JSON.stringify(payload));
+    expect(sent).not.toHaveProperty('deleted_at');
+    expect(sent).not.toHaveProperty('price_snapshot');
+    expect(sent.kwh_added).toBeNull();
+  });
+
   it.each([
     {
       mode: 'plan',
