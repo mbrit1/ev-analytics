@@ -9,7 +9,7 @@ stale reviews using the original selected fields.
 The amendment is accepted. Its three changes are delivered separately, in order.
 
 1. Implemented in #489. Share field definitions with recovery comparisons, preserving behaviour.
-2. Pending in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
+2. Implemented in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
 3. Pending in #491. Reject remote timestamps that include a time without a timezone.
 
 ## Context

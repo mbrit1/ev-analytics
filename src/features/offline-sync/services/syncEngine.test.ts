@@ -5097,14 +5097,173 @@ describe('syncEngine', () => {
       charging_type: 'AC', kwh_billed: 1.5, total_cost: 100, session_mode: 'ad_hoc', tariff_plan_id: null,
       plan_selection_id: null, applied_session_fee: 0, pricing_context: 'ad_hoc', ad_hoc_pricing: adHocPricing,
       kwh_added: 0, odometer_km: 0, start_soc_percentage: 0, end_soc_percentage: 0, notes: '',
-      price_snapshot: snapshot, deleted_at: stamp,
+      price_snapshot: snapshot,
     }
     const sentAdHoc = {
       ...sentSession, provider_id: null, provider_name_snapshot: 'Cariqa', charging_type: 'AC',
       kwh_billed: 1.5, total_cost: 100, session_mode: 'ad_hoc', tariff_plan_id: null,
       ad_hoc_pricing: adHocPricing, kwh_added: 0, odometer_km: 0, start_soc_percentage: 0,
-      end_soc_percentage: 0, notes: '', price_snapshot: snapshot, deleted_at: at,
+      end_soc_percentage: 0, notes: '', price_snapshot: snapshot,
     }
+
+    const rows = [
+      ['provider', 'providers', provider, sentProvider],
+      ['tariff', 'charging_plans', plan, sentPlan],
+      ['selection', 'provider_plan_selections', selection, sentSelection],
+      ['plan session', 'sessions', session, sentSession],
+      ['ad-hoc session', 'sessions', adHoc, sentAdHoc],
+    ] as const
+
+    describe.each(rows)('%s replay', (_, tableName, row, expected) => {
+      it.each([
+        ['INSERT', {}],
+        ['UPDATE', {}],
+        ['INSERT', { deleted_at: undefined }],
+        ['UPDATE', { deleted_at: undefined }],
+        ['INSERT', { deleted_at: null }],
+        ['UPDATE', { deleted_at: null }],
+        ['UPDATE', { deleted_at: new Date(NaN) }],
+      ] as const)('keeps a remote deletion on an older %s (%#)', async (action, marker) => {
+        // Arrange: An edit queued before another device deleted the row.
+        const payload = { ...row, ...marker } as unknown as SyncOutbox['payload']
+        await queueWithLocalSessions({ table_name: tableName, action, payload, timestamp: stamp })
+        const remote = { id: row.id, deleted_at: '2026-05-22T00:00:00.000Z' }
+        const upsert = vi.fn(async (upload: unknown) => {
+          Object.assign(remote, JSON.parse(JSON.stringify(upload)))
+          return { error: null }
+        })
+        vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+
+        // Act
+        await processOutbox()
+
+        // Assert: Only columns in the serialized upsert replace server values.
+        expect(remote).toEqual({ ...expected, deleted_at: '2026-05-22T00:00:00.000Z' })
+        expect(await db.sync_outbox.count()).toBe(0)
+      })
+
+      it.each([
+        ['INSERT', stamp, at],
+        ['UPDATE', stamp, at],
+        ['DELETE', stamp, at],
+        ['DELETE', '2024-02-29', '2024-02-29'],
+        ['DELETE', '2026-05-21T02:00:00.123456+02:00', '2026-05-21T02:00:00.123456+02:00'],
+      ] as const)('retries the full %s with its original deletion date (%#)', async (action, deleted_at, sentDate) => {
+        // Arrange
+        const payload = { ...row, deleted_at } as unknown as SyncOutbox['payload']
+        await queueWithLocalSessions({ table_name: tableName, action, payload, timestamp: stamp })
+        const [original] = await db.sync_outbox.toArray()
+        const upsert = vi.fn<(upload: unknown) => Promise<{ error: { message: string } | null }>>()
+          .mockResolvedValueOnce({ error: { message: 'offline' } })
+          .mockResolvedValueOnce({ error: null })
+        vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+        const retryAt = new Date(stamp.getTime() + 60_000)
+
+        // Act: The first failure schedules a retry without changing the payload.
+        await processOutbox({ now: () => stamp })
+        expect(await db.sync_outbox.toArray()).toMatchObject([{
+          ...original, retry_count: 1, last_attempt_at: stamp, next_attempt_at: retryAt,
+        }])
+        await processOutbox({ now: () => retryAt })
+
+        // Assert
+        const wire = { ...expected, deleted_at: sentDate }
+        expect(JSON.parse(JSON.stringify(upsert.mock.calls))).toEqual([[wire], [wire]])
+        expect(await db.sync_outbox.count()).toBe(0)
+      })
+
+      it.each([
+        ['UPDATE', null, undefined],
+        ['DELETE', stamp, utc('2026-05-22')],
+      ] as const)('leaves a replacement %s untouched when only the deletion marker changes', async (action, before, after) => {
+        // Arrange: Null and undefined even have identical wire representations.
+        const payload = { ...row, deleted_at: before } as unknown as SyncOutbox['payload']
+        const id = await queueWithLocalSessions({ table_name: tableName, action, payload, timestamp: stamp })
+        const replacement = { ...payload, deleted_at: after }
+        const upsert = vi.fn(async () => {
+          await db.sync_outbox.update(id, { payload: replacement })
+          return { error: null }
+        })
+        vi.mocked(supabase.from).mockReturnValue({ upsert } as unknown as ReturnType<typeof supabase.from>)
+
+        // Act
+        await processOutbox()
+
+        // Assert
+        expect(upsert).toHaveBeenCalledOnce()
+        expect(await db.sync_outbox.toArray()).toStrictEqual([
+          { id, table_name: tableName, action, payload: replacement, timestamp: stamp },
+        ])
+      })
+
+      it.each([
+        ['missing', {}],
+        ['undefined', { deleted_at: undefined }],
+        ['null', { deleted_at: null }],
+        ['invalid text', { deleted_at: 'private value' }],
+        ['a rolled-over day', { deleted_at: '2026-02-29T00:00:00Z' }],
+        ['an unzoned time', { deleted_at: '2026-05-21T00:00:00' }],
+        ['a number', { deleted_at: 0 }],
+        ['an invalid Date', { deleted_at: new Date(NaN) }],
+      ] as const)('blocks a DELETE with %s as its marker even after reload', async (_, marker) => {
+        // Arrange: An unrelated, ready write follows the malformed delete.
+        const payload = { ...row, ...marker } as unknown as SyncOutbox['payload']
+        const id = await queueWithLocalSessions({ table_name: tableName, action: 'DELETE', payload, timestamp: stamp })
+        await db.sync_outbox.add({ table_name: 'providers', action: 'INSERT', payload: buildProvider(), timestamp: stamp })
+        const [original, later] = await db.sync_outbox.toArray()
+        const now = utc('2026-05-22')
+
+        // Act
+        await processOutbox({ now: () => now })
+
+        // Assert: Store a safe, terminal validation failure without changing the attempt.
+        const blocked = {
+          ...original, id, retry_count: 1, last_attempt_at: now, next_attempt_at: undefined,
+          last_error: 'Validation failed: missing or invalid deletion date.',
+        }
+        expect(supabase.from).not.toHaveBeenCalled()
+        expect(await db.sync_outbox.toArray()).toStrictEqual([blocked, later])
+        expect(await describeUploadRecovery(await db.sync_outbox.toArray())).toEqual({ blocked: true })
+
+        // Act and Assert: Neither an explicit retry nor reopening the queue can pass the failure.
+        await processOutbox()
+        db.close()
+        await db.open()
+        await processOutbox()
+        expect(supabase.from).not.toHaveBeenCalled()
+        expect(await db.sync_outbox.toArray()).toStrictEqual([blocked, later])
+      })
+    })
+
+    it('checks ownership, dependencies and the local receipt before rejecting a session delete', async () => {
+      // Arrange: An invalid date must not bypass any replay eligibility check.
+      const parent = buildProvider()
+      const receipt = buildChargingSession({ deleted_at: new Date(NaN) })
+      const later = utc('2026-05-22')
+      const id = await db.sync_outbox.add({ table_name: 'sessions', action: 'DELETE', payload: receipt, timestamp: stamp })
+      await db.sync_outbox.add({
+        table_name: 'providers', action: 'INSERT', payload: parent, timestamp: stamp, next_attempt_at: later,
+      })
+      const original = await db.sync_outbox.get(id)
+      const onMissingSession = vi.fn()
+
+      // Act and Assert: Wait for the parent and then for a local receipt owned by the signed-in user.
+      await db.sessions.put(receipt)
+      await processOutbox({ now: () => stamp })
+      expect(await db.sync_outbox.get(id)).toStrictEqual(original)
+      await db.sessions.delete(receipt.id)
+      await processOutbox({ now: () => later, onMissingSession })
+      expect(onMissingSession).toHaveBeenCalledOnce()
+      expect(await db.sync_outbox.get(id)).toStrictEqual(original)
+      await db.sessions.put(receipt)
+      await processOutbox({ userId: 'other' })
+      expect(await db.sync_outbox.get(id)).toStrictEqual(original)
+
+      // Act and Assert: Only the provider was uploaded. The owner now sees the terminal failure.
+      await processOutbox()
+      expect(supabase.from).toHaveBeenCalledExactlyOnceWith('providers')
+      expect(await db.sync_outbox.get(id)).toMatchObject({ ...original, retry_count: 1, next_attempt_at: undefined })
+    })
 
     it.each([
       ['a provider without a deletion marker', 'providers', 'providers', provider, sentProvider],
@@ -5124,7 +5283,7 @@ describe('syncEngine', () => {
         { ...sentSelection, valid_to: null, deleted_at: at },
       ],
       ['a plan session with every optional field cleared', 'sessions', 'charging_sessions', session, sentSession],
-      ['a deleted ad-hoc session with zero measurements', 'sessions', 'charging_sessions', adHoc, sentAdHoc],
+      ['a deleted ad-hoc session with zero measurements', 'sessions', 'charging_sessions', { ...adHoc, deleted_at: stamp }, { ...sentAdHoc, deleted_at: at }],
     ] as const)('uploads %s', async (_, tableName, remoteTable, payload, expected) => {
       // Arrange: Queue the payload as an earlier app version would have left it.
       const upsert = vi.fn<(row: unknown) => Promise<{ error: null }>>(() => Promise.resolve({ error: null }))

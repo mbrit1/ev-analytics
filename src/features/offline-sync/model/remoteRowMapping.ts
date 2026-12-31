@@ -502,6 +502,18 @@ type UploadPayload<Row, Definition extends Record<string, FieldPolicy>> = {
       : FieldValue<Row, Key>;
 };
 
+/**
+ * An invalid Date serializes as null, which would undo a remote deletion.
+ * Check serialized queue dates too, keeping the original precision and offset.
+ */
+export function deletionDateForUpload<T>(value: T): T | undefined {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const [, , time, offset] = remoteDatePattern.exec(value) ?? [];
+  if (time && !offset) return undefined;
+  return decodeDate(value) ? value : undefined;
+}
+
 /** Upload payload of a provider. */
 export function encodeProvider(provider: Provider): UploadPayload<Provider, typeof fieldDefinitions.providers> {
   return {
@@ -510,7 +522,7 @@ export function encodeProvider(provider: Provider): UploadPayload<Provider, type
     name: provider.name,
     created_at: provider.created_at,
     updated_at: provider.updated_at,
-    deleted_at: provider.deleted_at,
+    deleted_at: deletionDateForUpload(provider.deleted_at),
   };
 }
 
@@ -528,7 +540,7 @@ export function encodeProviderPlanSelection(
     price_snapshot: selection.price_snapshot,
     created_at: selection.created_at,
     updated_at: selection.updated_at,
-    deleted_at: selection.deleted_at,
+    deleted_at: deletionDateForUpload(selection.deleted_at),
   };
 }
 
@@ -553,7 +565,7 @@ export function encodeChargingPlan(plan: ChargingPlan): UploadPayload<ChargingPl
     notes: plan.notes ?? null,
     created_at: plan.created_at,
     updated_at: plan.updated_at,
-    deleted_at: plan.deleted_at,
+    deleted_at: deletionDateForUpload(plan.deleted_at),
   };
 }
 
@@ -590,6 +602,6 @@ export function encodeChargingSession(session: ChargingSession): UploadPayload<C
     applied_session_fee: session.applied_session_fee,
     created_at: session.created_at,
     updated_at: session.updated_at,
-    deleted_at: session.deleted_at,
+    deleted_at: deletionDateForUpload(session.deleted_at),
   };
 }

@@ -23,7 +23,9 @@ sequenceDiagram
   Service->>DB: Save selection if needed, receipt and outbox entries
   DB-->>UI: Live query observes local commit
   DB-->>Sync: Committed outbox insertion requests a pass
-  alt Eligible for replay
+  alt Eligible delete without a valid deletion date
+    Sync->>DB: Retain the entry and record a terminal failure
+  else Eligible for upload
     Sync->>Remote: Attempt upsert
     alt Accepted
       Remote-->>Sync: Acknowledge upload
@@ -55,7 +57,14 @@ assigns the same owner and generated provider ID to both. It calls
 provider and its outbox entry before the tariff and its entry. A local duplicate
 name lets the user select the existing [provider](../../src/features/charging-plans/services/providerService.ts).
 
-Deletes are soft deletes: services set `deleted_at`, store the changed row locally, and queue the full payload. Active queries filter those rows out while the deletion marker remains available for remote replay.
+Services soft-delete a row by setting `deleted_at`, saving the changed row
+locally and queuing the full payload. Active queries filter out deleted rows.
+Replay sends the original deletion date on any action. An older insert or
+update with a missing, undefined or null marker omits that column so it cannot
+undo a deletion made on another device. This applies to providers, tariff
+versions, selections and both session modes, including payloads rebuilt by
+provider recovery. Only the upload changes. Acknowledgement still compares
+the complete original queue entry, including the presence of `deleted_at`.
 
 ## Reads, hydration and reconciliation
 
@@ -288,6 +297,13 @@ pass that rejected it. Neither does a waiting change that is also blocked by a
 parent, because a rejected parent may never be released. Providers have no such
 order because the app cannot edit them after creation.
 [ADR 005](../adr/005-outbox-sync-strategy.md) records the reasons.
+
+Before sending an eligible delete, replay checks for a valid `deleted_at`.
+It accepts a valid `Date` or a serialized calendar date or timestamp with an
+explicit time zone. A missing, null or invalid date stops replay before any
+upsert for that entry. The original delete stays queued with a validation
+error and no retry time. Later writes remain blocked across retries and
+reloads until the failure is resolved. See [ADR 015](../adr/015-remote-row-mapping.md#uploading-rows).
 
 Database constraint failures are non-retryable. Sync distinguishes a same-name
 version conflict ("Tariff validity overlaps with an existing active version for

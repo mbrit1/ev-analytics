@@ -17,6 +17,7 @@ import {
   PROVIDER_NAME_CONFLICT_ERROR_MESSAGE,
 } from '../model/syncFailure';
 import {
+  deletionDateForUpload,
   encodeChargingPlan,
   encodeChargingSession,
   encodeProvider,
@@ -916,6 +917,10 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
  * @returns Success state and optional error message for retry bookkeeping.
  */
 async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ success: false } & SyncFailure)> {
+  if (item.action === 'DELETE' && deletionDateForUpload(item.payload.deleted_at) === undefined) {
+    return { success: false, nonRetryable: true, errorMessage: 'Validation failed: missing or invalid deletion date.' };
+  }
+
   try {
     let error: { message: string; code?: string } | null = null;
 
