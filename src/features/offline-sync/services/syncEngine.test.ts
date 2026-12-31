@@ -5209,6 +5209,7 @@ describe('syncEngine', () => {
         ['an unzoned time', { deleted_at: '2026-05-21T00:00:00' }],
         ['a number', { deleted_at: 0 }],
         ['an invalid Date', { deleted_at: new Date(NaN) }],
+        ['an invalid date shared by the audit fields', { deleted_at: new Date(NaN), updated_at: new Date(NaN) }],
       ] as const)('blocks a DELETE with %s as its marker even after reload', async (_, marker) => {
         // Arrange: An unrelated, ready write follows the malformed delete.
         const payload = { ...row, ...marker } as unknown as SyncOutbox['payload']

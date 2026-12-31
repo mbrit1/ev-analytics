@@ -9,7 +9,7 @@ import {
 import { supabase } from '../../../infra/supabase';
 import type { Table } from 'dexie';
 import type { InitialSyncResult, InitialSyncTable } from '../model/types';
-import { createCanonicalSerialization } from '../model/canonicalSerialization';
+import { createCanonicalSerialization, serializeRejectedDelete } from '../model/canonicalSerialization';
 import {
   getLiveSyncFailureKind,
   isLegacyTerminalProviderNameConflict,
@@ -376,7 +376,13 @@ interface OutboxAttemptSnapshot {
   payload: string;
 }
 
-function serializeAttemptPayload(payload: SyncOutbox['payload']): string {
+function isMalformedDelete(item: SyncOutbox): boolean {
+  return item.action === 'DELETE' && deletionDateForUpload(item.payload.deleted_at) === undefined;
+}
+
+function serializeAttemptPayload(item: SyncOutbox): string {
+  const { payload } = item;
+  if (isMalformedDelete(item)) return serializeRejectedDelete(payload);
   // An invalid deletion Date cannot be converted to ISO. Tag this attempt
   // separately from every ordinary row, including null and missing markers.
   if (payload.deleted_at instanceof Date && Number.isNaN(payload.deleted_at.getTime())) {
@@ -392,7 +398,7 @@ function createOutboxAttemptSnapshot(item: SyncOutbox): OutboxAttemptSnapshot | 
     tableName: item.table_name,
     action: item.action,
     timestamp: item.timestamp.toISOString(),
-    payload: serializeAttemptPayload(item.payload),
+    payload: serializeAttemptPayload(item),
   };
 }
 
@@ -401,7 +407,7 @@ function matchesOutboxAttemptSnapshot(item: SyncOutbox, snapshot: OutboxAttemptS
     && item.table_name === snapshot.tableName
     && item.action === snapshot.action
     && item.timestamp.toISOString() === snapshot.timestamp
-    && serializeAttemptPayload(item.payload) === snapshot.payload;
+    && serializeAttemptPayload(item) === snapshot.payload;
 }
 
 // Keep cancellation wired until IndexedDB settles, including while a write is pending.
@@ -926,7 +932,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
  * @returns Success state and optional error message for retry bookkeeping.
  */
 async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ success: false } & SyncFailure)> {
-  if (item.action === 'DELETE' && deletionDateForUpload(item.payload.deleted_at) === undefined) {
+  if (isMalformedDelete(item)) {
     return { success: false, nonRetryable: true, errorMessage: 'Validation failed: missing or invalid deletion date.' };
   }
 
