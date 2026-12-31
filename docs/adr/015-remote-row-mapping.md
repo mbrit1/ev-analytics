@@ -2,17 +2,29 @@
 
 ## Status
 
-Accepted on 2026-12-28. All four tables use shared column lists, decoders,
-batch validation and upload mappings. Recovery detects stale reviews using the
-original selected fields.
+Accepted on 2026-12-28 and amended on 2026-12-31. All four tables use shared
+column lists, decoders, batch validation and upload mappings. Recovery detects
+stale reviews using the original selected fields.
+
+The amendment is accepted. Its three changes are delivered separately, in order.
+
+1. Implemented in #489. Share field definitions with recovery comparisons, preserving behaviour.
+2. Pending in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
+3. Pending in #491. Reject remote timestamps that include a time without a timezone.
 
 ## Context
 
-Initial hydration and provider conflict recovery interpret the same remote
-columns differently. For example, hydration turns a null deletion marker into
-`undefined`, while recovery can retain `null`. That distinction matters on
-upload. An upsert that sends `deleted_at: null` can revive a row deleted on
-another device.
+Before the shared decoders, hydration converted a null deletion marker to
+`undefined` while provider conflict recovery could retain `null`. Both now
+decode it consistently. An existing queued payload can bypass decoding, and
+an upsert that sends `deleted_at: null` can revive a row deleted on another
+device. Conversely, omitting the marker on a delete can leave the row active
+even after a successful upsert.
+
+Recovery previously listed comparison fields separately. A new column could be
+uploaded and then silently ignored when recovery checks for conflicting
+changes. A timestamp without a timezone can also lead two devices to
+interpret the same remote value as different instants.
 
 ## Decision
 
@@ -21,7 +33,13 @@ and both mapping directions for providers, tariff versions, tariff selections
 and charging sessions. This includes mapping local `sessions` to remote
 `charging_sessions`. Use directional names such as `decodeChargingPlan` and
 `encodeChargingPlan`. Callers own queries, authentication, ownership policy,
-transactions, error handling and recovery comparisons.
+transactions, error handling and the decision about whether rows are compatible.
+
+Give each entity one typed field definition. Derive selected columns and
+recovery comparison fields from it. Require a type-checking error when a new
+field in the declared row types lacks a decision for decoding, uploading or
+comparison. Make exclusions explicit, including local-only `pricing_context`
+and generated `valid_period`. Keep each encoder and decoder explicit.
 
 Each decoder returns a domain row or a malformed result. Internal diagnostics
 identify the entity, field when applicable and failure category. Exclude field
@@ -35,7 +53,12 @@ categories.
   and leave it undefined for plan sessions. Decode only the exact affiliation
   wrapper defined in [ADR 014](014-affiliation-wire-format.md). Preserve other
   affiliation objects and the contents of nested pricing data.
-- Convert valid date strings and Date values to Dates. Reject invalid dates.
+- Decode valid strings and `Date` values to `Date` objects. Interpret a valid
+  `YYYY-MM-DD` as midnight UTC for every date field, including session
+  timestamps. Any string with a time must include `Z` or a numeric offset
+  (`±HH`, `±HHMM` or `±HH:MM`).
+  Apply this rule to both ISO and space-separated timestamps. Reject invalid
+  calendar dates and times, including times without a zone.
   Map missing and null `deleted_at` to `undefined`. Map missing and null
   `valid_to` to `null` for both tariff versions and selections.
 - For other optional top-level fields, convert null to `undefined` where the
@@ -68,7 +91,12 @@ and confirmation must block on any malformed row in a recovery batch or a
 change of authenticated owner. Transport failures are retryable. Recovery
 retains responsibility for matching the provider, checking the graph, proving
 outbox coverage, detecting stale reviews and recording the atomic rewrite.
-Even one malformed row alongside a valid provider match blocks confirmation.
+Even one malformed or foreign row alongside a valid provider match blocks
+confirmation. Recovery requires one active provider matching the normalized
+name, reads its tariff versions and checks only affected tariff selection and
+plan-mode session IDs. A missing remote selection or session requires an
+exact, durable outbox payload for that local row. Confirmation rebuilds
+queued payloads from the rebound local rows. Replay performs the uploads.
 
 ### Detecting a stale review
 
@@ -83,9 +111,19 @@ required by ADR 010.
 
 ### Uploading rows
 
-Keep the existing serialized payloads. Omit an undefined deletion marker,
-end date or session price snapshot. Send actual deletion dates and explicit
-null end dates. Wrap affiliation text per ADR 014. Send cleared tariff prices,
+For all four tables, preserve valid deletion dates. On `INSERT` and `UPDATE`,
+omit `deleted_at` from the serialized upload when it is missing, undefined or
+null, including in previously queued payloads. Keep the original queued
+payload for exact acknowledgement checks.
+
+Replay must check a `DELETE` before upload. If `deleted_at` is missing,
+undefined, null or invalid, retain the operation as a non-retryable
+validation failure. Never infer a timestamp, send the upsert or acknowledge
+the delete in this case. Apply the existing terminal failure ordering in
+ADR 005. Later writes cannot pass this failure until it is resolved.
+
+Omit an undefined end date or session price snapshot. Send explicit null end
+dates. Wrap affiliation text per ADR 014. Send cleared tariff prices,
 notes, affiliation and clearable session fields as null. Preserve the derived
 set of clearable session fields, including measurements, applied prices and
 optional links. Keep zero values and exclude local pricing context.
@@ -107,3 +145,11 @@ Exercise malformed batches through both callers. Verify table isolation,
 owner filtering and pending-write protection during hydration. Verify
 blocked versus retryable outcomes, stale reviews, preserved snapshots and
 atomic rollback during recovery.
+
+Verify that adding an unclassified field fails type checking. Exercise
+changes to compared fields and confirm that local-only and generated values
+stay excluded. Test the same remote dates under different device timezones,
+including date-only values, explicit offsets and missing zones. Through
+replay, verify that an ordinary write cannot clear a remote deletion marker
+and that a malformed delete stays queued without a remote call, a false
+acknowledgement or a later write passing it.

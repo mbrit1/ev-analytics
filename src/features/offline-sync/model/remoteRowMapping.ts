@@ -1,5 +1,5 @@
 /*
- * Pure: remote tables, selected columns, row decoding and upload payloads.
+ * Pure: remote fields for reads, uploads and recovery comparisons.
  * Callers handle queries, ownership policy and error reporting.
  * See ADR 015.
  */
@@ -22,96 +22,134 @@ export const REMOTE_TABLES = {
   sessions: 'charging_sessions',
 } as const satisfies Record<SyncOutbox['table_name'], string>;
 
-const PROVIDER_COLUMNS = [
-  'id',
-  'user_id',
-  'name',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const satisfies readonly (keyof Provider)[];
-const CHARGING_PLAN_COLUMNS = [
-  'id',
-  'user_id',
-  'provider_id',
-  'name',
-  'valid_from',
-  'valid_to',
-  'ac_price_per_kwh',
-  'dc_price_per_kwh',
-  'roaming_ac_price_per_kwh',
-  'roaming_dc_price_per_kwh',
-  'monthly_base_fee',
-  'session_fee',
-  'affiliation',
-  'notes',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const satisfies readonly (keyof ChargingPlan)[];
-const PROVIDER_PLAN_SELECTION_COLUMNS = [
-  'id',
-  'user_id',
-  'provider_id',
-  'tariff_plan_id',
-  'valid_from',
-  'valid_to',
-  'price_snapshot',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const satisfies readonly (keyof ProviderPlanSelection)[];
-const CHARGING_SESSION_COLUMNS = [
-  'id',
-  'user_id',
-  'session_timestamp',
-  'provider_id',
-  'provider_name_snapshot',
-  'charging_plan_name_snapshot',
-  'charging_type',
-  'kwh_billed',
-  'kwh_added',
-  'total_cost',
-  'session_mode',
-  'tariff_plan_id',
-  'ad_hoc_pricing',
-  'plan_selection_id',
-  'price_snapshot',
-  'odometer_km',
-  'start_soc_percentage',
-  'end_soc_percentage',
-  'notes',
-  'applied_price_per_kwh',
-  'applied_ac_price_per_kwh',
-  'applied_dc_price_per_kwh',
-  'applied_roaming_ac_price_per_kwh',
-  'applied_roaming_dc_price_per_kwh',
-  'applied_monthly_base_fee',
-  'applied_session_fee',
-  'created_at',
-  'updated_at',
-  'deleted_at',
-] as const satisfies readonly (keyof ChargingSession)[];
+// Distribute over the session union so a field unique to either mode is required too.
+type RowKeys<Row> = Row extends unknown ? keyof Row : never;
+type FieldPolicy = {
+  decode: 'selected';
+  upload: 'value' | 'clear' | 'affiliation';
+  compare: 'exact' | 'nullish';
+} | {
+  decode: 'local' | 'generated';
+  upload: 'exclude';
+  compare: 'exclude';
+};
+type Fields<Row> = Record<RowKeys<Row>, FieldPolicy>;
 
-const REMOTE_COLUMNS = {
-  providers: PROVIDER_COLUMNS,
-  charging_plans: CHARGING_PLAN_COLUMNS,
-  provider_plan_selections: PROVIDER_PLAN_SELECTION_COLUMNS,
-  sessions: CHARGING_SESSION_COLUMNS,
-} as const satisfies Record<SyncOutbox['table_name'], readonly string[]>;
+const stored = { decode: 'selected', upload: 'value', compare: 'exact' } as const;
+// Missing and null compare alike even when the upload must distinguish them.
+const optional = { ...stored, compare: 'nullish' } as const;
+const clearable = { ...optional, upload: 'clear' } as const;
+const auditFields = { created_at: stored, updated_at: stored, deleted_at: optional };
+
+// A field optional in either mode must clear stale server values on upsert.
+// Deletion markers and price snapshots allow omission. Pricing context stays local.
+type OptionalKeys<Row> = Row extends unknown
+  ? { [Key in keyof Row]-?: undefined extends Row[Key] ? Key : never }[keyof Row]
+  : never;
+type ClearableSessionKey = Exclude<
+  OptionalKeys<ChargingSession>,
+  'deleted_at' | 'price_snapshot' | 'pricing_context'
+>;
+type SessionFields = Fields<ChargingSession> & Record<ClearableSessionKey, typeof clearable>;
+
+const fieldDefinitions = {
+  providers: {
+    id: stored,
+    user_id: stored,
+    name: stored,
+    ...auditFields,
+  } satisfies Fields<Provider>,
+  charging_plans: {
+    id: stored,
+    user_id: stored,
+    provider_id: stored,
+    name: stored,
+    valid_from: stored,
+    valid_to: optional,
+    ac_price_per_kwh: clearable,
+    dc_price_per_kwh: clearable,
+    roaming_ac_price_per_kwh: clearable,
+    roaming_dc_price_per_kwh: clearable,
+    monthly_base_fee: stored,
+    session_fee: stored,
+    affiliation: { ...optional, upload: 'affiliation' },
+    notes: clearable,
+    ...auditFields,
+    valid_period: { decode: 'generated', upload: 'exclude', compare: 'exclude' },
+  } satisfies Fields<ChargingPlan & { valid_period: unknown }>,
+  provider_plan_selections: {
+    id: stored,
+    user_id: stored,
+    provider_id: stored,
+    tariff_plan_id: stored,
+    valid_from: stored,
+    valid_to: optional,
+    price_snapshot: stored,
+    ...auditFields,
+  } satisfies Fields<ProviderPlanSelection>,
+  sessions: {
+    id: stored,
+    user_id: stored,
+    session_timestamp: stored,
+    provider_id: stored,
+    provider_name_snapshot: stored,
+    charging_plan_name_snapshot: clearable,
+    charging_type: stored,
+    kwh_billed: stored,
+    kwh_added: clearable,
+    total_cost: stored,
+    session_mode: stored,
+    tariff_plan_id: stored,
+    ad_hoc_pricing: clearable,
+    plan_selection_id: clearable,
+    price_snapshot: optional,
+    odometer_km: clearable,
+    start_soc_percentage: clearable,
+    end_soc_percentage: clearable,
+    notes: clearable,
+    applied_price_per_kwh: clearable,
+    applied_ac_price_per_kwh: clearable,
+    applied_dc_price_per_kwh: clearable,
+    applied_roaming_ac_price_per_kwh: clearable,
+    applied_roaming_dc_price_per_kwh: clearable,
+    applied_monthly_base_fee: clearable,
+    applied_session_fee: stored,
+    ...auditFields,
+    pricing_context: { decode: 'local', upload: 'exclude', compare: 'exclude' },
+  } satisfies SessionFields,
+};
+
+function deriveFields<Key extends string>(definition: Record<Key, FieldPolicy>) {
+  const columns: Key[] = [];
+  const comparisons = [];
+  for (const key of Object.keys(definition) as Key[]) {
+    const { decode, compare } = definition[key];
+    if (decode === 'selected') columns.push(key);
+    if (compare !== 'exclude') comparisons.push({ key, compare });
+  }
+  return { columns, comparisons };
+}
+
+/** Recovery uses the comparison rules on decoded values, never on raw review evidence. */
+export const REMOTE_FIELDS = {
+  providers: deriveFields(fieldDefinitions.providers),
+  charging_plans: deriveFields(fieldDefinitions.charging_plans),
+  provider_plan_selections: deriveFields(fieldDefinitions.provider_plan_selections),
+  sessions: deriveFields(fieldDefinitions.sessions),
+};
 
 /** Columns requested when reading each table, keyed by local table name. */
 export const REMOTE_SELECTS: Record<SyncOutbox['table_name'], string> = {
-  providers: REMOTE_COLUMNS.providers.join(', '),
-  charging_plans: REMOTE_COLUMNS.charging_plans.join(', '),
-  provider_plan_selections: REMOTE_COLUMNS.provider_plan_selections.join(', '),
-  sessions: REMOTE_COLUMNS.sessions.join(', '),
+  providers: REMOTE_FIELDS.providers.columns.join(', '),
+  charging_plans: REMOTE_FIELDS.charging_plans.columns.join(', '),
+  provider_plan_selections: REMOTE_FIELDS.provider_plan_selections.columns.join(', '),
+  sessions: REMOTE_FIELDS.sessions.columns.join(', '),
 };
 
 /** Preserve original values and absent keys for the columns in the SELECT. */
 function selectRemoteFields(table: SyncOutbox['table_name'], row: object): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
-  for (const key of REMOTE_COLUMNS[table]) {
+  for (const key of REMOTE_FIELDS[table].columns) {
     if (Object.hasOwn(row, key)) fields[key] = (row as Record<string, unknown>)[key];
   }
   return fields;
@@ -147,8 +185,8 @@ function decodeDate(value: unknown): Date | null {
   return asDate(day + 'T' + time + zone);
 }
 
-type RemoteTable = keyof typeof REMOTE_COLUMNS;
-type RemoteField = (typeof REMOTE_COLUMNS)[RemoteTable][number];
+type RemoteTable = keyof typeof REMOTE_FIELDS;
+type RemoteField = (typeof REMOTE_FIELDS)[RemoteTable]['columns'][number];
 type Malformed = {
   status: 'malformed';
   entity: RemoteTable;
@@ -184,6 +222,12 @@ function decodeAuditDates(entity: RemoteTable, row: Record<string, unknown>) {
   };
 }
 
+// Decoders must populate optional keys even when their value is undefined.
+// A forbidden key (ad_hoc_pricing?: never on plan sessions) stays absent.
+type DecodedFields<Row> = Row extends unknown ? {
+  [Key in keyof Row & string as Row[Key] extends undefined ? never : Key]: Row[Key];
+} : never;
+
 /** Decode selected provider fields without carrying extra columns into Dexie. */
 export function decodeProvider(row: unknown): Decoded<Provider> {
   if (!isRecord(row)) return malformed('providers', 'invalid-row');
@@ -201,7 +245,7 @@ export function decodeProvider(row: unknown): Decoded<Provider> {
       user_id: row.user_id,
       name: row.name,
       ...audit.value,
-    },
+    } satisfies DecodedFields<Provider>,
   };
 }
 
@@ -283,7 +327,7 @@ function decodeChargingPlan(row: Record<string, unknown>): Decoded<ChargingPlan>
       roaming_dc_price_per_kwh: optional.roaming_dc_price_per_kwh ?? undefined,
       notes: optional.notes ?? undefined,
       affiliation: fromRemoteAffiliation(optional.affiliation ?? undefined),
-    },
+    } satisfies DecodedFields<ChargingPlan>,
   };
 }
 
@@ -312,7 +356,11 @@ function decodeProviderPlanSelection(row: Record<string, unknown>): Decoded<Prov
   }
   return {
     status: 'decoded',
-    value: { ...common.value, tariff_plan_id: row.tariff_plan_id, price_snapshot: row.price_snapshot },
+    value: {
+      ...common.value,
+      tariff_plan_id: row.tariff_plan_id,
+      price_snapshot: row.price_snapshot,
+    } satisfies DecodedFields<ProviderPlanSelection>,
   };
 }
 
@@ -422,7 +470,7 @@ function decodeSessionFields(row: Record<string, unknown>): Decoded<ChargingSess
         tariff_plan_id: row.tariff_plan_id,
         plan_selection_id: row.plan_selection_id,
         pricing_context: undefined,
-      },
+      } satisfies DecodedFields<ChargingSession>,
     };
   }
   if (row.session_mode !== 'ad_hoc') return malformed('sessions', 'invalid-row', 'session_mode');
@@ -440,61 +488,22 @@ function decodeSessionFields(row: Record<string, unknown>): Decoded<ChargingSess
       plan_selection_id: null,
       ad_hoc_pricing: row.ad_hoc_pricing,
       pricing_context: 'ad_hoc',
-    },
+    } satisfies DecodedFields<ChargingSession>,
   };
 }
 
-type RemoteProviderPayload = Pick<
-  Provider,
-  'id' | 'user_id' | 'name' | 'created_at' | 'updated_at' | 'deleted_at'
->;
-type RemoteProviderPlanSelectionPayload = Pick<
-  ProviderPlanSelection,
-  | 'id'
-  | 'user_id'
-  | 'provider_id'
-  | 'tariff_plan_id'
-  | 'valid_from'
-  | 'valid_to'
-  | 'price_snapshot'
-  | 'created_at'
-  | 'updated_at'
-  | 'deleted_at'
->;
-type OptionalKeys<T> = T extends unknown
-  ? { [Key in keyof T]-?: undefined extends T[Key] ? Key : never }[keyof T]
-  : never;
-// Derived, so a new optional session field cannot be left out of the upload.
-type ClearableChargingSessionField = Exclude<
-  OptionalKeys<ChargingSession>,
-  'deleted_at' | 'price_snapshot' | 'pricing_context'
->;
-type RemoteChargingSessionPayload = Omit<ChargingSession, 'pricing_context' | ClearableChargingSessionField>
-  & { [Field in ClearableChargingSessionField]: NonNullable<ChargingSession[Field]> | null };
-type ClearableChargingPlanField =
-  | 'ac_price_per_kwh'
-  | 'dc_price_per_kwh'
-  | 'roaming_ac_price_per_kwh'
-  | 'roaming_dc_price_per_kwh'
-  | 'notes';
-type RemoteChargingPlanPayload = Pick<
-  ChargingPlan,
-  | 'id'
-  | 'user_id'
-  | 'provider_id'
-  | 'name'
-  | 'valid_from'
-  | 'valid_to'
-  | 'monthly_base_fee'
-  | 'session_fee'
-  | 'created_at'
-  | 'updated_at'
-  | 'deleted_at'
-> & { [Field in ClearableChargingPlanField]: NonNullable<ChargingPlan[Field]> | null }
-  & { affiliation: object | null };
+// Require every writable key in the explicit encoders, including keys whose
+// undefined value JSON will omit. Clearable fields must supply a value or null.
+type FieldValue<Row, Key> = Row extends unknown ? Key extends keyof Row ? Row[Key] : never : never;
+type UploadPayload<Row, Definition extends Record<string, FieldPolicy>> = {
+  [Key in keyof Definition as Definition[Key]['upload'] extends 'exclude' ? never : Key]:
+    Definition[Key]['upload'] extends 'clear' ? NonNullable<FieldValue<Row, Key>> | null
+      : Definition[Key]['upload'] extends 'affiliation' ? object | null
+      : FieldValue<Row, Key>;
+};
 
 /** Upload payload of a provider. */
-export function encodeProvider(provider: Provider): RemoteProviderPayload {
+export function encodeProvider(provider: Provider): UploadPayload<Provider, typeof fieldDefinitions.providers> {
   return {
     id: provider.id,
     user_id: provider.user_id,
@@ -508,7 +517,7 @@ export function encodeProvider(provider: Provider): RemoteProviderPayload {
 /** Upload payload of a tariff selection. */
 export function encodeProviderPlanSelection(
   selection: ProviderPlanSelection
-): RemoteProviderPlanSelectionPayload {
+): UploadPayload<ProviderPlanSelection, typeof fieldDefinitions.provider_plan_selections> {
   return {
     id: selection.id,
     user_id: selection.user_id,
@@ -526,7 +535,7 @@ export function encodeProviderPlanSelection(
 // An upsert leaves omitted columns as they are, so every cleared field is sent as null.
 // deleted_at stays omitted: a null would revive a tariff deleted elsewhere.
 /** Upload payload of a tariff version. */
-export function encodeChargingPlan(plan: ChargingPlan): RemoteChargingPlanPayload {
+export function encodeChargingPlan(plan: ChargingPlan): UploadPayload<ChargingPlan, typeof fieldDefinitions.charging_plans> {
   return {
     id: plan.id,
     user_id: plan.user_id,
@@ -551,7 +560,7 @@ export function encodeChargingPlan(plan: ChargingPlan): RemoteChargingPlanPayloa
 // Like tariffs, cleared values are sent as null and deleted_at stays omitted.
 // price_snapshot is never null: the column requires an object.
 /** Upload payload of a charging session, stored remotely in `charging_sessions`. */
-export function encodeChargingSession(session: ChargingSession): RemoteChargingSessionPayload {
+export function encodeChargingSession(session: ChargingSession): UploadPayload<ChargingSession, typeof fieldDefinitions.sessions> {
   return {
     id: session.id,
     user_id: session.user_id,

@@ -157,9 +157,11 @@ protects the owner's latest local version, even while an upload is delayed,
 blocked or awaiting recovery. Other versions continue to refresh. See
 [ADR 005](../adr/005-outbox-sync-strategy.md#tariff-version-reconciliation).
 
-Download, upload and provider conflict recovery take remote table names and
-column lists from [one mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts),
-which also builds every upload payload. Download and recovery share the
+The [mapping module](../../src/features/offline-sync/model/remoteRowMapping.ts)
+derives selected columns, upload types and recovery comparison fields from
+one definition per table. Recovery decides whether decoded values are compatible.
+For example, a missing end date compares equal to `null`, while the encoder
+omits an undefined end date and sends an explicit `null`. Download and recovery share the
 provider, tariff version and session decoders. Only recovery reads tariff selections.
 A malformed response, invalid owner or duplicate ID fails the affected download
 before any rows in that batch are written. Recovery blocks at preparation or

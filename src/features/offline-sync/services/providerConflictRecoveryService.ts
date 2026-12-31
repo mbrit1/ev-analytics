@@ -27,6 +27,8 @@ import { isTypedTerminalProviderNameConflict } from '../model/syncFailure';
 import {
   areCompatibleRemoteSelections,
   areCompatibleRemoteSessions,
+  matchesRemoteChargingPlan,
+  matchesRemoteProvider,
   type ReviewedRows,
 } from './providerConflictRecoveryRemoteRows';
 import {
@@ -750,41 +752,6 @@ function hasCompatibleCanonicalLocalGraph(
   }
 
   return !graph.outbox.some((item) => referencesProvider(item, canonical.id));
-}
-
-function matchesRemoteChargingPlan(local: ChargingPlan, remote: ChargingPlan): boolean {
-  return createCanonicalSerialization(toCanonicalRemotePlanShape(local))
-    === createCanonicalSerialization(toCanonicalRemotePlanShape(remote));
-}
-
-function toCanonicalRemotePlanShape(plan: ChargingPlan): Record<string, unknown> {
-  return {
-    id: plan.id,
-    user_id: plan.user_id,
-    provider_id: plan.provider_id,
-    name: plan.name,
-    valid_from: plan.valid_from,
-    valid_to: plan.valid_to ?? null,
-    ac_price_per_kwh: plan.ac_price_per_kwh ?? null,
-    dc_price_per_kwh: plan.dc_price_per_kwh ?? null,
-    roaming_ac_price_per_kwh: plan.roaming_ac_price_per_kwh ?? null,
-    roaming_dc_price_per_kwh: plan.roaming_dc_price_per_kwh ?? null,
-    monthly_base_fee: plan.monthly_base_fee,
-    session_fee: plan.session_fee,
-    affiliation: plan.affiliation ?? null,
-    notes: plan.notes ?? null,
-    created_at: plan.created_at,
-    updated_at: plan.updated_at,
-    deleted_at: plan.deleted_at ?? null,
-  };
-}
-
-function matchesRemoteProvider(local: Provider, remote: Provider, userId: string): boolean {
-  return local.user_id === userId
-    && local.name === remote.name
-    && local.created_at.getTime() === remote.created_at.getTime()
-    && local.updated_at.getTime() === remote.updated_at.getTime()
-    && local.deleted_at?.getTime() === remote.deleted_at?.getTime();
 }
 
 function inspectLocalGraph(

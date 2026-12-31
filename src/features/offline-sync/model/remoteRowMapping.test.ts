@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { ChargingSession } from '../../../infra/db';
 import {
   decodeChargingSessions, encodeChargingSession,
@@ -90,6 +90,21 @@ describe('tariff mapping', () => {
     [{ valid_to: null, deleted_at: null }, { valid_to: null }, null, undefined],
     [{ valid_to: timestamp, deleted_at: timestamp }, { valid_to: timestamp, deleted_at: timestamp }, date, date],
   ] as const;
+
+  it('omits absent end dates on upload even though recovery treats them as null', () => {
+    // Arrange
+    const local = { id: 'row', user_id: 'owner', provider_id: 'provider', valid_from: date,
+      created_at: date, updated_at: date };
+
+    // Act
+    const version = encodeChargingPlan({ ...local, name: 'Drive', monthly_base_fee: 0, session_fee: 0 });
+    const chosen = encodeProviderPlanSelection({ ...local, tariff_plan_id: 'plan', price_snapshot: selection.price_snapshot });
+
+    // Assert
+    for (const upload of [version, chosen]) {
+      expect(JSON.parse(JSON.stringify(upload))).not.toHaveProperty('valid_to');
+    }
+  });
 
   it.each([
     [wrapper, 'Club'],
@@ -222,6 +237,24 @@ const localReceipt = { ...receipt, session_timestamp: date, created_at: date, up
 
 /** Both pricing modes preserve the recorded prices, links and zero readings. */
 describe('charging session mapping', () => {
+  it('only allows deletion and snapshot keys to disappear from a serialized upload', () => {
+    // Arrange
+    const session = { ...localReceipt, ...plan, price_snapshot: undefined, kwh_added: undefined };
+
+    // Act
+    const payload = encodeChargingSession(session);
+    type Omissible = {
+      [Key in keyof typeof payload]: undefined extends typeof payload[Key] ? Key : never
+    }[keyof typeof payload];
+
+    // Assert
+    expectTypeOf<Omissible>().toEqualTypeOf<'deleted_at' | 'price_snapshot'>();
+    const sent = JSON.parse(JSON.stringify(payload));
+    expect(sent).not.toHaveProperty('deleted_at');
+    expect(sent).not.toHaveProperty('price_snapshot');
+    expect(sent.kwh_added).toBeNull();
+  });
+
   it.each([
     {
       mode: 'plan',
