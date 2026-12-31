@@ -25,6 +25,7 @@ import { TariffVersionEditor, type TariffPricesChange } from './TariffVersionEdi
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
+import { SignOutStoppedNote } from './SignOutStoppedNote';
 import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 import { quoteTariffName, TariffChangeRefusedError } from '../model/tariffChangeRefusal';
 
@@ -281,7 +282,7 @@ export function TariffList({
   const {
     logicalTariffs,
     isLoading,
-    changeTariff: saveChange,
+    changeTariff: changeWithoutHold,
   } = useChargingPlans();
   const { providers } = useProviders();
   const { user } = useAuth();
@@ -350,23 +351,24 @@ export function TariffList({
   const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending || editorDialog.isPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
-  // Identifies the form on screen, or is null without one.
-  const formKey = tariffFormState.mode === 'edit'
-    ? JSON.stringify([tariffFormState.logicalTariffKey, tariffFormState.target])
-    : tariffFormState.mode === 'create'
-      ? 'create'
-      : resolvedSurface.kind === 'promotion' ? `promotion:${resolvedSurface.key}` : null;
-  const formKeyRef = useRef<string | null>(null);
+  // The form that the driver opened last and has not left. Every opening creates a new object, so
+  // a form that was closed and opened again is not mistaken for the one that started a save.
+  const openedForm = isShellOwnedFormVisible ? tariffFormState : surface.kind === 'promotion' ? surface : null;
+  const openedFormRef = useRef<typeof openedForm>(null);
   useLayoutEffect(() => {
-    formKeyRef.current = formKey;
+    openedFormRef.current = openedForm;
     return () => {
-      formKeyRef.current = null;
+      openedFormRef.current = null;
     };
-  }, [formKey]);
+  }, [openedForm]);
   // The note about a stopped sign-out must not outlive the form whose save stopped it.
-  const [stoppedSignOutForm, setStoppedSignOutForm] = useState<string | null>(null);
-  if (stoppedSignOutForm !== null && stoppedSignOutForm !== formKey) setStoppedSignOutForm(null);
+  const [stoppedSignOutForm, setStoppedSignOutForm] = useState<typeof openedForm>(null);
+  if (stoppedSignOutForm !== null && stoppedSignOutForm !== openedForm) setStoppedSignOutForm(null);
   const stoppedSignOut = stoppedSignOutForm !== null;
+  // Live data can remove the tariff, and its form with it, while the driver is still there.
+  const isOpenedFormGone = tariffFormState.mode === 'edit'
+    ? openedPrices == null
+    : !isShellOwnedFormVisible && surface.kind === 'promotion' && resolvedSurface.kind === 'none';
 
   // Dispose of excluded surfaces before rendering the recovery handover.
   if (recoveryExclusion && !isTariffModalPending) {
@@ -431,23 +433,23 @@ export function TariffList({
     openedVersions: readonly TariffVersionSnapshot[],
   ): OpenedTariff => ({ userId: user?.id ?? '', providerId, name, openedVersions });
 
-  /** Runs one save while sign-out waits for it. A failure that the form shows stops sign-out. */
-  const save = async (run: (stopSignOut: () => boolean) => Promise<void>) => {
+  /** Runs one save while sign-out waits for it. A failure stops sign-out, unless the driver left the form. */
+  const whileSignOutWaits = async (run: (stopSignOut: () => boolean) => Promise<void>) => {
     const hold = holdSignOut?.();
     const stopSignOut = () => hold?.stopSignOut() ?? false;
-    const savedForm = formKeyRef.current;
+    const savedForm = openedFormRef.current;
     setStoppedSignOutForm(null);
     try {
       await run(stopSignOut);
     } catch (error) {
-      // Without its form, nothing would show the failure or why sign-out stopped.
-      if (savedForm !== null && formKeyRef.current === savedForm && stopSignOut()) setStoppedSignOutForm(savedForm);
+      // After leaving the form, the driver would not learn of the failure or why sign-out stopped.
+      if (savedForm !== null && openedFormRef.current === savedForm && stopSignOut()) setStoppedSignOutForm(savedForm);
       throw error;
     } finally {
       hold?.release();
     }
   };
-  const changeTariff = (change: TariffChange) => save(() => saveChange(change));
+  const changeTariff = (change: TariffChange) => whileSignOutWaits(() => changeWithoutHold(change));
 
   const closeRetirementDialog = () => {
     if (isRetirementPending) return;
@@ -544,7 +546,7 @@ export function TariffList({
     return () => window.clearTimeout(restoreTask);
   }, [isLoading, isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
 
-  const handleCreateSubmit = (submission: TariffFormSubmit) => save(async (stopSignOut) => {
+  const handleCreateSubmit = (submission: TariffFormSubmit) => whileSignOutWaits(async (stopSignOut) => {
     const authenticatedUserId = user?.id;
     if (!authenticatedUserId) {
       throw new Error('You must be signed in to save a tariff.');
@@ -560,7 +562,7 @@ export function TariffList({
         created_at: now,
         updated_at: now,
       };
-      await saveChange({ kind: 'add', plan: candidate, newProvider });
+      await changeWithoutHold({ kind: 'add', plan: candidate, newProvider });
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
@@ -670,6 +672,16 @@ export function TariffList({
             onCreateTariff();
           }}
         />
+      )}
+
+      {stoppedSignOut && isOpenedFormGone && (
+        <Slab className="space-y-2 p-6">
+          {/* For an editor, the view below explains what happened to its prices. */}
+          {!isShellOwnedFormVisible && (
+            <h2 className="text-xl font-semibold text-primary">{UNAVAILABLE_COPY.default.title}</h2>
+          )}
+          <SignOutStoppedNote />
+        </Slab>
       )}
 
       {isCreateOpen && (

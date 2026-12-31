@@ -467,12 +467,16 @@ An unsaved tariff now wins over sign-out:
   update that opens the confirmation. After any other failure it closes as well,
   and the form keeps its input and shows the error. Both say that sign-out was
   stopped. It never resumes by itself.
-- If the driver has left the form, nothing on screen could keep the input or
-  explain the stop, so sign-out continues with its checks.
+- If live data removes the tariff meanwhile, its form disappears as in rule 9.
+  The view that replaces it then says that sign-out was stopped.
+- If the driver left the form before the save failed, the input was given up and
+  sign-out continues with its checks. The switch confirmation still opens and
+  stops sign-out while the driver is on Tariffs, but not from another tab.
 
-Tariffs reports only that a save runs, that it needs the driver, and that it
-ended. The shell decides what this means for sign-out. This remains a narrow
-handshake, not a modal manager. Saving a charging session is not covered.
+The shell owns the sign-out attempt and its dialog. Tariffs holds sign-out for
+the length of a save and decides whether the driver must act first, because only
+it knows which form is open. This remains a narrow handshake, not a modal
+manager. Saving a charging session is not covered.
 
 Holding the confirmation back until the sign-out dialog closes was rejected,
 because it does not help when sign-out goes through. Letting sign-out win would

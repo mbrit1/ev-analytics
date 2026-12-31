@@ -1,7 +1,7 @@
-import { useEffect, useRef, type FormEventHandler, type ReactNode } from 'react';
+import type { FormEventHandler, ReactNode } from 'react';
 import { Save, X } from 'lucide-react';
 import { Slab } from '../../../shared/ui';
-import { SIGN_OUT_STOPPED_NOTE } from './signOutStoppedNote';
+import { SignOutStoppedNote } from './SignOutStoppedNote';
 
 /** Shared visual and interaction shell for tariff mutation forms. */
 export interface TariffFormShellProps {
@@ -37,14 +37,6 @@ export function TariffFormShell({
   footer,
   children,
 }: TariffFormShellProps): React.ReactElement {
-  const noteRef = useRef<HTMLParagraphElement>(null);
-
-  // The driver is usually at the save button, far below the messages. Without
-  // scrolling, the sign-out dialog would seem to close for no reason.
-  useEffect(() => {
-    if (stoppedSignOut) noteRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [stoppedSignOut]);
-
   return (
     // The padding follows the text size only while the narrow screen has room for it.
     <Slab padding="none" className="p-[min(2rem,8.5vw)]">
@@ -62,9 +54,7 @@ export function TariffFormShell({
         {submitError && (
           <p role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>
         )}
-        {stoppedSignOut && (
-          <p ref={noteRef} role="alert" className="text-sm font-medium text-primary">{SIGN_OUT_STOPPED_NOTE}</p>
-        )}
+        {stoppedSignOut && <SignOutStoppedNote />}
         {children}
         <div className="pt-6 flex flex-col sm:flex-row gap-4">
           <button

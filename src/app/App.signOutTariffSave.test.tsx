@@ -139,6 +139,7 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
  */
 describe('App sign-out during a tariff save', () => {
   const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -175,6 +176,8 @@ describe('App sign-out during a tariff save', () => {
     vi.unstubAllGlobals();
     if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
     else Reflect.deleteProperty(navigator, 'locks');
+    if (originalScrollIntoView) Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoView);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
   it('waits for a new tariff and then finds it among the unsynced changes', async () => {
@@ -455,7 +458,6 @@ describe('App sign-out during a tariff save', () => {
     // Arrange
     const user = userEvent.setup();
     const scrolledTo: (string | null)[] = [];
-    const scrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
       value(this: Element) { scrolledTo.push(this.textContent); },
@@ -471,7 +473,62 @@ describe('App sign-out during a tariff save', () => {
 
     // Assert
     expect(scrolledTo).toEqual([NOTE]);
-    if (scrollIntoView) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollIntoView);
-    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  it.each([
+    { save: 'Save current prices', open: openPriceEdit, removed: 'before the save ends' },
+    { save: 'Save current prices', open: openPriceEdit, removed: 'right before the save fails' },
+    { save: 'Save promotion', open: openPromotion, removed: 'before the save ends' },
+    { save: 'Save promotion', open: openPromotion, removed: 'right before the save fails' },
+  ])('says why sign-out stopped when a sync removes the tariff $removed: $save', async ({ save, open, removed }) => {
+    // Arrange
+    const user = userEvent.setup();
+    await open(user);
+    fireEvent.change(screen.getByLabelText('AC Price'), { target: { value: '0,25' } });
+    holdSaves();
+    await startSave(user, save);
+    await selectSignOut(user);
+
+    // Act: The form disappears either before the save fails, or only afterwards.
+    if (removed === 'before the save ends') {
+      await act(async () => { await db.charging_plans.delete('plan-Go'); });
+      await waitFor(() => expect(screen.queryByRole('button', { name: save, hidden: true })).not.toBeInTheDocument());
+      await finishSave();
+    } else {
+      await act(async () => {
+        void db.charging_plans.delete('plan-Go');
+        slowSave.finish();
+      });
+    }
+
+    // Assert
+    await waitFor(() => expect(screen.queryByRole('button', { name: save, hidden: true })).not.toBeInTheDocument());
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByText('Tariff is no longer available')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expectUsablePage();
+    await settle();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('continues sign-out when a canceled form was opened again before its save failed', async () => {
+    // Arrange: The new form has nothing to do with the save that fails.
+    const user = userEvent.setup();
+    await openNewTariff(user);
+    holdSaves();
+    await startSave(user, 'Save Tariff');
+    await user.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    await user.click(await screen.findByRole('button', { name: 'Add tariff' }));
+
+    // Act
+    await selectSignOut(user);
+    await settle();
+    expect(auth.signOut).not.toHaveBeenCalled();
+    await finishSave();
+
+    // Assert
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 });

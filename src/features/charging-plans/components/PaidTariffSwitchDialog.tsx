@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { ModalDialog, Slab } from '../../../shared/ui';
-import { SIGN_OUT_STOPPED_NOTE } from './signOutStoppedNote';
+import { SIGN_OUT_STOPPED_NOTE } from './signOutStoppedText';
 import { addUtcDays, formatLongDisplayDate } from '../model/logicalTariffs';
 
 interface PaidTariffSwitchDialogProps {
