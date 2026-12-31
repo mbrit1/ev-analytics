@@ -13,7 +13,8 @@ and Spec passes in fresh contexts. Keep small mechanical changes focused.
 
 The coordinator supplies the same base, candidate revision, worktree and
 diff scope to both reviewers, including relevant uncommitted and new files.
-Give each reviewer the common instructions below and its own section.
+Give each reviewer the path to this file and name the section it applies in
+addition to the common instructions below.
 Keep their findings independent until both report. Reviewers assess the
 change without editing it, publishing or starting another review.
 
@@ -23,9 +24,17 @@ change without editing it, publishing or starting another review.
   and supporting rule or requirement. Compare with the base to distinguish
   introduced defects from pre-existing risks. Flag adjacent work separately
   without extending implementation scope.
-- A blocker is an unmet requirement, or a defect this change introduced with
-  a reproducible trigger and a real consequence. Report everything else as an
-  optional follow-up.
+- First decide **blocker** or **follow-up**. A blocker is an unmet requirement,
+  or a defect introduced since the pull request base, with a reproducible
+  trigger and a real consequence. Report everything else as an optional
+  follow-up. Rarity, a workaround or a small fix affects severity only.
+- Then rate the **severity** of each finding by its worst outcome:
+  - **High**: lost or exposed data, wrong costs, or an action the current
+    session did not request.
+  - **Medium**: a workflow fails or misleads, but data and session survive.
+  - **Low**: anything else.
+- Only the maintainer can accept a blocker. Record the reason in the pull
+  request.
 - If a trigger depends on a file layout or caller absent from the candidate,
   treat it as a follow-up unless the agreed contract explicitly requires that
   future case. State the assumption instead of expanding the implementation
@@ -61,14 +70,15 @@ Before fixing a parser or validator, list the kinds of input it receives. Test
 each kind, not only the reported example. If a fix to the same code produces a
 second blocker, question the design before patching it again.
 
-Report the two verdicts separately, with blockers, follow-ups and evidence
-gaps. After a behavioral fix, give independent reviewers the previous
-reviewed revision, the new diff, the original requirement and affected
+Report the two verdicts separately, with blockers, follow-ups, their severity
+and evidence gaps. After a behavioral fix, give independent reviewers the
+previous reviewed revision, the new diff, the original requirement and affected
 callers. Recheck the failure class with a different example and check for
 regressions. A focused follow-up suffices when the original scope still holds.
 
 Repeat for subsequent behavioral fixes. The review ends once the blockers are
-fixed and checked, even if optional follow-ups remain. Before handoff, compare the reviewed
-revision and working tree with the delivery candidate. Report the reviewed
-commit and any remaining differences or unresolved findings. If independent
-review is unavailable, state that gap explicitly.
+fixed and checked or accepted by the maintainer, even if optional follow-ups
+remain. Before handoff, compare the reviewed revision and working tree with the
+delivery candidate. Report the reviewed commit and any remaining differences or
+unresolved findings. If independent review is unavailable, state that gap
+explicitly.
