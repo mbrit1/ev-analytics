@@ -309,10 +309,12 @@ describe('TariffList with stored tariffs', () => {
     const refusal = `“Lidl Plus” has a monthly base fee up to ${formatLongDisplayDate(lastDay)}. `
       + 'Start the new tariff after that day, or add it without a monthly base fee.';
 
-    const addPaidVersion = async (id: string, firstDay: Date, endsBefore: Date | null): Promise<void> => {
+    const addPaidVersion = async (
+      id: string, firstDay: Date, endsBefore: Date | null, name = 'Lidl Plus',
+    ): Promise<void> => {
       const createdAt = addUtcDays(today, -100);
       await db.charging_plans.add({
-        id, user_id: 'user-1', provider_id: 'p1', name: 'Lidl Plus', valid_from: firstDay, valid_to: endsBefore,
+        id, user_id: 'user-1', provider_id: 'p1', name, valid_from: firstDay, valid_to: endsBefore,
         ac_price_per_kwh: 29, monthly_base_fee: 499, session_fee: 0, created_at: createdAt, updated_at: createdAt,
       });
     };
@@ -373,6 +375,24 @@ describe('TariffList with stored tariffs', () => {
       // Assert: The advice is the same, without naming a fee to remove.
       expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
       expect(await db.sync_outbox.count()).toBe(0);
+    });
+
+    it.each([
+      ['a tariff retired earlier', addUtcDays(today, -50), addUtcDays(today, -8)],
+      ['a current tariff', addUtcDays(lastDay, 1), null],
+    ])('names the latest retired tariff when %s overlaps too', async (_name, otherStart, otherEnd) => {
+      // Arrange: The other tariff is stored ahead of the retired one.
+      await addPaidVersion('a-other', otherStart, otherEnd, 'Lidl Max');
+      await addPaidVersion('plus', otherEnd ?? addUtcDays(today, -50), addUtcDays(lastDay, 1));
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act: Save a paid tariff that reaches into both.
+      await addPaidTariff(user);
+
+      // Assert: The refusal is about the retired tariff that ended last.
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+      expect(screen.queryByRole('dialog', { name: 'Switch tariff?' })).not.toBeInTheDocument();
     });
 
     it('still offers a switch from a tariff whose last day is today', async () => {

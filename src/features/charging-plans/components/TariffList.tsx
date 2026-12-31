@@ -514,9 +514,13 @@ export function TariffList({
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
       if (!(error instanceof PaidTariffOverlapError)) throw error;
-      // A retired tariff is read-only, so no switch from it is offered.
-      const retired = logicalTariffsByKey.get(getLogicalTariffKey(error.conflicts[0]));
-      if (retired?.lifecycle.kind === 'retired' && retired.lifecycle.finalActiveDate) {
+      // A retired tariff is read-only, so no switch from it is offered. Of several
+      // overlapping ones, the latest last day is the one a new start date must pass.
+      const [retired] = error.conflicts
+        .map((conflict) => logicalTariffsByKey.get(getLogicalTariffKey(conflict)))
+        .filter((tariff) => tariff?.lifecycle.kind === 'retired')
+        .sort((left, right) => (right?.lifecycle.finalActiveDate ?? '').localeCompare(left?.lifecycle.finalActiveDate ?? ''));
+      if (retired?.lifecycle.finalActiveDate) {
         throw new TariffChangeRefusedError(
           'paid-overlap',
           `${quoteTariffName(retired.name, 'Another tariff')} has a monthly base fee up to `
