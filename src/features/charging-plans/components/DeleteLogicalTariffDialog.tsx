@@ -49,16 +49,14 @@ export function DeleteLogicalTariffDialog({
       <Slab className="w-full space-y-5 p-6">
         <div className="space-y-2">
           <h2 id="delete-logical-tariff-heading" className="text-2xl font-bold text-primary">
-            Delete tariff
+            Delete tariff?
           </h2>
           <p className="text-sm text-secondary">{logicalTariffLabel}</p>
         </div>
-        <p id="delete-logical-tariff-description" className="text-sm text-primary">
-          This removes the complete logical tariff, including all scheduled changes and promotions.
-        </p>
-        <p className="text-sm text-primary">
-          Historical charging sessions will keep their saved prices and tariff snapshots.
-        </p>
+        <div id="delete-logical-tariff-description" className="space-y-5 text-sm text-primary">
+          <p>This deletes the tariff and all its prices. You can't undo this.</p>{' '}
+          <p>Recorded charging sessions keep their prices.</p>
+        </div>
         {errorMessage && (
           <p role="alert" className="text-sm font-medium text-red-500">
             {errorMessage}
@@ -72,7 +70,7 @@ export function DeleteLogicalTariffDialog({
             disabled={isDeleting}
             className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-secondary/10 px-4 py-3 font-bold text-primary transition-colors hover:bg-secondary/20"
           >
-            Cancel
+            Keep tariff
           </button>
           <button
             type="button"
@@ -80,7 +78,7 @@ export function DeleteLogicalTariffDialog({
             onClick={handleConfirm}
             className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-red-600 px-4 py-3 font-bold text-white transition-opacity hover:bg-red-700 disabled:opacity-50"
           >
-            Delete complete tariff
+            Delete tariff
           </button>
         </div>
       </Slab>

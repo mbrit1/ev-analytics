@@ -95,7 +95,7 @@ export const TemporaryPromotionForm: React.FC<TemporaryPromotionFormProps> = ({
     versions,
     selectedStart,
     startFieldName: 'promo_start',
-    sameStartErrorMessage: 'Choose a promo start after the current tariff starts',
+    sameStartErrorMessage: 'Choose a promo start after the prices it replaces begin',
     setValue,
     setError,
     clearErrors,
@@ -124,7 +124,7 @@ export const TemporaryPromotionForm: React.FC<TemporaryPromotionFormProps> = ({
   return (
     <TariffFormShell
       title="Temporary Promotion"
-      description="This creates a temporary price and restores the previous price on the day after the promotion ends."
+      description="The promotion prices apply for these days. The earlier prices apply again from the day after."
       onCancel={onCancel}
       onSubmit={handleSubmit(handleFormSubmit)}
       isSubmitting={isSubmitting}

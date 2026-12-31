@@ -58,9 +58,9 @@ export function planUpcomingRemoval(
 
 /** Explains why the earlier prices cannot continue, and what the user can do instead. */
 export function describeFeeConflict(conflict: ChargingPlan): string {
-  return `The earlier prices have a monthly fee and would continue, but ${quoteTariffName(conflict.name, 'another tariff')} `
-    + `already has a monthly fee from ${formatLongDisplayDate(conflict.valid_from)}. `
-    + 'Only one tariff per provider can have a monthly fee at a time. Edit these upcoming prices, or change that tariff first.';
+  return `The earlier prices have a monthly base fee and would continue, but ${quoteTariffName(conflict.name, 'another tariff')} `
+    + `already has a monthly base fee from ${formatLongDisplayDate(conflict.valid_from)}. `
+    + 'Only one tariff per provider can have a monthly base fee at a time. Edit these upcoming prices, or change that tariff first.';
 }
 
 /** States in one or two sentences what the tariff looks like once the prices are removed. */

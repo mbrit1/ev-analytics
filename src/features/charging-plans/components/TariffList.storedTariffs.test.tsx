@@ -194,7 +194,7 @@ describe('TariffList with stored tariffs', () => {
       pickDay(/promo start/i, today);
       pickDay(/promo end/i, today);
     }],
-    ['deleting', 'Delete complete tariff', (user: UserEvent) => openTariffAction(user, /delete/i)],
+    ['deleting', 'Delete tariff', (user: UserEvent) => openTariffAction(user, /delete/i)],
   ])('refuses %s when the tariff changed after it was opened', async (_name, confirmLabel, open) => {
     // Arrange: Open the form or confirmation from the list.
     const user = userEvent.setup();
@@ -361,7 +361,7 @@ describe('TariffList with stored tariffs', () => {
 
       // Act: Delete it from the editor.
       await user.click(await screen.findByRole('button', { name: 'Delete tariff' }));
-      await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete tariff' }));
 
       // Assert: No card is left to focus.
       await waitFor(() => expect(screen.getByRole('button', { name: 'Add tariff' })).toHaveFocus());

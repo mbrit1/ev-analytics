@@ -57,8 +57,8 @@ export class PaidTariffOverlapError extends TariffChangeRefusedError {
 
     super(
       'paid-overlap',
-      `${quoteTariffName(conflict.name, 'Another tariff')} already has a monthly fee from ${formatLongDisplayDate(conflict.valid_from)}. `
-      + 'Only one tariff per provider can have a monthly fee at a time. Change the dates or remove one of the fees.',
+      `${quoteTariffName(conflict.name, 'Another tariff')} already has a monthly base fee from ${formatLongDisplayDate(conflict.valid_from)}. `
+      + 'Only one tariff per provider can have a monthly base fee at a time. Change the dates or remove one of the fees.',
     );
     this.name = 'PaidTariffOverlapError';
     this.candidate = candidate;
