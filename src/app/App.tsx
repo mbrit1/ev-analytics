@@ -342,6 +342,7 @@ function App() {
                   onRestorationComplete={() => controller.restored(tariffRestoreRequest)}
                   recoveryExclusion={recoveryExclusion}
                   onModalStateChange={setTariffModalState}
+                  holdSignOut={logout.holdSignOut}
                 />
               ) : (
                 <div className="space-y-6">

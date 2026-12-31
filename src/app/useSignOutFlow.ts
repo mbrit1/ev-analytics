@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { SignOutCheck, useAuth } from '../features/auth'
+import type { SignOutHold } from '../features/charging-plans'
 import { retryActiveSyncRuntime, type ProviderConflictRecoveryOpenInput } from '../features/offline-sync'
 
 /** One shared presentation for both responsive header controls. */
@@ -20,6 +21,7 @@ export function useSignOutFlow(
   ownerSignal?: AbortSignal,
 ) {
   const active = useRef<Attempt | null>(null)
+  const runningSaves = useRef(new Set<Promise<void>>())
   const [dialog, setDialog] = useState<{ view: SignOutView; trigger: HTMLButtonElement } | null>(null)
   // The sign-in screen reports every failure. The signed-in page only reports
   // those the dialog could not show.
@@ -40,6 +42,24 @@ export function useSignOutFlow(
     setDialog(null)
   }
 
+  /** Makes sign-out wait for a save that starts now. A save that needs the driver can stop it. */
+  function holdSignOut(): SignOutHold {
+    let settle = () => {}
+    const save = new Promise<void>((resolve) => { settle = resolve })
+    runningSaves.current.add(save)
+    return {
+      stopSignOut: () => {
+        if (!active.current || active.current.executing) return false
+        dismiss()
+        return true
+      },
+      release: () => {
+        runningSaves.current.delete(save)
+        settle()
+      },
+    }
+  }
+
   async function begin(trigger: HTMLButtonElement) {
     if (active.current) return
     const attempt: Attempt = { controller: new AbortController(), trigger, executing: false }
@@ -48,6 +68,9 @@ export function useSignOutFlow(
     trigger.focus({ preventScroll: true })
     setFailure(null)
     setDialog({ trigger, view: { kind: 'checking' } })
+    // A running save is not in the queue yet, so the checks could not see it.
+    while (runningSaves.current.size > 0) await Promise.all(runningSaves.current)
+    if (active.current !== attempt) return
     try {
       const result = await signOut({
         signal: attempt.controller.signal,
@@ -119,5 +142,5 @@ export function useSignOutFlow(
     setDialog({ trigger, view })
   }
 
-  return { begin, dialog, dismiss, recover, failed: failure !== null, failedUnshown: failure === 'unshown' }
+  return { begin, dialog, dismiss, recover, holdSignOut, failed: failure !== null, failedUnshown: failure === 'unshown' }
 }

@@ -119,6 +119,10 @@ The application must:
 - Avoid exposing raw database errors, credentials or another identity's data.
 - Require a new explicit sign-out attempt after synchronization or recovery.
 
+A tariff save that is still running is not in the queue yet. Sign-out waits for
+it before the first check, and stops if the save needs the driver. See
+[sign-out during a tariff save](./011-tariffs-navigation-and-overlays.md#sign-out-during-a-tariff-save-2026-12-31).
+
 There is no option to discard pending changes during sign-out. Successful
 synchronization must never automatically initiate sign-out.
 

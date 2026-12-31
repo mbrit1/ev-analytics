@@ -25,6 +25,8 @@ export interface TemporaryPromotionFormProps {
   versions: ChargingPlan[];
   onSubmit: (data: TemporaryPromotionSubmit) => Promise<void>;
   onCancel: () => void;
+  /** Whether the failed save also stopped a sign-out that was waiting for it. */
+  stoppedSignOut?: boolean;
 }
 
 /**
@@ -67,6 +69,7 @@ export const TemporaryPromotionForm: React.FC<TemporaryPromotionFormProps> = ({
   versions,
   onSubmit,
   onCancel,
+  stoppedSignOut,
 }) => {
   const {
     register,
@@ -131,6 +134,7 @@ export const TemporaryPromotionForm: React.FC<TemporaryPromotionFormProps> = ({
       submitLabel="Save promotion"
       submitDisabled={submitDisabled}
       submitError={errors.root?.submit?.message}
+      stoppedSignOut={stoppedSignOut}
     >
         <section className="space-y-6" aria-labelledby="promotion-section">
           <h3 id="promotion-section" className="text-[13px] font-semibold text-secondary uppercase tracking-wider">Promotion Window</h3>

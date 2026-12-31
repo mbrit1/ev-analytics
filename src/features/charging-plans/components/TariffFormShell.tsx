@@ -1,6 +1,7 @@
-import type { FormEventHandler, ReactNode } from 'react';
+import { useEffect, useRef, type FormEventHandler, type ReactNode } from 'react';
 import { Save, X } from 'lucide-react';
 import { Slab } from '../../../shared/ui';
+import { SIGN_OUT_STOPPED_NOTE } from './signOutStoppedNote';
 
 /** Shared visual and interaction shell for tariff mutation forms. */
 export interface TariffFormShellProps {
@@ -12,6 +13,8 @@ export interface TariffFormShellProps {
   submitLabel: string;
   submitDisabled?: boolean;
   submitError?: string;
+  /** Whether the failed save also stopped a sign-out that was waiting for it. */
+  stoppedSignOut?: boolean;
   /** Links to other forms of the same tariff, placed between the title and the form. */
   navigation?: ReactNode;
   /** An exceptional action, kept apart from the form and its buttons. */
@@ -29,10 +32,19 @@ export function TariffFormShell({
   submitLabel,
   submitDisabled = false,
   submitError,
+  stoppedSignOut = false,
   navigation,
   footer,
   children,
 }: TariffFormShellProps): React.ReactElement {
+  const noteRef = useRef<HTMLParagraphElement>(null);
+
+  // The driver is usually at the save button, far below the messages. Without
+  // scrolling, the sign-out dialog would seem to close for no reason.
+  useEffect(() => {
+    if (stoppedSignOut) noteRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [stoppedSignOut]);
+
   return (
     // The padding follows the text size only while the narrow screen has room for it.
     <Slab padding="none" className="p-[min(2rem,8.5vw)]">
@@ -49,6 +61,9 @@ export function TariffFormShell({
       <form onSubmit={onSubmit} className="space-y-8" noValidate>
         {submitError && (
           <p role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>
+        )}
+        {stoppedSignOut && (
+          <p ref={noteRef} role="alert" className="text-sm font-medium text-primary">{SIGN_OUT_STOPPED_NOTE}</p>
         )}
         {children}
         <div className="pt-6 flex flex-col sm:flex-row gap-4">

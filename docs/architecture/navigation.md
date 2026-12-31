@@ -62,7 +62,9 @@ tariff, opening the retired section if it moved there; after a deletion there it
 Add tariff. After a deletion from the list it focuses the next tariff, else the previous
 one, else Add tariff, without scrolling. Only one Tariffs modal owns inert background, scroll lock, Escape, and focus at a
 time. Provider-conflict recovery is an app-shell exclusion handshake and cannot
-overlap a Tariffs modal.
+overlap a Tariffs modal. The sign-out dialog closes before a running tariff save
+opens the switch confirmation. See
+[sign-out isolation](authentication.md#sign-out-isolation).
 
 ### Shared presentation
 

@@ -68,6 +68,8 @@ export interface TariffVersionEditorProps {
   isDialogBlocked: boolean;
   /** Reports whether a dialog is open and whether it is saving, when it must not be closed. */
   onDialogOpenChange: (isOpen: boolean, isPending: boolean) => void;
+  /** Whether the failed save also stopped a sign-out that was waiting for it. */
+  stoppedSignOut?: boolean;
 }
 
 const priceFormSchema = z.object({
@@ -134,6 +136,7 @@ function PriceForm({
   onCancel,
   isDialogBlocked,
   onDialogOpenChange,
+  stoppedSignOut,
   focusHeading,
 }: PriceFormProps): React.ReactElement {
   // Keep the prices as opened: live queries refresh them, and a UTC day change can end them.
@@ -272,6 +275,7 @@ function PriceForm({
         isSubmitting={isSubmitting}
         submitLabel={kind === 'current' ? 'Save current prices' : 'Save upcoming prices'}
         submitError={errors.root?.submit?.message}
+        stoppedSignOut={stoppedSignOut}
         navigation={(
           <TariffPricesNavigation
             editable={editable}
