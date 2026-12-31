@@ -32,9 +32,13 @@ versus an explicit clear, and historical versus current prices. See
 Judge a failure by what the driver can do next and what state survives.
 Trace a retry through partial success, cancellation and ownership changes.
 Check whether the operation can safely resume without losing offline edits,
-duplicating writes or using a stale review. Follow errors through the service
-and its consumers. Internal diagnostics should explain the failure without
-exposing private values. Consult the [outbox](docs/adr/005-outbox-sync-strategy.md),
+duplicating writes or using a stale review. After any wait, confirm that the
+session that asked is still current. The same account can sign out and in within
+one React update, so a matching user ID is not proof. See the
+[session change tests](src/app/App.sessionOwnerChange.test.tsx).
+
+Follow errors through the service and its consumers. Internal diagnostics
+should explain the failure without exposing private values. Consult the [outbox](docs/adr/005-outbox-sync-strategy.md),
 [conflict recovery](docs/adr/010-provider-conflict-reconciliation.md) and
 [sign-out](docs/adr/013-local-data-ownership-and-safe-sign-out.md) decisions.
 
