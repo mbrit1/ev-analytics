@@ -296,7 +296,10 @@ describe('App sync runtime during sign-out', () => {
         await activateSignOut(user);
         await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1));
         await act(() => vi.advanceTimersByTimeAsync(10_000));
-        await failedDialog();
+        const dialog = await failedDialog();
+        expect(dialog).toHaveAccessibleDescription('You’re still signed in. Check your connection and try again.');
+        expect(within(dialog).getByRole('button', { name: 'Keep working' })).toHaveFocus();
+        expect(within(dialog).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
         if (dialogState === 'dismissed') await user.keyboard('{Escape}');
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
@@ -310,6 +313,12 @@ describe('App sync runtime during sign-out', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(screen.getByRole('alert')).toHaveTextContent('Sign-out didn’t finish.');
         expect(await db.providers.count()).toBe(1);
+
+        // Act: The data is still on this device after signing in again.
+        act(() => auth.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', MOCK_AUTH_SESSION));
+
+        // Assert
+        expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out failed. Please try again.');
       } finally {
         vi.useRealTimers();
       }

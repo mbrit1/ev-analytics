@@ -29,6 +29,8 @@ export function useSignOutFlow(
     active.current?.controller.abort()
     active.current = null
     setDialog(null)
+    // The next sign-in has not seen a failure that this owner's dialog reported.
+    setFailure(current => current && 'unshown')
   }, [userId])
 
   function dismiss() {
@@ -84,10 +86,10 @@ export function useSignOutFlow(
     setDialog(null)
   }
 
-  async function recover(action: 'check' | 'retry' | 'provider' | 'again') {
+  async function recover(action: 'check' | 'retry' | 'provider' | 'restart') {
     const attempt = active.current
     // A failed sign-out starts over, including every check.
-    if (action === 'again') {
+    if (action === 'restart') {
       if (!attempt || dialog?.view.kind !== 'failed') return
       active.current = null
       return begin(attempt.trigger)

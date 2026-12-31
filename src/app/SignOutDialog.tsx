@@ -8,7 +8,7 @@ interface SignOutDialogProps {
   view: SignOutView
   trigger: HTMLButtonElement
   dismiss: () => void
-  recover: (action: 'check' | 'retry' | 'provider' | 'again') => void
+  recover: (action: 'check' | 'retry' | 'provider' | 'restart') => void
 }
 
 function subscribeOnline(listener: () => void) {
@@ -60,7 +60,7 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
     || view.kind === 'failed'
 
   const secondary = view.kind === 'failed'
-    ? { action: 'again', label: 'Try again' } as const
+    ? { action: 'restart', label: 'Try again' } as const
     : guidance === 'provider' && online
     ? { action: 'provider', label: 'Review provider conflict' } as const
     : guidance === 'retry' && online
