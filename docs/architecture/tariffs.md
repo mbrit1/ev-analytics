@@ -29,7 +29,8 @@ overlaps exactly one earlier paid tariff, an explicit forward switch closes the
 incumbent at the candidate start, queues the incumbent `UPDATE`, then queues
 the candidate `INSERT` in the same local transaction. Ambiguous overlaps need
 manual date repair; the application does not infer a restoration of a prior
-paid tariff.
+paid tariff. No switch is offered from a retired tariff, which is read-only: the
+add form refuses the dates and names its last day.
 
 A tariff groups non-deleted plan versions by provider ID and normalized
 tariff name. Its lifecycle is derived from the half-open UTC timeline rather
