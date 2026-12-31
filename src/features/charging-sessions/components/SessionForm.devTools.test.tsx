@@ -197,6 +197,7 @@ describe('SessionForm inspector', () => {
     // Act
     renderForm();
     await act(async () => { await vi.dynamicImportSettled(); });
+    expect(screen.queryAllByRole('button', { name: 'Show dev panel' })).toHaveLength(inspector ? 1 : 0);
     await user.selectOptions(screen.getByLabelText(/^Provider/), 'p1');
     await user.type(screen.getByLabelText(/^kWh Billed/), '10');
     await user.click(screen.getByRole('button', { name: 'Save Session' }));
