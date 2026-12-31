@@ -5147,6 +5147,7 @@ describe('syncEngine', () => {
         ['UPDATE', stamp, at],
         ['DELETE', stamp, at],
         ['DELETE', '2024-02-29', '2024-02-29'],
+        ['DELETE', '2026-05-21 00:00:00+15:59', '2026-05-21 00:00:00+15:59'],
         ['DELETE', '2026-05-21T02:00:00.123456+02:00', '2026-05-21T02:00:00.123456+02:00'],
       ] as const)('retries the full %s with its original deletion date (%#)', async (action, deleted_at, sentDate) => {
         // Arrange
@@ -5202,6 +5203,9 @@ describe('syncEngine', () => {
         ['null', { deleted_at: null }],
         ['invalid text', { deleted_at: 'private value' }],
         ['a rolled-over day', { deleted_at: '2026-02-29T00:00:00Z' }],
+        ['year zero', { deleted_at: '0000-01-01' }],
+        ['a Date in year zero', { deleted_at: new Date('0000-01-01T12:00:00Z') }],
+        ['an out-of-range offset', { deleted_at: '2026-05-21T00:00:00-16:00' }],
         ['an unzoned time', { deleted_at: '2026-05-21T00:00:00' }],
         ['a number', { deleted_at: 0 }],
         ['an invalid Date', { deleted_at: new Date(NaN) }],

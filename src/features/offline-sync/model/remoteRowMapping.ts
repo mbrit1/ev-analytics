@@ -507,11 +507,13 @@ type UploadPayload<Row, Definition extends Record<string, FieldPolicy>> = {
  * Check serialized queue dates too, keeping the original precision and offset.
  */
 export function deletionDateForUpload<T>(value: T): T | undefined {
-  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : undefined;
-  if (typeof value !== 'string') return undefined;
-  const [, , time, offset] = remoteDatePattern.exec(value) ?? [];
-  if (time && !offset) return undefined;
-  return decodeDate(value) ? value : undefined;
+  const serialized = value instanceof Date ? value.toJSON() : value;
+  if (typeof serialized !== 'string') return undefined;
+  const [, day, time, offset] = remoteDatePattern.exec(serialized) ?? [];
+  if (!day || (time && !offset)) return undefined;
+  // PostgreSQL has no year zero and limits numeric offsets to 15:59.
+  if (day.startsWith('0000') || (offset && Number(offset.slice(1, 3)) > 15)) return undefined;
+  return decodeDate(serialized) ? value : undefined;
 }
 
 /** Upload payload of a provider. */

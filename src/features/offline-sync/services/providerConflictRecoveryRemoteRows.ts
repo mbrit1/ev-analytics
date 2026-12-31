@@ -25,7 +25,8 @@ function comparisonValue<Key extends string>(
 export function matchesRemoteProvider(local: Provider, remote: Provider, userId: string): boolean {
   return local.user_id === userId && REMOTE_FIELDS.providers.comparisons.every((field) => {
     const { key } = field;
-    // Compare instants directly so an invalid local audit date never matches.
+    // Keep the original short-circuit and getTime semantics for malformed
+    // local audit dates. Serializing an invalid Date would throw instead.
     if (key === 'deleted_at') return local[key]?.getTime() === remote[key]?.getTime();
     if (key === 'created_at' || key === 'updated_at') return local[key].getTime() === remote[key].getTime();
     const left = comparisonValue(local, field);

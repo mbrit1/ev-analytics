@@ -9,10 +9,7 @@ export function createCanonicalSerialization(value: unknown): string {
 function canonicalize(value: unknown): unknown {
   if (value === undefined) return ['undefined'];
   if (value === null) return ['null'];
-  if (value instanceof Date) {
-    // Replay must still identify a malformed delete without confusing it with null.
-    return Number.isNaN(value.getTime()) ? ['invalid-date'] : ['date', value.toISOString()];
-  }
+  if (value instanceof Date) return ['date', value.toISOString()];
 
   switch (typeof value) {
     case 'boolean':
