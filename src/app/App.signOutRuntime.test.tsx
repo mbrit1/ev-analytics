@@ -27,6 +27,7 @@ describe('App sync runtime during sign-out', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await db.sync_outbox.clear();
+    await db.providers.clear();
     auth.getSession.mockResolvedValue({ data: { session: MOCK_AUTH_SESSION }, error: null });
     auth.onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
     Object.defineProperty(navigator, 'locks', {
@@ -155,6 +156,165 @@ describe('App sync runtime during sign-out', () => {
     // Assert
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  async function seedLocalRecord() {
+    const timestamp = new Date('2026-12-01T12:00:00Z');
+    await db.providers.put({
+      id: 'kept', name: 'Synthetic', user_id: MOCK_AUTH_SESSION.user.id,
+      created_at: timestamp, updated_at: timestamp,
+    });
+  }
+
+  /** Renders the real auth flow and activates one of the two header controls. */
+  async function activateSignOut(user: ReturnType<typeof userEvent.setup>) {
+    render(<AuthProvider><App /></AuthProvider>);
+    const trigger = (await screen.findAllByRole('button', { name: 'Sign Out' }))[1];
+    await user.click(trigger);
+    return trigger;
+  }
+
+  const failedDialog = () => screen.findByRole('dialog', { name: 'Sign-out failed' });
+  const serverError = { error: { message: 'private server detail' } };
+  const endSession = () => auth.onAuthStateChange.mock.calls[0][0]('SIGNED_OUT', null);
+
+  it.each([
+    { failure: 'an error result', fail: () => auth.signOut.mockResolvedValueOnce(serverError) },
+    { failure: 'a rejection', fail: () => auth.signOut.mockRejectedValueOnce(new Error('private network detail')) },
+  ])('keeps the dialog open with a retry after $failure', async ({ fail }) => {
+    // Arrange
+    const user = userEvent.setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fail();
+
+    // Act
+    await activateSignOut(user);
+    const dialog = await failedDialog();
+
+    // Assert
+    expect(dialog).toHaveAccessibleDescription('You’re still signed in. Check your connection and try again.');
+    expect(within(dialog).getByRole('button', { name: 'Keep working' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/private/)).not.toBeInTheDocument();
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+  });
+
+  it.each(['Keep working', 'Escape'])('closes a failed sign-out with %s without a page alert', async (how) => {
+    // Arrange
+    const user = userEvent.setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    auth.signOut.mockResolvedValueOnce(serverError);
+    const trigger = await activateSignOut(user);
+    await failedDialog();
+
+    // Act
+    if (how === 'Escape') await user.keyboard('{Escape}');
+    else await user.click(screen.getByRole('button', { name: how }));
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(auth.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks pending changes again before retrying a failed sign-out', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    auth.signOut.mockResolvedValueOnce(serverError);
+    await activateSignOut(user);
+    await failedDialog();
+    const timestamp = new Date('2026-12-01T12:00:00Z');
+    await db.sync_outbox.add(createSyncOutboxEntry('providers', 'INSERT', {
+      id: 'queued', name: 'Synthetic', user_id: MOCK_AUTH_SESSION.user.id,
+      created_at: timestamp, updated_at: timestamp,
+    }, timestamp));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // Assert
+    await screen.findByRole('dialog', { name: 'You have unsynced changes' });
+    expect(auth.signOut).toHaveBeenCalledTimes(1);
+    expect(await db.sync_outbox.count()).toBe(1);
+  });
+
+  it('reports a repeated failure again and stays dismissible', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    auth.signOut.mockResolvedValue(serverError);
+    await activateSignOut(user);
+    await failedDialog();
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(2));
+    await failedDialog();
+    await user.keyboard('{Escape}');
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('clears local data once when the retry succeeds', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await seedLocalRecord();
+    const cleanup = vi.spyOn(db.provider_reconciliations, 'clear');
+    auth.signOut.mockResolvedValueOnce(serverError).mockImplementationOnce(async () => {
+      endSession();
+      return { error: null };
+    });
+    await activateSignOut(user);
+    await failedDialog();
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // Assert
+    await screen.findByRole('button', { name: 'Sign In' });
+    await waitFor(async () => expect(await db.providers.count()).toBe(0));
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['open', 'dismissed'])(
+    'shows the sign-in notice and keeps local data when a timed-out sign-out ends the session with the dialog %s',
+    async (dialogState) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        await seedLocalRecord();
+        let succeedLate!: (result: { error: null }) => void;
+        auth.signOut.mockImplementationOnce(() => new Promise((resolve) => { succeedLate = resolve; }));
+        await activateSignOut(user);
+        await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1));
+        await act(() => vi.advanceTimersByTimeAsync(10_000));
+        await failedDialog();
+        if (dialogState === 'dismissed') await user.keyboard('{Escape}');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+        // Act
+        await act(async () => {
+          endSession();
+          succeedLate({ error: null });
+        });
+
+        // Assert
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Sign-out didn’t finish.');
+        expect(await db.providers.count()).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   async function openFromControlAndClickBackdrop(user: ReturnType<typeof userEvent.setup>) {
     render(<AuthProvider><App /></AuthProvider>);

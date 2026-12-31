@@ -8,7 +8,7 @@ interface SignOutDialogProps {
   view: SignOutView
   trigger: HTMLButtonElement
   dismiss: () => void
-  recover: (action: 'check' | 'retry' | 'provider') => void
+  recover: (action: 'check' | 'retry' | 'provider' | 'again') => void
 }
 
 function subscribeOnline(listener: () => void) {
@@ -26,6 +26,7 @@ function describe(view: SignOutView, online: boolean) {
     case 'executing': return ['Signing out…', 'Please wait while sign-out finishes.']
     case 'empty': return ['No changes waiting to sync', 'You’re still signed in. Choose Sign Out again when you’re ready.']
     case 'requested': return ['Sync requested', 'You’re still signed in. Check again to see if any changes are waiting.']
+    case 'failed': return ['Sign-out failed', 'You’re still signed in. Check your connection and try again.']
     case 'uncertain': return [
       'Unable to check your changes',
       'We stopped sign-out because we couldn’t verify your changes. '
@@ -55,9 +56,12 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
   const [title, detail] = describe(view, online)
   const guidance = view.kind === 'pending' ? view.guidance.kind : undefined
-  const canCheck = view.kind === 'uncertain' || view.kind === 'requested' || view.kind === 'pending'
+  const hasSecondary = view.kind === 'uncertain' || view.kind === 'requested' || view.kind === 'pending'
+    || view.kind === 'failed'
 
-  const secondary = guidance === 'provider' && online
+  const secondary = view.kind === 'failed'
+    ? { action: 'again', label: 'Try again' } as const
+    : guidance === 'provider' && online
     ? { action: 'provider', label: 'Review provider conflict' } as const
     : guidance === 'retry' && online
       ? { action: 'retry', label: 'Retry sync' } as const
@@ -100,7 +104,12 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
         aria-atomic="true"
         className="min-h-[min(4rem,20dvh)] overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <h2 id="sign-out-title" className="text-xl font-bold leading-tight">{title}</h2>
+        <h2
+          id="sign-out-title"
+          className={'text-xl font-bold leading-tight' + (view.kind === 'failed' ? ' text-(--feedback-error-foreground)' : '')}
+        >
+          {title}
+        </h2>
         <p id="sign-out-detail" className="mt-2 leading-normal text-slab-secondary">{detail}</p>
       </div>
       {view.kind !== 'executing' && (
@@ -108,7 +117,7 @@ export function SignOutDialog({ view, trigger, dismiss, recover }: SignOutDialog
           <button type="button" ref={keep} className={actionClass + ' grow bg-accent text-white text-[1.1875rem]'} onClick={dismiss}>
             Keep working
           </button>
-          {canCheck && (
+          {hasSecondary && (
             <button type="button" className={actionClass + ' grow bg-secondary/10'} onClick={() => recover(secondary.action)}>
               {secondary.label}
             </button>

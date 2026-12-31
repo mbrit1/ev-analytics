@@ -129,7 +129,7 @@ function App() {
     }
   }
 
-  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open)
+  const logout = useSignOutFlow(userId, signOut, providerConflictRecovery.open, ownerSignal)
 
   const handleOpenCreateSession = () => {
     shouldRestoreCreateFocusRef.current = false
@@ -296,7 +296,7 @@ function App() {
                 ? 'mx-auto w-full min-w-0'
                 : 'mx-auto max-w-2xl'}
             >
-              {logout.failed && (
+              {logout.failedUnshown && (
                 <div role="alert" className="mb-4 p-3 text-sm text-red-500 bg-red-500/10 rounded-lg">
                   Sign-out failed. Please try again.
                 </div>
