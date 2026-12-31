@@ -59,11 +59,12 @@ name lets the user select the existing [provider](../../src/features/charging-pl
 
 Services soft-delete a row by setting `deleted_at`, saving the changed row
 locally and queuing the full payload. Active queries filter out deleted rows.
-Replay sends the original deletion date on any action. An older insert or
-update with a missing, undefined or null marker omits that column so it cannot
-undo a deletion made on another device. This applies to providers, tariff
-versions, selections and both session modes, including payloads rebuilt by
-provider recovery. Only the upload changes. Acknowledgement still compares
+Replay sends a valid original deletion date on any action. An older insert or
+update with a missing, undefined, null or invalid marker omits that column so
+it cannot undo a deletion made on another device. The rest of the edit still
+uploads, and its entry is removed once accepted. This applies to providers,
+tariff versions, selections and both session modes, including payloads rebuilt
+by provider recovery. Only the upload changes. Acknowledgement still compares
 the complete original queue entry, including the presence of `deleted_at`.
 
 ## Reads, hydration and reconciliation
@@ -302,8 +303,9 @@ Before sending an eligible delete, replay checks for a valid `deleted_at`.
 It accepts a valid `Date` or a serialized calendar date or timestamp with an
 explicit time zone. A missing, null or invalid date stops replay before any
 upsert for that entry. The original delete stays queued with a validation
-error and no retry time. Later writes remain blocked across retries and
-reloads until the failure is resolved. See [ADR 015](../adr/015-remote-row-mapping.md#uploading-rows).
+error and no retry time. The log names only the table and the reason. Later
+writes remain blocked across retries and reloads until the failure is
+resolved. See [ADR 015](../adr/015-remote-row-mapping.md#uploading-rows).
 
 Database constraint failures are non-retryable. Sync distinguishes a same-name
 version conflict ("Tariff validity overlaps with an existing active version for

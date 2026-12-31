@@ -933,6 +933,7 @@ export async function processOutbox(options: ProcessOutboxOptions): Promise<void
  */
 async function syncItem(item: SyncOutbox): Promise<{ success: true } | ({ success: false } & SyncFailure)> {
   if (isMalformedDelete(item)) {
+    console.error(`Non-retryable sync validation error for table ${item.table_name}: missing or invalid deletion date.`);
     return { success: false, nonRetryable: true, errorMessage: 'Validation failed: missing or invalid deletion date.' };
   }
 

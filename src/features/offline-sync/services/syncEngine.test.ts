@@ -5229,6 +5229,9 @@ describe('syncEngine', () => {
         expect(supabase.from).not.toHaveBeenCalled()
         expect(await db.sync_outbox.toArray()).toStrictEqual([blocked, later])
         expect(await describeUploadRecovery(await db.sync_outbox.toArray())).toEqual({ blocked: true })
+        expect(consoleErrorSpy.mock.calls).toEqual([
+          [`Non-retryable sync validation error for table ${tableName}: missing or invalid deletion date.`],
+        ])
 
         // Act and Assert: Neither an explicit retry nor reopening the queue can pass the failure.
         await processOutbox()
