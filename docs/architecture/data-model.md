@@ -52,11 +52,16 @@ Charging sessions use a mode-discriminated identity contract. Plan sessions requ
 
 ## Adding or changing a field
 
-Sync and recovery request columns by name from
-[one shared list](../../src/features/offline-sync/model/remoteRowMapping.ts)
-per table. A field missing from that list or from the recovery comparison can be
-dropped without a type error. For a charging session, check each row. Other
-records have their own lists and mappings in the same files.
+Each table has a [typed field definition](../../src/features/offline-sync/model/remoteRowMapping.ts).
+Classify every new row field for decoding, upload and recovery comparison,
+including optional fields and fields specific to one session mode. Type checking
+requires these decisions and checks the explicit decoders and encoders. It
+cannot detect a column added only to the server schema.
+
+The definitions supply both the selected columns and the fields recovery
+compares. Exclude local `pricing_context` and generated `valid_period` from both
+sets and from uploads. Verify missing values and explicit nulls separately in
+the [round trips](../../src/features/offline-sync/model/remoteRowMapping.test.ts).
 
 | Concern | Where |
 | --- | --- |

@@ -6,12 +6,11 @@ Accepted on 2026-12-28 and amended on 2026-12-31. All four tables use shared
 column lists, decoders, batch validation and upload mappings. Recovery detects
 stale reviews using the original selected fields.
 
-The amendment is accepted. Three changes remain to be implemented and
-reviewed separately, in this order.
+The amendment is accepted. Its three changes are delivered separately, in order.
 
-1. Share field definitions with recovery comparisons, preserving behaviour.
-2. Omit null deletion markers on ordinary writes and block malformed deletes.
-3. Reject remote timestamps that include a time without a timezone.
+1. Implemented in #489. Share field definitions with recovery comparisons, preserving behaviour.
+2. Pending in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
+3. Pending in #491. Reject remote timestamps that include a time without a timezone.
 
 ## Context
 
@@ -22,7 +21,7 @@ an upsert that sends `deleted_at: null` can revive a row deleted on another
 device. Conversely, omitting the marker on a delete can leave the row active
 even after a successful upsert.
 
-Recovery still lists comparison fields separately. A new column could be
+Recovery previously listed comparison fields separately. A new column could be
 uploaded and then silently ignored when recovery checks for conflicting
 changes. A timestamp without a timezone can also lead two devices to
 interpret the same remote value as different instants.
