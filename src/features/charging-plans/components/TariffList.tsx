@@ -16,7 +16,7 @@ import {
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
-import type { OpenedTariff } from '../model/tariffChanges';
+import type { OpenedTariff, TariffChange } from '../model/tariffChanges';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
 import { TariffForm, type TariffFormSubmit } from './TariffForm';
@@ -25,6 +25,7 @@ import { TariffVersionEditor, type TariffPricesChange } from './TariffVersionEdi
 import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
+import { SignOutStoppedNote } from './SignOutStoppedNote';
 import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
 import { quoteTariffName, TariffChangeRefusedError } from '../model/tariffChangeRefusal';
 
@@ -43,6 +44,17 @@ export type TariffRestoreRequest = {
   focusAction?: 'add-tariff';
 };
 
+/** Keeps sign-out waiting while one tariff save runs. */
+export interface SignOutHold {
+  /**
+   * Drops a waiting sign-out and closes its dialog, because the driver must act on the save first.
+   * Returns whether there was one.
+   */
+  stopSignOut: () => boolean;
+  /** Lets sign-out go on, because the save has ended. */
+  release: () => void;
+}
+
 type TariffSurface =
   | { kind: 'none' }
   | { kind: 'promotion'; key: string; openedVersions: readonly TariffVersionSnapshot[] }
@@ -54,6 +66,7 @@ interface PendingPaidTariffSwitch {
   incumbent: ChargingPlan;
   openedVersions: readonly TariffVersionSnapshot[];
   providerName: string;
+  stoppedSignOut: boolean;
 }
 
 interface RetiredTariffCloneDraft {
@@ -93,6 +106,8 @@ interface TariffListProps {
   onRestorationComplete: () => void;
   recoveryExclusion?: boolean;
   onModalStateChange?: (state: { isOpen: boolean; isPending: boolean }) => void;
+  /** Called when a save starts. Until it ends, its change is not in the queue that sign-out checks. */
+  holdSignOut?: () => SignOutHold;
 }
 
 interface CurrentPricingRowsProps {
@@ -262,11 +277,12 @@ export function TariffList({
   onRestorationComplete,
   recoveryExclusion = false,
   onModalStateChange,
+  holdSignOut,
 }: TariffListProps) {
   const {
     logicalTariffs,
     isLoading,
-    changeTariff,
+    changeTariff: changeWithoutHold,
   } = useChargingPlans();
   const { providers } = useProviders();
   const { user } = useAuth();
@@ -335,6 +351,25 @@ export function TariffList({
   const isTariffModalPending = isRetirementPending || isDeletePending || paidTariffSwitchPending || editorDialog.isPending;
   const isTariffActionOverlayOpen = tariffActionOverlayKeys.size > 0;
 
+  // The form that the driver opened last and has not left. Every opening creates a new object, so
+  // a form that was closed and opened again is not mistaken for the one that started a save.
+  const openedForm = isShellOwnedFormVisible ? tariffFormState : surface.kind === 'promotion' ? surface : null;
+  const openedFormRef = useRef<typeof openedForm>(null);
+  useLayoutEffect(() => {
+    openedFormRef.current = openedForm;
+    return () => {
+      openedFormRef.current = null;
+    };
+  }, [openedForm]);
+  // The note about a stopped sign-out must not outlive the form whose save stopped it.
+  const [stoppedSignOutForm, setStoppedSignOutForm] = useState<typeof openedForm>(null);
+  if (stoppedSignOutForm !== null && stoppedSignOutForm !== openedForm) setStoppedSignOutForm(null);
+  const stoppedSignOut = stoppedSignOutForm !== null;
+  // Live data can remove the tariff, and its form with it, while the driver is still there.
+  const isOpenedFormGone = tariffFormState.mode === 'edit'
+    ? openedPrices == null
+    : !isShellOwnedFormVisible && surface.kind === 'promotion' && resolvedSurface.kind === 'none';
+
   // Dispose of excluded surfaces before rendering the recovery handover.
   if (recoveryExclusion && !isTariffModalPending) {
     if (surface.kind !== 'none') {
@@ -397,6 +432,24 @@ export function TariffList({
     { providerId, name }: Pick<LogicalTariff, 'providerId' | 'name'>,
     openedVersions: readonly TariffVersionSnapshot[],
   ): OpenedTariff => ({ userId: user?.id ?? '', providerId, name, openedVersions });
+
+  /** Runs one save while sign-out waits for it. A failure stops sign-out, unless the driver left the form. */
+  const whileSignOutWaits = async (run: (stopSignOut: () => boolean) => Promise<void>) => {
+    const hold = holdSignOut?.();
+    const stopSignOut = () => hold?.stopSignOut() ?? false;
+    const savedForm = openedFormRef.current;
+    setStoppedSignOutForm(null);
+    try {
+      await run(stopSignOut);
+    } catch (error) {
+      // After leaving the form, the driver would not learn of the failure or why sign-out stopped.
+      if (savedForm !== null && openedFormRef.current === savedForm && stopSignOut()) setStoppedSignOutForm(savedForm);
+      throw error;
+    } finally {
+      hold?.release();
+    }
+  };
+  const changeTariff = (change: TariffChange) => whileSignOutWaits(() => changeWithoutHold(change));
 
   const closeRetirementDialog = () => {
     if (isRetirementPending) return;
@@ -493,7 +546,7 @@ export function TariffList({
     return () => window.clearTimeout(restoreTask);
   }, [isLoading, isRetiredTariffsOpen, logicalTariffs, logicalTariffsByKey, onRestorationComplete, restorationRequest]);
 
-  const handleCreateSubmit = async (submission: TariffFormSubmit) => {
+  const handleCreateSubmit = (submission: TariffFormSubmit) => whileSignOutWaits(async (stopSignOut) => {
     const authenticatedUserId = user?.id;
     if (!authenticatedUserId) {
       throw new Error('You must be signed in to save a tariff.');
@@ -509,7 +562,7 @@ export function TariffList({
         created_at: now,
         updated_at: now,
       };
-      await changeTariff({ kind: 'add', plan: candidate, newProvider });
+      await changeWithoutHold({ kind: 'add', plan: candidate, newProvider });
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
@@ -535,15 +588,20 @@ export function TariffList({
         && incumbent.monthly_base_fee > 0
         && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
       if (!canSwitch) throw error;
+      // If the driver left Tariffs, the confirmation cannot open and nothing would explain a stop.
+      const stoppedSignOut = tariffListFallbackRef.current !== null && stopSignOut();
       setPaidTariffSwitchError(null);
-      setPendingPaidTariffSwitch({
+      // In the same update as the stop, so that the two dialogs are never open together.
+      setPendingPaidTariffSwitch((replaced) => ({
         candidate,
         incumbent,
         openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
-      });
+        // A save from a canceled form can have opened a confirmation that already explains the stop.
+        stoppedSignOut: stoppedSignOut || replaced?.stoppedSignOut === true,
+      }));
     }
-  };
+  });
 
   const confirmPaidTariffSwitch = async () => {
     if (!pendingPaidTariffSwitch) return;
@@ -618,6 +676,16 @@ export function TariffList({
         />
       )}
 
+      {stoppedSignOut && isOpenedFormGone && (
+        <Slab className="space-y-2 p-6">
+          {/* For an editor, the view below explains what happened to its prices. */}
+          {!isShellOwnedFormVisible && (
+            <h2 className="text-xl font-semibold text-primary">{UNAVAILABLE_COPY.default.title}</h2>
+          )}
+          <SignOutStoppedNote />
+        </Slab>
+      )}
+
       {isCreateOpen && (
         <div ref={createTariffFormRef}>
           <TariffForm
@@ -632,6 +700,7 @@ export function TariffList({
               }
             }}
             initialValues={retiredTariffCloneDraft?.initialValues}
+            stoppedSignOut={stoppedSignOut}
           />
         </div>
       )}
@@ -648,6 +717,7 @@ export function TariffList({
           returnFocus={returnFocusToCreateForm}
           isPending={paidTariffSwitchPending}
           error={paidTariffSwitchError}
+          stoppedSignOut={pendingPaidTariffSwitch.stoppedSignOut}
           onCancel={() => {
             if (!paidTariffSwitchPending) {
               setPendingPaidTariffSwitch(null);
@@ -691,6 +761,7 @@ export function TariffList({
           onCancel={onCloseForm}
           isDialogBlocked={recoveryExclusion}
           onDialogOpenChange={handleEditorDialogChange}
+          stoppedSignOut={stoppedSignOut}
         />
       )}
 
@@ -745,6 +816,7 @@ export function TariffList({
             setSurface({ kind: 'none' });
           }}
           onCancel={() => setSurface({ kind: 'none' })}
+          stoppedSignOut={stoppedSignOut}
         />
       )}
 

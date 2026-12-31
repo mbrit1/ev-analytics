@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { ModalDialog, Slab } from '../../../shared/ui';
+import { SIGN_OUT_STOPPED_NOTE } from './signOutStoppedText';
 import { addUtcDays, formatLongDisplayDate } from '../model/logicalTariffs';
 
 interface PaidTariffSwitchDialogProps {
@@ -13,6 +14,8 @@ interface PaidTariffSwitchDialogProps {
   returnFocus: () => HTMLElement | null;
   isPending: boolean;
   error?: string | null;
+  /** Whether this dialog replaced a sign-out that was waiting for the save. */
+  stoppedSignOut?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -27,6 +30,7 @@ export function PaidTariffSwitchDialog({
   returnFocus,
   isPending,
   error,
+  stoppedSignOut = false,
   onCancel,
   onConfirm,
 }: PaidTariffSwitchDialogProps) {
@@ -61,7 +65,8 @@ export function PaidTariffSwitchDialog({
                 <p>{oldName || 'The old tariff'} then moves to Retired tariffs.</p>{' '}
               </>
             )}
-            <p>Recorded charging sessions keep their prices.</p>
+            <p>Recorded charging sessions keep their prices.</p>{' '}
+            {stoppedSignOut && <p>{SIGN_OUT_STOPPED_NOTE}</p>}
           </div>
         </div>
         {error && <p role="alert" className="text-sm text-red-500">{error}</p>}

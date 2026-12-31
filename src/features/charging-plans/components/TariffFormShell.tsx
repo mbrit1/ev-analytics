@@ -1,6 +1,7 @@
 import type { FormEventHandler, ReactNode } from 'react';
 import { Save, X } from 'lucide-react';
 import { Slab } from '../../../shared/ui';
+import { SignOutStoppedNote } from './SignOutStoppedNote';
 
 /** Shared visual and interaction shell for tariff mutation forms. */
 export interface TariffFormShellProps {
@@ -12,6 +13,8 @@ export interface TariffFormShellProps {
   submitLabel: string;
   submitDisabled?: boolean;
   submitError?: string;
+  /** Whether the failed save also stopped a sign-out that was waiting for it. */
+  stoppedSignOut?: boolean;
   /** Links to other forms of the same tariff, placed between the title and the form. */
   navigation?: ReactNode;
   /** An exceptional action, kept apart from the form and its buttons. */
@@ -29,6 +32,7 @@ export function TariffFormShell({
   submitLabel,
   submitDisabled = false,
   submitError,
+  stoppedSignOut = false,
   navigation,
   footer,
   children,
@@ -50,6 +54,7 @@ export function TariffFormShell({
         {submitError && (
           <p role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>
         )}
+        {stoppedSignOut && <SignOutStoppedNote />}
         {children}
         <div className="pt-6 flex flex-col sm:flex-row gap-4">
           <button

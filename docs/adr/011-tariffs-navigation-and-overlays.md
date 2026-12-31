@@ -449,6 +449,42 @@ the ownership rules above.
   incoming portal takes ownership before the outgoing portal releases the
   background. Recovery focuses Cancel when its opening review enables it.
 
+### Sign-out during a tariff save (2026-12-31)
+
+Issue #440 extends the app-shell modal exclusion to the sign-out dialog. An open
+dialog blocks the page, so a click cannot open a second one. A running save still
+can: a new tariff that overlaps another one with a monthly base fee opens the
+switch confirmation. Signing out meanwhile lost the tariff without a word,
+because an unsaved tariff is not in the queue that sign-out checks.
+
+An unsaved tariff now wins over sign-out:
+
+- Every tariff save makes sign-out wait before its first check. The sign-out
+  dialog stays on "Checking your changes…", and Keep working still cancels it.
+- After a successful save, the checks of [ADR 013](./013-local-data-ownership-and-safe-sign-out.md)
+  run and see the new change.
+- If the save needs the switch confirmation, the sign-out dialog closes in the
+  update that opens the confirmation. After any other failure it closes as well,
+  and the form keeps its input and shows the error. Both say that sign-out was
+  stopped. It never resumes by itself. A confirmation that replaces another one
+  keeps this note.
+- A waiting sign-out belongs to the session that asked for it. If that session
+  ends, the request is dropped, even if the same account signs in again.
+- If live data removes the tariff meanwhile, its form disappears as in rule 9.
+  The view that replaces it then says that sign-out was stopped.
+- If the driver left the form before the save failed, the input was given up and
+  sign-out continues with its checks. The switch confirmation still opens and
+  stops sign-out while the driver is on Tariffs, but not from another tab.
+
+The shell owns the sign-out attempt and its dialog. Tariffs holds sign-out for
+the length of a save and decides whether the driver must act first, because only
+it knows which form is open. This remains a narrow handshake, not a modal
+manager. Saving a charging session is not covered.
+
+Holding the confirmation back until the sign-out dialog closes was rejected,
+because it does not help when sign-out goes through. Letting sign-out win would
+need another warning and still lose the input.
+
 ### Tariffs location ownership refinement (2026-12-27)
 
 Issue #448 refines rules 2, 6, 7 and 8. The app-owned location controller
@@ -585,7 +621,8 @@ and snapshot safeguards.
   owner-scoped, settled local data.
 - The app shell gains one narrow provider-recovery/Tariffs modal exclusion
   handshake. It is not a general modal framework and must be reconsidered if a
-  third independently opened app modal is introduced.
+  third independently opened app modal is introduced. The sign-out dialog was
+  the third, and its handshake was added on 2026-12-31.
 - A later Sessions redesign can reuse the proven visual structure and mechanics
   without importing Tariffs code. It still requires a separate decision about
   session navigation and actions and does not begin as part of this ADR.

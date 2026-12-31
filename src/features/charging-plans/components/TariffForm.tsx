@@ -31,6 +31,8 @@ export interface TariffFormProps {
   onCancel: () => void;
   /** Prefills the form, for example from a retired tariff. */
   initialValues?: Partial<ChargingPlan>;
+  /** Whether the failed save also stopped a sign-out that was waiting for it. */
+  stoppedSignOut?: boolean;
 }
 
 /** Provider identity staged alongside a create-only tariff submission. */
@@ -125,6 +127,7 @@ export function TariffForm({
   onSubmit,
   onCancel,
   initialValues,
+  stoppedSignOut,
 }: TariffFormProps): React.ReactElement {
   const { providers, isLoading: providersLoading } = useProviders();
   type ProviderModeState =
@@ -227,6 +230,7 @@ export function TariffForm({
       isSubmitting={isSubmitting}
       submitLabel="Save Tariff"
       submitError={errors.root?.submit?.message}
+      stoppedSignOut={stoppedSignOut}
     >
       <section className="space-y-6" aria-labelledby="tariff-section-identity">
         <h3 id="tariff-section-identity" className="text-[13px] font-semibold text-secondary uppercase tracking-wider">Identity</h3>

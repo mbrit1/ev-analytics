@@ -23,7 +23,8 @@ The diagram follows the production path.
 
 ```mermaid
 flowchart TD
-  Check{Both checks pass?}
+  Wait[Wait for running tariff saves] -->|Saved| Check{Both checks pass?}
+  Wait -->|Driver must act| Stop[Drop the attempt and say why]
   Check -->|Pending or uncertain| Block[Stop and keep local data]
   Check -->|Yes| SDK{Signed out in time?}
   SDK -->|No| Keep[Skip local cleanup]
@@ -45,6 +46,12 @@ or an identity change stops the attempt without disclosing details.
 execution begins. Check again only reads state. Retry sync requests an ordinary
 runtime pass after rechecking eligibility. Provider review requires a typed
 conflict and both current identifiers. Recovery never resumes sign-out.
+
+A running tariff save is not in the outbox yet, so an attempt waits for it
+before the first check. If the save fails or needs the switch confirmation, the
+attempt is dropped and the form or the confirmation says so. A failure no longer
+stops the attempt once the driver has left the form. See
+[ADR 011](../adr/011-tariffs-navigation-and-overlays.md#sign-out-during-a-tariff-save-2026-12-31).
 
 If an attempt fails while its owner is still signed in, the dialog stays open.
 **Try again** starts a new attempt with every check. Nothing retries by itself.
@@ -74,3 +81,4 @@ remain unresolved. See [recovery guidance](../infrastructure-runbook.md#blocked-
 
 - [Session lifecycle](../../src/features/auth/hooks/useAuth.tsx) · [tests](../../src/features/auth/hooks/useAuth.test.tsx)
 - [Sign-out checks](../../src/features/auth/services/signOutGuard.ts) · [tests](../../src/features/auth/hooks/signOutGuard.test.tsx)
+- [Sign-out feedback](../../src/app/useSignOutFlow.ts) · [tests during a tariff save](../../src/app/App.signOutTariffSave.test.tsx)
