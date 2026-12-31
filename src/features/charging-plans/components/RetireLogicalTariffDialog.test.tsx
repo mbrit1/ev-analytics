@@ -11,6 +11,7 @@ const renderDialog = (
   <RetireLogicalTariffDialog
     logicalTariffLabel="Ionity Lidl"
     finalActiveDate={finalActiveDate}
+    firstUpcomingStart={null}
     isPending={false}
     returnFocus={() => null}
     onCancel={vi.fn()}
@@ -22,44 +23,55 @@ const renderDialog = (
 /**
  * Test suite for the tariff retirement confirmation dialog.
  *
- * Verifies inclusive-date disclosure, historical immutability, cancellation,
+ * Verifies the last day, dropped upcoming prices, cancellation,
  * protection while the retirement runs, and failure. The keyboard and focus
  * rules of all dialogs are covered by the ModalDialog suite.
  */
 describe('RetireLogicalTariffDialog', () => {
-  it('explains the inclusive final date, same-day coverage, future cancellation, and immutability', () => {
-    // Arrange: Render a current tariff with future scheduled changes.
+  it('states the last day, what stays possible and what cannot be done afterwards', () => {
+    // Arrange: Render a tariff without upcoming prices.
     renderDialog();
 
     // Act: Read the confirmation surface before taking action.
-    const dialog = screen.getByRole('dialog', { name: /retire tariff/i });
+    const dialog = screen.getByRole('dialog', { name: 'Retire tariff?' });
 
-    // Assert: The user receives the complete irreversible-retirement disclosure.
+    // Assert: Nothing is said about prices that do not exist.
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(dialog).toHaveAccessibleDescription(/final active date is 2026-08-16/i);
-    expect(screen.getByText(/sessions on 2026-08-16 remain covered/i)).toBeInTheDocument();
-    expect(screen.getByText(/future scheduled versions and promotions will be cancelled/i)).toBeInTheDocument();
-    expect(screen.getByText(/cannot be reversed by editing the historical tariff/i)).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(
+      'Ionity Lidl: the last day is 16 Aug 2026. '
+      + 'Recorded charging sessions keep their prices, and you can still enter or edit sessions up to the last day. '
+      + "After that day, the tariff can't be edited. To use it again, create a new tariff from it under Retired tariffs.",
+    );
   });
 
-  it('opens on Cancel, and cancels with Escape and the Cancel action', async () => {
+  it('states that upcoming prices are dropped for good', () => {
+    // Arrange and Act: Render a tariff with upcoming prices.
+    renderDialog({ firstUpcomingStart: new Date('2026-09-01T00:00:00.000Z') });
+
+    // Assert: The loss is part of the announced description.
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
+      /16 Aug 2026\. Upcoming prices from 01 Sept 2026 will be dropped\. You can't undo this\. Recorded/,
+    );
+  });
+
+  it('opens on Keep tariff, and cancels with Escape and that action', async () => {
     // Arrange: Render an idle dialog with a cancel callback.
     const onCancel = vi.fn();
     const user = userEvent.setup();
     renderDialog({ onCancel });
 
     // Assert: Enter would not confirm anything.
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Keep tariff' })).toHaveFocus();
 
     // Act: Use both supported non-destructive dismissal paths.
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Keep tariff' }));
 
     // Assert: Both interactions request cancellation.
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
-  it('blocks a second confirmation, Cancel and Escape while the retirement runs', async () => {
+  it('blocks a second confirmation, Keep tariff and Escape while the retirement runs', async () => {
     // Arrange: Render the pending state after a confirmation request has started.
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
@@ -69,7 +81,7 @@ describe('RetireLogicalTariffDialog', () => {
 
     // Act: Try to confirm again and to cancel.
     await user.click(confirm);
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Keep tariff' }));
     await user.keyboard('{Escape}');
 
     // Assert: Nothing is written twice, and the result cannot be hidden.
@@ -87,6 +99,6 @@ describe('RetireLogicalTariffDialog', () => {
 
     // Assert: The user can recover without losing the confirmation context.
     expect(alert).toHaveTextContent('The tariff changed after confirmation. Please review it again.');
-    expect(screen.getByRole('dialog', { name: /retire tariff/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Retire tariff?' })).toBeInTheDocument();
   });
 });

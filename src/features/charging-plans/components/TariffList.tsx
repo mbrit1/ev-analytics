@@ -9,7 +9,9 @@ import { useChargingPlans } from '../hooks/useChargingPlans';
 import { useUtcToday } from '../hooks/useUtcToday';
 import { useProviders } from '../hooks/useProviders';
 import {
+  formatLongDisplayDate,
   getLogicalTariffKey,
+  parseUtcDateInput,
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
@@ -64,6 +66,7 @@ interface PendingTariffRetirement {
   logicalTariffKey: string;
   logicalTariffLabel: string;
   retirementDate: Date;
+  firstUpcomingStart: Date | null;
   openedVersions: readonly TariffVersionSnapshot[];
 }
 
@@ -621,6 +624,10 @@ export function TariffList({
         <PaidTariffSwitchDialog
           providerName={pendingPaidTariffSwitch.providerName}
           incumbentName={pendingPaidTariffSwitch.incumbent.name}
+          candidateName={pendingPaidTariffSwitch.candidate.name}
+          incumbentHasLaterPrices={pendingPaidTariffSwitch.openedVersions.some(
+            (version) => version.valid_from.getTime() > pendingPaidTariffSwitch.incumbent.valid_from.getTime(),
+          )}
           candidateStart={pendingPaidTariffSwitch.candidate.valid_from}
           returnFocus={returnFocusToCreateForm}
           isPending={paidTariffSwitchPending}
@@ -639,6 +646,7 @@ export function TariffList({
         <RetireLogicalTariffDialog
           logicalTariffLabel={pendingTariffRetirement.logicalTariffLabel}
           finalActiveDate={pendingTariffRetirement.retirementDate}
+          firstUpcomingStart={pendingTariffRetirement.firstUpcomingStart}
           returnFocus={() => returnFocusFromConfirmation(pendingTariffRetirement.logicalTariffKey)}
           isPending={isRetirementPending}
           error={retirementError}
@@ -805,6 +813,7 @@ export function TariffList({
                       logicalTariffKey: logicalTariff.key,
                       logicalTariffLabel,
                       retirementDate: new Date(utcToday.getTime()),
+                      firstUpcomingStart: logicalTariff.nextVersion?.valid_from ?? null,
                       openedVersions: snapshotTariffVersions(logicalTariff.versions),
                     });
                     setSurface({ kind: 'retire', key: logicalTariff.key });
@@ -868,7 +877,7 @@ export function TariffList({
                         )}
                         {logicalTariff.lifecycle.finalActiveDate && (
                           <p className="text-sm text-secondary">
-                            Final active date: {logicalTariff.lifecycle.finalActiveDate}
+                            Last day: {formatLongDisplayDate(parseUtcDateInput(logicalTariff.lifecycle.finalActiveDate))}
                           </p>
                         )}
                       </div>

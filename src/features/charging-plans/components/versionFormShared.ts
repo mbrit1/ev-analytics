@@ -8,7 +8,7 @@ import type {
   UseFormSetValue,
 } from 'react-hook-form';
 import type { ChargingPlan } from '../../../infra/db';
-import { formatUtcDate, parseUtcDateInput, resolveEffectivePlanForDate } from '../model/logicalTariffs';
+import { formatLongDisplayDate, formatUtcDate, parseUtcDateInput, resolveEffectivePlanForDate } from '../model/logicalTariffs';
 import {
   formatTariffMoneyInput,
   type TariffMoneyFormFields,
@@ -93,7 +93,7 @@ export function useVersionBaselinePrefill<
       lastPrefilledBaselineIdRef.current = null;
       setError(startFieldName, {
         type: 'manual',
-        message: `No baseline tariff exists for ${selectedStart}`,
+        message: `This tariff is not active on ${formatLongDisplayDate(parseUtcDateInput(selectedStart))}. Pick a start date within its validity.`,
       });
       return;
     }

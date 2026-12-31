@@ -434,7 +434,7 @@ describe('tariff timeline rules', () => {
     await expectRefusal(
       () => addTariff(candidate),
       'paid-overlap',
-      '“Lidl” already has a monthly fee from 01 Jan 2026. Only one tariff per provider can have a monthly fee at a time. Change the dates or remove one of the fees.',
+      '“Lidl” already has a monthly base fee from 01 Jan 2026. Only one tariff per provider can have a monthly base fee at a time. Change the dates or remove one of the fees.',
     );
     await expect(addTariff(candidate)).rejects.toMatchObject({ conflicts: [{ id: 'current' }] });
   });

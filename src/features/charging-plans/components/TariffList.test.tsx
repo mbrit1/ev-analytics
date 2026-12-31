@@ -149,7 +149,7 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     name: overrides.name ?? 'Lidl',
     versions: overrides.versions ?? [baseline, successor],
     currentVersion: overrides.currentVersion ?? baseline,
-    nextVersion: overrides.nextVersion ?? successor,
+    nextVersion: overrides.nextVersion === undefined ? successor : overrides.nextVersion,
     shownVersion: overrides.shownVersion ?? overrides.currentVersion ?? baseline,
     dateLabels: overrides.dateLabels ?? [],
     endsToday: overrides.endsToday ?? false,
@@ -658,14 +658,14 @@ describe('TariffList', () => {
 
     // Act: Open the confirmation and observe focus and isolation through the swap.
     await user.click(within(sheet).getByRole('button', { name }));
-    const confirmation = await screen.findByRole('dialog', { name });
+    const confirmation = await screen.findByRole('dialog', { name: `${name}?` });
     records.push(...background.takeRecords());
     background.disconnect();
     container.removeEventListener('focusin', pageFocus);
 
     // Assert: Only the confirmation is active. The page is never unlocked or focused in between.
     expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
-    expect(within(confirmation).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(within(confirmation).getByRole('button', { name: 'Keep tariff' })).toHaveFocus();
     expect(records).toHaveLength(0);
     expect(pageFocus).not.toHaveBeenCalled();
     await user.keyboard('{Escape}');
@@ -699,8 +699,8 @@ describe('TariffList', () => {
     // Act: Invoke deletion from the second, identically labelled trigger and cancel its confirmation.
     await user.click(triggers[1]);
     await user.click(screen.getByRole('button', { name: /^delete tariff$/i }));
-    await user.click(within(await screen.findByRole('dialog', { name: /^delete tariff$/i }))
-      .getByRole('button', { name: 'Cancel' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Delete tariff?' }))
+      .getByRole('button', { name: 'Keep tariff' }));
 
     // Assert: Restoration follows the initiating element identity, not the first matching display label.
     await waitFor(() => expect(triggers[1]).toHaveFocus());
@@ -726,7 +726,7 @@ describe('TariffList', () => {
       showTariffs(tariffs);
       const { rerender } = render(tariffListElement());
       await openMenuAndChoose('^delete tariff$');
-      fireEvent.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete tariff' }));
       const updateList = () => {
         showTariffs(tariffs.filter(({ name }) => name !== 'Lidl'));
         rerender(tariffListElement());
@@ -767,8 +767,8 @@ describe('TariffList', () => {
     rerender(tariffListElement());
 
     // Act
-    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
-      .getByRole('button', { name: 'Cancel' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Retire tariff?' }))
+      .getByRole('button', { name: 'Keep tariff' }));
 
     // Assert
     expect(screen.getByRole(target === 'Add tariff' ? 'button' : 'link', { name: target })).toHaveFocus();
@@ -784,7 +784,7 @@ describe('TariffList', () => {
     const user = userEvent.setup();
     const { rerender } = render(tariffListElement());
     await openMenuAndChoose('^delete tariff$');
-    await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+    await user.click(screen.getByRole('button', { name: 'Delete tariff' }));
     showTariffs(tariffs.slice(1));
     rerender(tariffListElement());
     showTariffs(tariffs);
@@ -794,7 +794,7 @@ describe('TariffList', () => {
     // Act
     await user.click(trigger);
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Keep tariff' }));
 
     // Assert
     expect(trigger).toHaveFocus();
@@ -807,8 +807,8 @@ describe('TariffList', () => {
     const user = userEvent.setup();
     const { rerender } = render(tariffListElement());
     await openMenuAndChoose('delete tariff');
-    const dialog = screen.getByRole('dialog', { name: 'Delete tariff' });
-    const confirm = within(dialog).getByRole('button', { name: 'Delete complete tariff' });
+    const dialog = screen.getByRole('dialog', { name: 'Delete tariff?' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete tariff' });
     await user.tab();
     expect(confirm).toHaveFocus();
     const refresh = () => {
@@ -970,7 +970,7 @@ describe('TariffList', () => {
     // Assert: The card retains only historical summary and safe recreation affordances.
     expect(retiredRegion).toHaveTextContent('Ionity');
     expect(retiredRegion).toHaveTextContent('Retired Tariff');
-    expect(retiredRegion).toHaveTextContent(/final active date.*2026-08-15/i);
+    expect(retiredRegion).toHaveTextContent('Last day: 15 Aug 2026');
     expect(retiredRegion).toHaveTextContent('0,47 €');
     expect(retiredRegion).toHaveTextContent('5,99 €');
     expect(within(retiredRegion).getByRole('button', { name: /create new from retired/i })).toBeInTheDocument();
@@ -1047,7 +1047,9 @@ describe('TariffList', () => {
     renderTariffList();
     await user.click(screen.getByRole('button', { name: /tariff actions for ionity lidl/i }));
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
-    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
+    expect(screen.getByRole('dialog', { name: 'Retire tariff?' }))
+      .toHaveAccessibleDescription(/Upcoming prices from 01 Sept 2026 will be dropped/);
+    await user.click(within(screen.getByRole('dialog', { name: 'Retire tariff?' }))
       .getByRole('button', { name: /^retire tariff$/i }));
 
     // Assert: The domain call receives only owner, identity, UTC date, and immutable version fields.
@@ -1103,7 +1105,7 @@ describe('TariffList', () => {
       changeTariff,
     }));
     rerender(tariffListElement());
-    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Retire tariff?' }))
       .getByRole('button', { name: /^retire tariff$/i }));
 
     // Assert: The service compares against the exact snapshot the user reviewed, not the refreshed timeline.
@@ -1138,7 +1140,7 @@ describe('TariffList', () => {
     renderTariffList();
     await user.click(screen.getByRole('button', { name: /tariff actions for ionity lidl/i }));
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
-    const dialog = screen.getByRole('dialog', { name: /^retire tariff$/i });
+    const dialog = screen.getByRole('dialog', { name: 'Retire tariff?' });
     const confirm = within(dialog).getByRole('button', { name: /^retire tariff$/i });
     await user.click(confirm);
     await user.click(confirm);
@@ -1175,12 +1177,13 @@ describe('TariffList', () => {
     // Act: Cancel once, then confirm a second attempt and simulate the live-query lifecycle refresh.
     await user.click(actionTrigger);
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
-    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
-      .getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/upcoming prices from/i)).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole('dialog', { name: 'Retire tariff?' }))
+      .getByRole('button', { name: 'Keep tariff' }));
     expect(actionTrigger).toHaveFocus();
     await user.click(actionTrigger);
     await user.click(screen.getByRole('button', { name: /^retire tariff$/i }));
-    await user.click(within(screen.getByRole('dialog', { name: /^retire tariff$/i }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Retire tariff?' }))
       .getByRole('button', { name: /^retire tariff$/i }));
     await waitFor(() => expect(changeTariff).toHaveBeenCalledTimes(1));
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ logicalTariffs: [endingTodayLogicalTariff], changeTariff }));
@@ -1560,7 +1563,7 @@ describe('TariffList', () => {
       provider_id: 'p1', name: 'Retired Tariff', ac_price_per_kwh: 47, monthly_base_fee: 499,
     }));
     await user.click(screen.getByRole('button', { name: 'Submit' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /confirm/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch tariff' }));
 
     // Assert: The clone is a new ordinary row, historical versions remain unchanged, and existing paid handling is reused.
     await waitFor(() => {
@@ -1803,9 +1806,9 @@ describe('TariffList', () => {
   });
 
   it.each([
-    { name: 'Delete tariff', action: 'delete tariff' },
-    { name: 'Retire tariff', action: 'retire tariff' },
-    { name: 'Replace active paid tariff?', action: null },
+    { name: 'Delete tariff?', action: 'delete tariff' },
+    { name: 'Retire tariff?', action: 'retire tariff' },
+    { name: 'Switch tariff?', action: null },
   ])('closes "$name" without moving focus on the page when conflict recovery takes over', async ({ name, action }) => {
     // Arrange: Open the confirmation and watch the control that gets focus after an ordinary close.
     const candidate = buildPlan({
@@ -1871,7 +1874,8 @@ describe('TariffList', () => {
 
     // Act: Confirm the replacement.
     const dialog = await screen.findByRole('dialog');
-    await userEvent.setup().click(within(dialog).getByRole('button', { name: /confirm/i }));
+    expect(dialog).toHaveAccessibleDescription(/Current Tariff then moves to Retired tariffs/);
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
 
     // Assert: The refused create is followed by a switch that names the opened incumbent, then completion fires.
     await waitFor(() => {
@@ -1881,6 +1885,33 @@ describe('TariffList', () => {
       ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
+  });
+
+  it('does not announce retirement for an incumbent that has later prices', async () => {
+    // Arrange: The incumbent's prices that overlap are followed by others without a base fee.
+    const candidate = buildPlan({
+      id: 'created-plan', provider_id: 'p1', name: 'Created Tariff',
+      valid_from: utc('2026-08-15'), valid_to: utc('2026-10-01'), monthly_base_fee: 499,
+    });
+    const incumbent = buildPlan({
+      id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff',
+      valid_from: utc('2026-01-01'), valid_to: utc('2026-10-01'), monthly_base_fee: 299,
+    });
+    const later = buildPlan({
+      id: 'later-plan', provider_id: 'p1', name: 'Current Tariff', valid_from: utc('2026-10-01'), monthly_base_fee: 0,
+    });
+    mockedCreatePlanOverrides = candidate;
+    vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
+      logicalTariffs: buildLogicalTariffs([incumbent, later], utc('2026-08-16')),
+      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
+    }));
+    renderTariffList({ tariffFormState: { mode: 'create' } });
+
+    // Act: Submit the candidate.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Submit' }));
+
+    // Assert: The switch is offered without saying that the incumbent retires.
+    expect(await screen.findByRole('dialog', { name: 'Switch tariff?' })).not.toHaveTextContent('Retired tariffs');
   });
 
   it('leaves focus to the list after a successful paid-tariff switch', async () => {
@@ -1901,7 +1932,7 @@ describe('TariffList', () => {
     render(<App />);
     const submit = screen.getByRole('button', { name: 'Submit' });
     await user.click(submit);
-    const confirm = await screen.findByRole('button', { name: 'Confirm switch' });
+    const confirm = await screen.findByRole('button', { name: 'Switch tariff' });
     const focus = vi.spyOn(submit, 'focus');
 
     // Act: Confirm the switch.
@@ -1935,7 +1966,7 @@ describe('TariffList', () => {
 
     // Act: Confirm the switch, which rejects.
     const dialog = await screen.findByRole('dialog');
-    await userEvent.setup().click(within(dialog).getByRole('button', { name: /confirm/i })).catch(() => undefined);
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Switch tariff' })).catch(() => undefined);
 
     // Assert: Failure is recoverable and confirmation remains open.
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -1963,7 +1994,7 @@ describe('TariffList', () => {
 
     // Assert: No unsafe switch affordance is shown; the refusal is surfaced in the form as is.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent('“Current A” already has a monthly fee');
+    expect(await screen.findByRole('alert')).toHaveTextContent('“Current A” already has a monthly base fee');
   });
 
   it.each(['loading', 'failed'] as const)('treats a locally retired target as conclusively unavailable while hydration is %s', (status) => {

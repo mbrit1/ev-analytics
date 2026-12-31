@@ -183,7 +183,7 @@ describe('tariff changes', () => {
         () => changeTariff({
           kind: 'edit-current', tariff, versionId: 'current', name: 'Lidl', validTo: utc('2026-09-01'), ...details,
         }),
-        'These prices have ended.',
+        'These prices have ended. Return to the tariff list and edit the current prices instead.',
       );
     });
 
@@ -267,7 +267,7 @@ describe('tariff changes', () => {
       // Act and Assert: They are current prices now.
       await expectNothingWritten(
         () => changeTariff({ kind: 'edit-upcoming', tariff, versionId: 'upcoming', name: 'Lidl', ...details }),
-        'This tariff has already started.',
+        'These prices have already started. Return to the tariff list and edit the current prices instead.',
       );
     });
 
@@ -482,7 +482,7 @@ describe('tariff changes', () => {
 
     it.each<[string, Partial<ChargingPlan>, string]>([
       ['an overlap of its own versions', {}, 'In Edit Tariff, set “Valid to” to 31 Jul 2026.'],
-      ['an overlap with another monthly fee', { name: 'Other' }, 'Only one tariff per provider can have a monthly fee at a time.'],
+      ['an overlap with another monthly fee', { name: 'Other' }, 'Only one tariff per provider can have a monthly base fee at a time.'],
     ])('is refused when it would keep %s, but deleting works', async (_case, overrides, message) => {
       // Arrange: Both versions have started, so retiring removes neither.
       await db.charging_plans.bulkAdd([
@@ -603,8 +603,8 @@ describe('tariff changes', () => {
       // Act and Assert: The advice fits removing, which has no dates to change.
       await expectNothingWritten(
         () => remove('upcoming'),
-        'The earlier prices have a monthly fee and would continue, but “Other” already has a monthly fee from 01 Oct 2026. '
-        + 'Only one tariff per provider can have a monthly fee at a time. '
+        'The earlier prices have a monthly base fee and would continue, but “Other” already has a monthly base fee from 01 Oct 2026. '
+        + 'Only one tariff per provider can have a monthly base fee at a time. '
         + 'Edit these upcoming prices, or change that tariff first.',
       );
     });
@@ -641,13 +641,13 @@ describe('tariff changes', () => {
       expect(await queued()).toEqual([['charging_plans', 'UPDATE', 'current'], ['charging_plans', 'INSERT', 'new']]);
     });
 
-    const oneEarlier = 'Switching needs exactly one earlier tariff with a monthly fee.';
+    const oneEarlier = 'Switching needs exactly one earlier tariff with a monthly base fee.';
 
     it.each<[string, Partial<ChargingPlan>, Partial<ChargingPlan>, string]>([
       ['a third tariff has a monthly fee', { monthly_base_fee: 799 }, {}, oneEarlier],
       ['the opened tariff does not start earlier', {}, { valid_from: utc('2026-01-01') }, oneEarlier],
       ['the replacement ends before it starts', {}, { valid_to: utc('2026-08-01') }, '“Valid to” must not be before “Valid from”.'],
-      ['the replacement has no monthly fee', {}, { monthly_base_fee: 0 }, 'requires a replacement with a monthly fee'],
+      ['the replacement has no monthly fee', {}, { monthly_base_fee: 0 }, 'requires a replacement with a monthly base fee'],
       ['the replacement belongs to another provider', {}, { provider_id: 'provider-2' }, 'must stay with one user and provider'],
     ])('is refused when %s', async (_case, other, overrides, message) => {
       // Arrange: One tariff has a monthly fee, another may have one.

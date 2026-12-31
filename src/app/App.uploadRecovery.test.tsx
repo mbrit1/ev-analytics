@@ -304,7 +304,7 @@ describe('upload recovery', () => {
     const review = await screen.findByRole('button', { name: 'Review provider conflict' });
     await user.click(await screen.findByRole('button', { name: /^tariff actions for/i }));
     await user.click(await screen.findByRole('button', { name: 'Delete tariff' }));
-    await screen.findByRole('dialog', { name: 'Delete tariff' });
+    await screen.findByRole('dialog', { name: 'Delete tariff?' });
 
     const backgroundMutations: MutationRecord[] = [];
     const background = new MutationObserver(records => backgroundMutations.push(...records));
@@ -351,7 +351,7 @@ describe('upload recovery', () => {
     const review = await screen.findByRole('button', { name: 'Review provider conflict' });
     await user.click(await screen.findByRole('button', { name: /^tariff actions for/i }));
     await user.click(await screen.findByRole('button', { name: 'Retire tariff' }));
-    const retirement = await screen.findByRole('dialog', { name: 'Retire tariff' });
+    const retirement = await screen.findByRole('dialog', { name: 'Retire tariff?' });
     await user.click(within(retirement).getByRole('button', { name: 'Retire tariff' }));
 
     // Act: The review is requested during the write, which then settles.
@@ -374,7 +374,7 @@ describe('upload recovery', () => {
     const recovery = await screen.findByRole('dialog', { name: 'Resolve provider conflict' });
     await waitFor(() => expect(within(recovery).getByRole('button', { name: 'Cancel' })).toHaveFocus());
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    expect(screen.queryByRole('dialog', { name: 'Retire tariff' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Retire tariff?' })).toBeNull();
     backgroundMutations.push(...background.takeRecords());
     background.disconnect();
     container.removeEventListener('focusin', pageFocus);

@@ -383,7 +383,7 @@ describe('TariffVersionEditor', () => {
       // Act: Ask to remove the prices, then go back.
       await user.click(screen.getByRole('button', { name: 'Remove upcoming prices' }));
       const dialog = screen.getByRole('dialog', { name: 'These prices can’t be removed' });
-      expect(dialog).toHaveTextContent('“Plus” already has a monthly fee from 01 Mar 2027.');
+      expect(dialog).toHaveTextContent('“Plus” already has a monthly base fee from 01 Mar 2027.');
       expect(dialog).toHaveTextContent('Edit these upcoming prices, or change that tariff first.');
       expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing']);
       await user.click(within(dialog).getByRole('button'));
@@ -505,7 +505,7 @@ describe('TariffVersionEditor', () => {
       await user.click(screen.getByRole('button', { name: 'Delete tariff' }));
 
       // Act: Cancel it.
-      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep tariff' }));
 
       // Assert: The user continues where they were.
       expect(screen.getByRole('button', { name: 'Delete tariff' })).toHaveFocus();
@@ -520,7 +520,7 @@ describe('TariffVersionEditor', () => {
 
       // Act: Delete it.
       await user.click(screen.getByRole('button', { name: 'Delete tariff' }));
-      await user.click(screen.getByRole('button', { name: 'Delete complete tariff' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete tariff' }));
 
       // Assert: The whole tariff is deleted, guarded by the opened version.
       expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ kind: 'delete' }, [expect.objectContaining({ id: 'promotion' })]);

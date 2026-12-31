@@ -120,6 +120,8 @@ describe('TemporaryPromotionForm', () => {
 
     // Assert: The promotion workflow exposes its full date and price surface.
     expect(screen.getByLabelText(/promo start/i)).toBeInTheDocument();
+    expect(screen.getByText('The promotion prices apply for these days. The earlier prices apply again from the day after.'))
+      .toBeInTheDocument();
     expect(screen.getByLabelText(/promo end/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^ac price$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^dc price$/i)).toBeInTheDocument();
@@ -232,7 +234,7 @@ describe('TemporaryPromotionForm', () => {
     pickDate(/promo start/i, '2026-03-05');
 
     // Assert: The date field surfaces the missing-baseline error and submit becomes disabled.
-    expect(await screen.findByText('No baseline tariff exists for 2026-03-05')).toBeInTheDocument();
+    expect(await screen.findByText('This tariff is not active on 05 Mar 2026. Pick a start date within its validity.')).toBeInTheDocument();
     expect(submitButton).toBeDisabled();
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });
@@ -246,7 +248,7 @@ describe('TemporaryPromotionForm', () => {
     pickDate(/promo start/i, '2026-03-01');
 
     // Assert: The form blocks the same-day boundary with a field-level message.
-    expect(await screen.findByText('Choose a promo start after the current tariff starts')).toBeInTheDocument();
+    expect(await screen.findByText('Choose a promo start after the prices it replaces begin')).toBeInTheDocument();
     expect(submitButton).toBeDisabled();
     expect(mockOnSubmit).not.toHaveBeenCalled();
   });

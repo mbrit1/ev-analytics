@@ -214,7 +214,7 @@ function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeC
   if (current.valid_to && current.valid_to.getTime() <= startOfUtcDay(now).getTime()) {
     throw new TariffChangeRefusedError(
       'dates',
-      'These prices have ended. Return to the tariff list and edit the current tariff instead.',
+      'These prices have ended. Return to the tariff list and edit the current prices instead.',
     );
   }
 
@@ -227,7 +227,7 @@ function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChang
   if (upcoming.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
     throw new TariffChangeRefusedError(
       'dates',
-      'This tariff has already started. Return to the tariff list and edit the current tariff instead.',
+      'These prices have already started. Return to the tariff list and edit the current prices instead.',
     );
   }
 
@@ -385,7 +385,7 @@ function switchPaid(change: SwitchPaidTariffChange, { now, versions, providerVer
   assertValidVersion(replacement);
 
   if (replacement.deleted_at || replacement.monthly_base_fee <= 0) {
-    throw new Error('A paid tariff switch requires a replacement with a monthly fee');
+    throw new Error('A paid tariff switch requires a replacement with a monthly base fee');
   }
 
   const conflicts = providerVersions().filter((version) => (
@@ -401,7 +401,7 @@ function switchPaid(change: SwitchPaidTariffChange, { now, versions, providerVer
   ) {
     throw new TariffChangeRefusedError(
       'paid-overlap',
-      'Switching needs exactly one earlier tariff with a monthly fee. Correct the existing tariff dates first.',
+      'Switching needs exactly one earlier tariff with a monthly base fee. Correct the existing tariff dates first.',
     );
   }
 
