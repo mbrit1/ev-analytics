@@ -303,6 +303,92 @@ describe('TariffList with stored tariffs', () => {
     await waitFor(() => expect(card).toHaveFocus());
   });
 
+  describe('adding a paid tariff that reaches into the time of another one', () => {
+    const lastDay = addUtcDays(today, -5);
+    const start = addUtcDays(today, -10);
+    const refusal = `“Lidl Plus” has a monthly base fee up to ${formatLongDisplayDate(lastDay)}. `
+      + 'Start the new tariff after that day, or add it without a monthly base fee.';
+
+    const addPaidVersion = async (id: string, firstDay: Date, endsBefore: Date | null): Promise<void> => {
+      const createdAt = addUtcDays(today, -100);
+      await db.charging_plans.add({
+        id, user_id: 'user-1', provider_id: 'p1', name: 'Lidl Plus', valid_from: firstDay, valid_to: endsBefore,
+        ac_price_per_kwh: 29, monthly_base_fee: 499, session_fee: 0, created_at: createdAt, updated_at: createdAt,
+      });
+    };
+
+    /** Fills the add form with a second paid tariff and saves it. */
+    const addPaidTariff = async (user: UserEvent): Promise<void> => {
+      await user.click(await screen.findByRole('button', { name: 'Add tariff' }));
+      await user.type(await screen.findByLabelText(/tariff name/i), 'Lidl Pro');
+      await user.click(await screen.findByRole('radio', { name: 'Lidl' }));
+      pickDay(/valid from/i, start);
+      fireEvent.change(screen.getByLabelText('AC Price'), { target: { value: '0,25' } });
+      fireEvent.change(screen.getByLabelText('Monthly Base Fee'), { target: { value: '7,99' } });
+      await user.click(screen.getByRole('button', { name: 'Save Tariff' }));
+    };
+
+    const addFromRetired = async (user: UserEvent): Promise<void> => {
+      await user.click(await screen.findByRole('button', { name: /retired tariffs/i }));
+      await user.click(screen.getByRole('button', { name: 'Create new from retired' }));
+      const name = await screen.findByLabelText(/tariff name/i);
+      await user.clear(name);
+      await user.type(name, 'Lidl Pro');
+      pickDay(/valid from/i, start);
+      await user.click(screen.getByRole('button', { name: 'Save Tariff' }));
+    };
+
+    it.each([
+      ['a new tariff', addPaidTariff],
+      ['a tariff created from the retired one', addFromRetired],
+    ])('refuses %s in the form instead of offering a switch from a retired tariff', async (_name, add) => {
+      // Arrange: The paid tariff ended some days ago.
+      await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(lastDay, 1));
+      const storedBefore = await plansByStart();
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act: Save a paid tariff that starts while the retired one applied.
+      await add(user);
+
+      // Assert: The form says what to do, keeps the input and stores nothing.
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+      expect(screen.queryByRole('dialog', { name: 'Switch tariff?' })).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Lidl Pro');
+      expect(await plansByStart()).toEqual(storedBefore);
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
+    it('gives the same refusal when the retired tariff had several paid prices', async () => {
+      // Arrange: The prices changed once before the tariff ended.
+      const change = addUtcDays(today, -8);
+      await addPaidVersion('plus', addUtcDays(today, -50), change);
+      await addPaidVersion('plus-later', change, addUtcDays(lastDay, 1));
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act: Save a paid tariff that reaches into both.
+      await addPaidTariff(user);
+
+      // Assert: The advice is the same, without naming a fee to remove.
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
+    it('still offers a switch from a tariff whose last day is today', async () => {
+      // Arrange: The paid tariff applies for the last time today.
+      await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(today, 1));
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act: Save a paid tariff that starts before today.
+      await addPaidTariff(user);
+
+      // Assert: The switch is offered.
+      expect(await screen.findByRole('dialog', { name: 'Switch tariff?' })).toHaveTextContent('Lidl Plus');
+    });
+  });
+
   describe('removing upcoming prices', () => {
     const addUpcoming = async () => {
       await changeTariff({

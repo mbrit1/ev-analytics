@@ -26,6 +26,7 @@ import { TemporaryPromotionForm } from './TemporaryPromotionForm';
 import { PaidTariffSwitchDialog } from './PaidTariffSwitchDialog';
 import { RetireLogicalTariffDialog } from './RetireLogicalTariffDialog';
 import { snapshotTariffVersions, type TariffVersionSnapshot } from '../model/tariffTimelineRules';
+import { quoteTariffName, TariffChangeRefusedError } from '../model/tariffChangeRefusal';
 
 /** Form displayed in place of the tariff list. */
 export type TariffFormState =
@@ -513,6 +514,16 @@ export function TariffList({
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
       if (!(error instanceof PaidTariffOverlapError)) throw error;
+      // A retired tariff is read-only, so no switch from it is offered.
+      const retired = logicalTariffsByKey.get(getLogicalTariffKey(error.conflicts[0]));
+      if (retired?.lifecycle.kind === 'retired' && retired.lifecycle.finalActiveDate) {
+        throw new TariffChangeRefusedError(
+          'paid-overlap',
+          `${quoteTariffName(retired.name, 'Another tariff')} has a monthly base fee up to `
+          + `${formatLongDisplayDate(parseUtcDateInput(retired.lifecycle.finalActiveDate))}. `
+          + 'Start the new tariff after that day, or add it without a monthly base fee.',
+        );
+      }
       const incumbent = error.conflicts.length === 1 ? error.conflicts[0] : null;
       const canSwitch = candidate.monthly_base_fee > 0
         && incumbent != null
