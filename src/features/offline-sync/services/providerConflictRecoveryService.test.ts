@@ -11,6 +11,7 @@ import {
 } from '../../../infra/db';
 import type { ProviderConflictRecoveryDescriptor } from '../model/providerConflictRecovery';
 import * as providerConflictRecoveryService from './providerConflictRecoveryService';
+import { processOutbox } from './syncEngine';
 import { startSyncRuntime, type SyncRuntimeDeps } from './syncRuntime';
 
 const { prepareProviderConflictRecovery } = providerConflictRecoveryService;
@@ -1721,6 +1722,43 @@ describe('confirmProviderConflictRecovery', () => {
     expect(rewrittenOutbox).not.toHaveProperty('failure_kind');
     expect(await db.providers.get(stagedProvider.id)).toBeUndefined();
     expect(await db.sync_outbox.get(terminalOutboxId)).toBeUndefined();
+  });
+
+  it('applies deletion rules when replaying the rows rebuilt by confirmation', async () => {
+    // Arrange: Recovery rebuilds the tariff from a local row with a legacy null marker.
+    const { terminalOutboxId, stagedPlan, selection, session } = await seedStagedGraph();
+    await db.charging_plans.put({ ...stagedPlan, deleted_at: null } as unknown as ChargingPlan);
+    const deletedAt = new Date('2026-08-25T10:02:00.000Z');
+    const removed = { ...selection, deleted_at: deletedAt };
+    await db.provider_plan_selections.put(removed);
+    await db.sync_outbox.where('table_name').equals('provider_plan_selections').modify({
+      action: 'DELETE', payload: removed,
+    });
+    await db.sync_outbox.where('table_name').equals('sessions').modify({ action: 'DELETE' });
+    const preparation = await prepareProviderConflictRecovery({ userId: 'user-1', terminalOutboxId });
+    if (preparation.status !== 'ready') throw new Error('Expected a reviewable graph');
+
+    // Act: Only replay uploads the rebound rows.
+    await expect(providerConflictRecoveryService.confirmProviderConflictRecovery(preparation.descriptor))
+      .resolves.toMatchObject({ status: 'reconciled' });
+    const [planEntry, , sessionEntry] = await db.sync_outbox.toArray();
+    expect(planEntry.payload.deleted_at).toBeNull();
+    const upsert = vi.fn(async (row: unknown) => ({ error: null, data: row }));
+    supabaseMock.from.mockReturnValue({ upsert });
+    await processOutbox({ userId: 'user-1' });
+
+    // Assert: Preserve the selection snapshot and leave the incomplete session deletion blocked.
+    const canonical = { provider_id: 'canonical-provider' };
+    const uploads = JSON.parse(JSON.stringify(upsert.mock.calls));
+    expect(uploads).toMatchObject([
+      [{ ...canonical, id: stagedPlan.id }],
+      [{ ...canonical, id: selection.id, price_snapshot: selection.price_snapshot, deleted_at: deletedAt.toISOString() }],
+    ]);
+    expect(uploads[0][0]).not.toHaveProperty('deleted_at');
+    expect(await db.sync_outbox.toArray()).toMatchObject([{
+      ...sessionEntry, action: 'DELETE', payload: { ...session, ...canonical },
+      retry_count: 1, next_attempt_at: undefined, last_error: expect.stringContaining('Validation failed'),
+    }]);
   });
 
   it('rebinds a soft-deleted tariff reference without reviving its deletion or queue intent', async () => {

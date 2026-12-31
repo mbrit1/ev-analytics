@@ -9,7 +9,7 @@ stale reviews using the original selected fields.
 The amendment is accepted. Its three changes are delivered separately, in order.
 
 1. Implemented in #489. Share field definitions with recovery comparisons, preserving behaviour.
-2. Pending in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
+2. Implemented in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
 3. Pending in #491. Reject remote timestamps that include a time without a timezone.
 
 ## Context
@@ -113,8 +113,11 @@ required by ADR 010.
 
 For all four tables, preserve valid deletion dates. On `INSERT` and `UPDATE`,
 omit `deleted_at` from the serialized upload when it is missing, undefined or
-null, including in previously queued payloads. Keep the original queued
-payload for exact acknowledgement checks.
+null, including in previously queued payloads. Also omit an invalid value,
+such as an invalid `Date` or a time without a zone, and let the rest of the
+edit upload. The app queues deletions as `DELETE`, so a bad marker on an
+ordinary write does not signal a deletion. Keep the original queued payload for
+exact acknowledgement checks.
 
 Replay must check a `DELETE` before upload. If `deleted_at` is missing,
 undefined, null or invalid, retain the operation as a non-retryable
