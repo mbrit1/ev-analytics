@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { 
-  BatteryCharging, 
+  CarZap,
   History, 
   Receipt, 
   BarChart3,
@@ -72,7 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
     >
       {/* Brand Header */}
       <div className="flex min-h-[64px] shrink-0 items-center border-b border-secondary/10 px-[16px] py-[8px]">
-        <BatteryCharging className="size-[32px] shrink-0 text-accent" />
+        <CarZap className="size-[32px] shrink-0 text-accent" />
         <span className={`min-w-0 font-bold text-lg leading-tight text-primary [overflow-wrap:anywhere] ${
           isCollapsed ? 'w-0 overflow-hidden whitespace-nowrap opacity-0' : 'ml-[12px]'
         }`}>

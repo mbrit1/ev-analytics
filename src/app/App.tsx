@@ -1,4 +1,4 @@
-import { BatteryCharging, Loader2, LogOut } from 'lucide-react'
+import { CarZap, Loader2, LogOut } from 'lucide-react'
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { UploadRecoveryBanner } from './UploadRecoveryBanner'
 import { SignOutDialog } from './SignOutDialog'
@@ -252,7 +252,7 @@ function App() {
           <header className="md:hidden bg-surface/80 backdrop-blur-md border-b border-secondary/10 sticky top-0 z-10 pt-[env(safe-area-inset-top,0px)]">
             <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-y-[8px] px-[16px] py-[8px]">
               <div className="flex min-w-0 items-center gap-[8px]">
-                <BatteryCharging className="h-[24px] w-[24px] shrink-0 text-accent" />
+                <CarZap className="h-[24px] w-[24px] shrink-0 text-accent" />
                 <span className="min-w-0 font-bold leading-tight tracking-tight text-primary [overflow-wrap:anywhere]">EV Analytics</span>
               </div>
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-[12px]">
