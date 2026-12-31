@@ -40,7 +40,7 @@ describe('mock Supabase handlers', () => {
     }))
     const { applyPostgrestFilters, handlers } = await import('./handlers')
     const server = setupServer(...handlers)
-    server.listen({ onUnhandledRequest: 'error' })
+    server.listen({ onUnhandledFrame: 'error' })
 
     try {
       // Act: Use the same query syntax emitted by the Supabase client.
@@ -83,7 +83,7 @@ describe('mock Supabase handlers', () => {
     }))
     const { handlers } = await import('./handlers')
     const server = setupServer(...handlers)
-    server.listen({ onUnhandledRequest: 'error' })
+    server.listen({ onUnhandledFrame: 'error' })
     const client = createClient('https://mock.supabase.test', 'mock-key', {
       auth: { autoRefreshToken: false, persistSession: false },
     })
@@ -113,7 +113,7 @@ describe('mock Supabase handlers', () => {
     }))
     const { handlers } = await import('./handlers')
     const server = setupServer(...handlers)
-    server.listen({ onUnhandledRequest: 'error' })
+    server.listen({ onUnhandledFrame: 'error' })
     const client = createClient('https://mock.supabase.test', 'mock-key', {
       auth: { autoRefreshToken: false, persistSession: false },
     })
