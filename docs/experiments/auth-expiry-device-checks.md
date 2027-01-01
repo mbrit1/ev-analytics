@@ -232,11 +232,12 @@ Sources: [authentication](../architecture/authentication.md),
 
 These feed the trusted-device decision in
 [the recovery map](https://github.com/mbrit1/ev-analytics/issues/425).
-No answer is assumed here.
+No answer is assumed for a decision without one.
 
 1. **Interruption at the charger.** If the app reopens offline after expiry, is a
    sign-in screen that cannot be used acceptable? It conflicts with the rule that
    data entry stays available offline.
+   **Answered by the owner on 2027-01-01: not acceptable.** No fix is built.
 2. **Device trust.** If not, what makes this phone trusted enough to open without
    a verified sign-in, and for how long? Should it show history or only accept a
    new receipt?
