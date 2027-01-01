@@ -244,7 +244,8 @@ No answer is assumed for a decision without one.
    **Answered in part by the owner on 2027-01-01:** an earlier sign-in on this
    phone is enough, with no extra unlock step,
    for 30 days counted from the last
-   successful server check. What the app shows is undecided.
+   successful server check. Offline, show only limited history on screen; all
+   data stays stored on the phone. How much history to show is undecided.
 3. **Confirmed end of sign-in.** Once the server refuses the refresh, should entry
    stay blocked until the password is entered, even if that loses an open form?
    **Answered by the owner on 2027-01-01:** let the driver finish and save an
