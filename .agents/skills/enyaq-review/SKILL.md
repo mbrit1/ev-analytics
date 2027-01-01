@@ -24,11 +24,20 @@ change without editing it, publishing or starting another review.
   and supporting rule or requirement. Compare with the base to distinguish
   introduced defects from pre-existing risks. Flag adjacent work separately
   without extending implementation scope.
-- First decide **blocker** or **follow-up**. A blocker is an unmet requirement,
-  or a defect introduced since the pull request base, with a reproducible
-  trigger and a real consequence. Report everything else as an optional
-  follow-up. Rarity, a workaround or a small fix affects severity only.
-- Then rate the **severity** of each finding by its worst outcome:
+- If a suspected defect could block the change, try a focused reproduction
+  with the available tools. If the evidence remains inconclusive, record an
+  **unverified concern** under evidence gaps. Describe the potential harm and
+  the missing evidence. Reassess when that evidence becomes available.
+- Choose a check that can expose the failure. For example, a test that
+  resolves every request immediately cannot rule out a session change
+  during a wait. State which conditions the check actually exercised.
+- For established findings, first decide **blocker** or **follow-up**. A
+  blocker is an unmet requirement or a defect introduced since the pull
+  request base with a reproducible trigger and a real consequence. Other
+  findings are optional follow-ups.
+- Rarity and available workarounds may affect severity, never blocker status.
+  The effort to fix a problem affects neither decision.
+- Rate the **severity** of each finding by its worst credible outcome.
   - **High**: lost or exposed data, wrong costs, or an action the current
     session did not request.
   - **Medium**: a workflow fails or misleads, but data and session survive.
