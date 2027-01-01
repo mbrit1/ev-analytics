@@ -25,12 +25,31 @@ prerequisites below, and it is reported by the owner without captures.
   closed from the app switcher.
 - Reopened offline: a spinner, then the sign-in screen. Spinner duration was not
   recorded.
-- After reconnecting: the password was needed. How long the sign-in screen was
-  left before that was not recorded.
+- After reconnecting: first reported as needing the password. How long the
+  sign-in screen was left before that was not recorded. See the correction
+  below.
 
-The access token lifetime, the stored sign-in, the refresh request and the local
-database were not inspected. The run therefore cannot tell a refused refresh
-from a renewal that had not happened yet.
+The access token lifetime, the stored sign-in and the local database were not
+inspected.
+
+### Correction from the server logs
+
+The live project's logs and session record were read on 2027-01-01. Times are
+CET.
+
+- On 2026-12-31 at 23:44 the server refused a renewal from the phone
+  (`refresh_token_not_found`), and a password sign-in followed seconds later.
+  Data requests continued until 23:54. This does not match the reported start
+  of the offline period, 23:40. The cause of that refusal is unknown.
+- From then until the app was opened again at about 16:25 on 2027-01-01, the
+  logs show no password sign-in and no renewal attempt.
+- At 16:25 the app opened online without a password, and the session record
+  shows that the sign-in from 23:44 was renewed.
+
+The server therefore had not refused the sign-in that the phone held in the
+morning. The sign-in screen was most likely shown before a renewal had happened,
+but this is not proven. How long the app takes to return by itself on that
+screen is still unmeasured.
 
 ## Failed refresh or confirmed sign-out
 
@@ -159,7 +178,7 @@ Continue from case 3. Reconnect. Do not type anything. Time how long the sign-in
 
 | | Safari expected | Safari observed | Safari evidence | PWA expected | PWA observed | PWA evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| Entry | Returns without a password, in about 60 seconds and at most about 2 minutes | PENDING | PENDING | Same | Q0: **Differs.** Needed the password. Time waited not recorded. Q1, Q2: PENDING | Q0: owner report, live app. Q1, Q2: PENDING |
+| Entry | Returns without a password, in about 60 seconds and at most about 2 minutes | PENDING | PENDING | Same | Q0: Unresolved. No return observed on the screen, time not recorded. Opened later without a password, see [correction](#correction-from-the-server-logs). Q1, Q2: PENDING | Q0: owner report and server logs, live app. Q1, Q2: PENDING |
 | Visible | Sign-in screen, then the app with stored history | PENDING | PENDING | Same | PENDING | PENDING |
 | Pending work | Kept | PENDING | PENDING | Same | PENDING | PENDING |
 | Replay | Download, then upload of changes that are ready | PENDING | PENDING | Same | PENDING | PENDING |
@@ -279,7 +298,8 @@ evidence:
   phone is unobserved. With an empty queue, the other unfilled rows and the
   long-idle variant of case 3.
 - The app commit, both wait durations and why the password was needed after
-  reconnecting.
+  reconnecting. The [correction](#correction-from-the-server-logs) was added
+  after this acceptance.
 
 With these gaps accepted, #426 can be closed. Removing the test project,
 install or profile is a separate step that needs its own authorization.
