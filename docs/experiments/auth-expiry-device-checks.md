@@ -257,6 +257,7 @@ No answer is assumed for a decision without one.
    app opens, and say why it is taking time.
 5. **Upload after reconnect.** May a saved receipt wait until the driver returns to
    the app or chooses **Retry sync**?
+   **Answered by the owner on 2027-01-01:** yes. Keep the current behavior.
 6. **Another owner on this phone.** Should B be able to sign in while A's changes
    are still queued? B then sees a warning and cannot sign out.
 
