@@ -281,5 +281,5 @@ evidence:
 - The app commit, both wait durations and why the password was needed after
   reconnecting.
 
-Until then #426 stays open. Removing the test project, install or profile is a
-separate step that needs its own authorization.
+With these gaps accepted, #426 can be closed. Removing the test project,
+install or profile is a separate step that needs its own authorization.
