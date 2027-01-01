@@ -66,6 +66,10 @@ Calibration and odometer checks still use the full local history.
 
 Both plots share a month selection independent of the reporting period.
 Select a month in either plot, use the arrow keys or step with the buttons.
+At either end, the unavailable arrow retains keyboard focus and ignores
+further activation. Values sit above the plots on mobile. With the sidebar,
+they move to the left when the card has at least 40rem of content width,
+so enlarged text can still stack.
 A missing month keeps its position and breaks the line. A missing fee breaks
 only the cost line. The selected month explains the gap, and a table provides
 text equivalents for all twelve months to screen readers. Suspect or

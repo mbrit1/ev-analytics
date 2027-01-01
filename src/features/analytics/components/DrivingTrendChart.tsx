@@ -42,7 +42,7 @@ export function DrivingTrendChart({ label, unit, color, points, selected, select
   }
 
   return (
-    <div className="grid items-center gap-2 py-3 @min-[42rem]/trends:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="grid items-center gap-2 py-3 md:@min-[40rem]/trends:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h3 className="font-medium">{label}</h3>
         <p className="flex flex-wrap items-baseline gap-x-2 font-semibold text-primary tabular-nums">

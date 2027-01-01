@@ -12,7 +12,7 @@ import { consumption, reasons } from './drivingLabels'
 const full = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' })
 const short = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric' })
 const monthName = new Intl.DateTimeFormat('en-GB', { month: 'long' })
-const arrow = 'grid size-[44px] shrink-0 place-items-center rounded-xl text-primary disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent-text'
+const arrow = 'grid size-[44px] shrink-0 place-items-center rounded-xl text-primary aria-disabled:[&>svg]:opacity-40 focus-visible:outline-2 focus-visible:outline-accent-text'
 
 /** Monthly results independent of the selected reporting period. */
 export interface DrivingTrendsProps {
@@ -30,6 +30,7 @@ export function DrivingTrends({ months, layoutMode, error, onReviewSession }: Dr
   const index = months?.findIndex(m => m.date.getTime() === picked) ?? -1
   const selected = index < 0 ? (months?.length ?? 0) - 1 : index
   const current = months?.[selected]
+  // Keep the arrows focusable at either end and ignore out-of-range activation.
   function select(i: number) {
     if (months?.[i]) setPicked(months[i].date.getTime())
   }
@@ -73,9 +74,9 @@ export function DrivingTrends({ months, layoutMode, error, onReviewSession }: Dr
           </div>
           {current && months && (
             <div className="flex w-full items-center justify-between rounded-xl @max-[9rem]/trends:flex-wrap bg-primary/5 @min-[36rem]/trends:w-[18rem]">
-              <button type="button" className={arrow} aria-label="Previous trend month" disabled={selected === 0} onClick={() => select(selected - 1)}><ChevronLeft size={18} /></button>
+              <button type="button" className={arrow} aria-label="Previous trend month" aria-disabled={selected === 0} onClick={() => select(selected - 1)}><ChevronLeft size={18} /></button>
               <span className="text-center font-semibold text-primary @max-[9rem]/trends:order-first @max-[9rem]/trends:w-full">{full.format(current.date)}</span>
-              <button type="button" className={arrow} aria-label="Next trend month" disabled={selected === months.length - 1} onClick={() => select(selected + 1)}><ChevronRight size={18} /></button>
+              <button type="button" className={arrow} aria-label="Next trend month" aria-disabled={selected === months.length - 1} onClick={() => select(selected + 1)}><ChevronRight size={18} /></button>
             </div>
           )}
         </div>
@@ -92,15 +93,17 @@ export function DrivingTrends({ months, layoutMode, error, onReviewSession }: Dr
             </div>
             {current.result.status === 'unavailable' && !current.result.ambiguous.length && <p>{reasons[current.result.reason]}</p>}
             <ReadingWarnings result={current.result} onReviewSession={onReviewSession} />
-            <table className="sr-only">
-              <caption>Driving trends by month</caption>
-              <thead><tr><th>Month</th><th>Driving cost incl. base fees</th><th>Consumption</th></tr></thead>
-              <tbody>{months.map(({ date }, i) => (
-                <tr key={date.getTime()}><th scope="row">{full.format(date)}</th>
-                  {metrics.map(metric => <td key={metric.label}>{describe(metric, i)}</td>)}
-                </tr>
-              ))}</tbody>
-            </table>
+            <div className="sr-only">
+              <table>
+                <caption>Driving trends by month</caption>
+                <thead><tr><th>Month</th><th>Driving cost incl. base fees</th><th>Consumption</th></tr></thead>
+                <tbody>{months.map(({ date }, i) => (
+                  <tr key={date.getTime()}><th scope="row">{full.format(date)}</th>
+                    {metrics.map(metric => <td key={metric.label}>{describe(metric, i)}</td>)}
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
             <p className="text-right text-xs">{monthName.format(latest.date)} in progress</p>
           </>
         ) : <p aria-busy="true">Loading driving trends…</p>}

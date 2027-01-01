@@ -896,7 +896,65 @@ describe('AnalyticsPage', () => {
     expect(trends.getByText('Add odometer and start SoC to at least two sessions', { selector: 'p' })).toBeVisible()
     await user.click(trends.getByRole('button', { name: 'Previous trend month' }))
     expect(trends.getByText('December 2026', { selector: 'span' })).toBeVisible()
-    expect(trends.getByRole('button', { name: 'Next trend month' })).toBeEnabled()
+    expect(trends.getByRole('button', { name: 'Next trend month' })).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('keeps focus on each trend arrow when reaching the end of the range', async () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({ date: new Date(2026, i, 1), result: measured }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    const user = userEvent.setup()
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const previous = screen.getByRole('button', { name: 'Previous trend month' })
+    const next = screen.getByRole('button', { name: 'Next trend month' })
+    const cost = screen.getByRole('slider', { name: 'Driving cost incl. base fees' })
+
+    // Act
+    cost.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    previous.focus()
+    await user.keyboard('{Enter}{Enter}')
+
+    // Assert
+    expect(previous).toHaveFocus()
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    expect(cost).toHaveAttribute('aria-valuenow', '1')
+
+    // Act
+    cost.focus()
+    await user.keyboard('{End}{ArrowLeft}')
+    next.focus()
+    await user.keyboard('[Space][Space]')
+
+    // Assert
+    expect(next).toHaveFocus()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    expect(cost).toHaveAttribute('aria-valuenow', '12')
+  })
+
+  it('breaks both lines at missing months and only the cost line at a missing fee', () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i, 1),
+      result: i === 4 ? { status: 'unavailable' as const, reason: 'distance' as const, suspects: [], ambiguous: [] }
+        : { ...measured, centsPer100Km: i === 8 ? null : 820 },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const [cost, energy] = within(screen.getByRole('region', { name: 'Driving trends' })).getAllByRole('slider')
+    function segments(chart: HTMLElement) {
+      // Read the month positions of plotted segments, excluding horizontal grid lines.
+      const month = (x: string) => Math.floor(parseFloat(x) * 12 / 100) + 1
+      return Array.from(chart.querySelectorAll('line[x1][x2]'), line =>
+        [month(line.getAttribute('x1')!), month(line.getAttribute('x2')!)])
+    }
+
+    // Assert
+    const shared = [[1, 2], [2, 3], [3, 4], [6, 7], [7, 8]]
+    expect(segments(cost)).toEqual([...shared, [10, 11], [11, 12]])
+    expect(segments(energy)).toEqual([...shared, [8, 9], [9, 10], [10, 11], [11, 12]])
   })
 
   it('synchronizes both charts through gaps and fee problems independently of the reporting period', async () => {
@@ -927,7 +985,7 @@ describe('AnalyticsPage', () => {
     expect(cost).toHaveAttribute('aria-valuenow', '10')
     await user.keyboard('{Home}')
     expect(trends.getByText('0,00')).toBeVisible()
-    expect(trends.getByRole('button', { name: 'Previous trend month' })).toBeDisabled()
+    expect(trends.getByRole('button', { name: 'Previous trend month' })).toHaveAttribute('aria-disabled', 'true')
     await user.click(trends.getByRole('button', { name: 'Next trend month' }))
     expect(energy).toHaveAttribute('aria-valuenow', '2')
     expect(summary).toHaveAccessibleName(periodLabel ?? '')
