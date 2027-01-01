@@ -241,12 +241,10 @@ No answer is assumed for a decision without one.
 2. **Device trust.** If not, what makes this phone trusted enough to open without
    a verified sign-in, and for how long? Should it show history or only accept a
    new receipt?
-   **Answered in part by the owner on 2027-01-01:** an earlier sign-in on this
-   phone is enough, with no extra unlock step,
-   for 30 days counted from the last
-   successful server check. Offline, show only limited history on screen; all
-   data stays stored on the phone. Show the last 5 sessions and hide
-   analytics while offline.
+   **Answered by the owner on 2027-01-01:** an earlier sign-in on this phone is
+   enough, with no extra unlock step, for 30 days counted from the last
+   successful server check. Offline, show the last 5 sessions and hide
+   analytics. All data stays stored on the phone.
 3. **Confirmed end of sign-in.** Once the server refuses the refresh, should entry
    stay blocked until the password is entered, even if that loses an open form?
    **Answered by the owner on 2027-01-01:** let the driver finish and save an
@@ -260,13 +258,17 @@ No answer is assumed for a decision without one.
    **Answered by the owner on 2027-01-01:** yes. Keep the current behavior.
 6. **Another owner on this phone.** Should B be able to sign in while A's changes
    are still queued? B then sees a warning and cannot sign out.
+   **Answered by the owner on 2027-01-01:** leave it as it is. The owner accepts
+   that the other account cannot sign out on this phone while the first owner's
+   changes are queued. It gets out only if its sign-in ends from elsewhere, for
+   example by signing out on another device. Sign-out stays unchanged.
 
 ## Completion
 
 - [ ] Every observed cell is filled, or the owner has accepted the gap by name.
 - [ ] iOS version, app commit and dates are recorded. The live app run has its
       iOS version and dates, but no verified app commit.
-- [ ] The decisions above are answered or moved to their own issues.
+- [x] The decisions above are answered or moved to their own issues.
 
 Until then #426 stays open. Removing the test project, install or profile is a
 separate step that needs its own authorization.
