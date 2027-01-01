@@ -64,8 +64,8 @@ These instructions apply to the entire repository. Human contributors should sta
 
 ## Browser Validation
 
-- For layout, focus, touch target or chart changes, use the relevant
-  [browser checks in enyaq-ui](.agents/skills/enyaq-ui/SKILL.md#browser-checks)
+- For layout, label text, focus, touch target or chart changes, use the
+  relevant [browser checks in enyaq-ui](.agents/skills/enyaq-ui/SKILL.md#browser-checks)
   during implementation and review.
 - Use available browser tooling for local preview, visual and responsive checks, screenshots, console inspection, DOM/style inspection, network inspection, and keyboard/focus checks.
 - For local browser previews, start Vite on loopback with an explicit available
