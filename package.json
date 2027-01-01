@@ -23,7 +23,7 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
-    "@hookform/resolvers": "^7.0.34",
+    "@hookform/resolvers": "^7.0.38",
     "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.5",
     "dexie": "^4.4.7",
