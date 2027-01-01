@@ -43,7 +43,7 @@ These instructions apply to the entire repository. Human contributors should sta
 
 ## Review and Behavioral Evidence
 
-- For code review, use [enyaq-review](.agents/skills/enyaq-review/SKILL.md) and [project standards](CODING_STANDARDS.md). Include the relevant guidance in each independent reviewer’s brief.
+- For code review, use [enyaq-review](.agents/skills/enyaq-review/SKILL.md) and [project standards](CODING_STANDARDS.md). Give each independent reviewer the path to the review skill and the section to apply.
 - Review the complete diff and run integration-level validation before handoff. After behavioral review fixes, obtain independent follow-up on the changes and affected paths. Report the reviewed revision, any later differences and unresolved findings.
 - When sharing work, establish non-overlapping file ownership and preserve others' changes. Resolve scope, architecture, product, and security decisions before implementation; return unresolved decisions to the responsible maintainer.
 - For delegated domain, security, sync, persistence, migration, transaction, or concurrency behavior, pause after RED evidence for acknowledgement by the coordinating reviewer before implementation. Other non-trivial delegated behavioral changes also require this checkpoint; small, localized, low-risk work may report RED and GREEN together.
