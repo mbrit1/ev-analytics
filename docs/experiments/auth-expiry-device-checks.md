@@ -265,10 +265,21 @@ No answer is assumed for a decision without one.
 
 ## Completion
 
-- [ ] Every observed cell is filled, or the owner has accepted the gap by name.
-- [ ] iOS version, app commit and dates are recorded. The live app run has its
-      iOS version and dates, but no verified app commit.
+- [x] Every observed cell is filled, or the owner has accepted the gap by name.
+- [x] iOS version, app commit and dates are recorded, or the gap is accepted. The
+      live app run has its iOS version and dates, but no verified app commit.
 - [x] The decisions above are answered or moved to their own issues.
+
+**Gaps accepted by the owner on 2027-01-01.** They stay PENDING and are not
+evidence:
+
+- Safari, every case.
+- Installed PWA, cases 1, 2, 4, 6, 7 and 8.
+- Installed PWA, cases 3 and 5 with unsent changes, so their survival on the
+  phone is unobserved. With an empty queue, the other unfilled rows and the
+  long-idle variant of case 3.
+- The app commit, both wait durations and why the password was needed after
+  reconnecting.
 
 Until then #426 stays open. Removing the test project, install or profile is a
 separate step that needs its own authorization.
