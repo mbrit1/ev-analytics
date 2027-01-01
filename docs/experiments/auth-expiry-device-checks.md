@@ -247,6 +247,8 @@ No answer is assumed for a decision without one.
    successful server check. What the app shows is undecided.
 3. **Confirmed end of sign-in.** Once the server refuses the refresh, should entry
    stay blocked until the password is entered, even if that loses an open form?
+   **Answered by the owner on 2027-01-01:** let the driver finish and save an
+   open form on the phone first, then ask for the password.
 4. **Waiting.** Are about 26 seconds of spinner, and about a minute on the
    sign-in screen after reconnecting, acceptable without an explanation?
 5. **Upload after reconnect.** May a saved receipt wait until the driver returns to
