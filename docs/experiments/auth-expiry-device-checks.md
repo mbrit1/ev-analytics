@@ -4,11 +4,33 @@ Evidence sheet for [#426](https://github.com/mbrit1/ev-analytics/issues/426).
 It asks what the driver can do at a charger without reception once the sign-in
 has expired, and what happens to unsent changes on reconnect.
 
-**Status: no device has been tested.** Every observation is PENDING. Expected
+**Status: one partial iPhone run on the live app.** Only the installed PWA with
+an empty queue, in cases 3 and 5, has observations. See
+[Live app run](#live-app-run). Everything else is PENDING. Expected
 results come from code at `a508a98`, with case 8 updated for the replay fix in
 `8af6cf5`, and from the desktop simulation described
 [below](#where-the-expected-results-come-from). They are predictions, not
 evidence about an iPhone. Running this sheet needs explicit authorization.
+
+## Live app run
+
+The owner chose one phone check on the live app instead of the full sheet, with
+no disposable project, local backend or simulator run. It did not meet the
+prerequisites below, and it is reported by the owner without captures.
+
+- Device and app: iPhone, iOS 27.3.1, installed Home Screen app against the live
+  project. The app commit was **not verified**.
+- Queue: Q0. The app showed **Synced** with nothing pending beforehand.
+- Offline from 2026-12-31 23:40 to 2027-01-01 08:30, with Wi-Fi off. The app was
+  closed from the app switcher.
+- Reopened offline: a spinner, then the sign-in screen. Spinner duration was not
+  recorded.
+- After reconnecting: the password was needed. How long the sign-in screen was
+  left before that was not recorded.
+
+The access token lifetime, the stored sign-in, the refresh request and the local
+database were not inspected. The run therefore cannot tell a refused refresh
+from a renewal that had not happened yet.
 
 ## Failed refresh or confirmed sign-out
 
@@ -113,8 +135,8 @@ Go offline. Wait 6 minutes. Close the app from the app switcher and reopen it, s
 
 | | Safari expected | Safari observed | Safari evidence | PWA expected | PWA observed | PWA evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| Entry | **Not available.** Spinner for up to about 26 seconds, then the sign-in screen. Signing in fails offline. An unsaved form is lost | PENDING | PENDING | Same | PENDING | PENDING |
-| Visible | No records. Nothing says that data is kept | PENDING | PENDING | Same | PENDING | PENDING |
+| Entry | **Not available.** Spinner for up to about 26 seconds, then the sign-in screen. Signing in fails offline. An unsaved form is lost | PENDING | PENDING | Same | Q0: Not available. Spinner, duration not recorded, then the sign-in screen. Q1, Q2: PENDING | Q0: owner report, live app. Q1, Q2: PENDING |
+| Visible | No records. Nothing says that data is kept | PENDING | PENDING | Same | Q0: Sign-in screen. Q1, Q2: PENDING | Q0: owner report, live app. Q1, Q2: PENDING |
 | Pending work | Kept but not mentioned | PENDING | PENDING | Same | PENDING | PENDING |
 | Replay | None | PENDING | PENDING | Same | PENDING | PENDING |
 | Duplicates, disclosure | None | PENDING | PENDING | Same | PENDING | PENDING |
@@ -137,7 +159,7 @@ Continue from case 3. Reconnect. Do not type anything. Time how long the sign-in
 
 | | Safari expected | Safari observed | Safari evidence | PWA expected | PWA observed | PWA evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| Entry | Returns without a password, in about 60 seconds and at most about 2 minutes | PENDING | PENDING | Same | PENDING | PENDING |
+| Entry | Returns without a password, in about 60 seconds and at most about 2 minutes | PENDING | PENDING | Same | Q0: **Differs.** Needed the password. Time waited not recorded. Q1, Q2: PENDING | Q0: owner report, live app. Q1, Q2: PENDING |
 | Visible | Sign-in screen, then the app with stored history | PENDING | PENDING | Same | PENDING | PENDING |
 | Pending work | Kept | PENDING | PENDING | Same | PENDING | PENDING |
 | Replay | Download, then upload of changes that are ready | PENDING | PENDING | Same | PENDING | PENDING |
@@ -230,7 +252,8 @@ No answer is assumed here.
 ## Completion
 
 - [ ] Every observed cell is filled, or the owner has accepted the gap by name.
-- [ ] iOS version, app commit and dates are recorded.
+- [ ] iOS version, app commit and dates are recorded. The live app run has its
+      iOS version and dates, but no verified app commit.
 - [ ] The decisions above are answered or moved to their own issues.
 
 Until then #426 stays open. Removing the test project, install or profile is a
