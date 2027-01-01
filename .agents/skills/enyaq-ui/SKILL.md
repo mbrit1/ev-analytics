@@ -67,3 +67,26 @@ Use both themes as evidence when asking the guardian to review the rendered UI.
 Request a further guardian review when an unresolved question requires rendered
 evidence. Distinguish browser checks from physical-device or assistive-technology
 checks.
+
+## Browser checks
+
+Choose checks for the behavior that changed. Pair visual inspection with
+measurements in the running app. Record the state, viewport, theme, text
+size and observed result. Mark checks you could not run as unverified.
+
+- **Page width.** Compare the document element’s `scrollWidth` and
+  `clientWidth` at narrow widths and 200% text. Investigate any extra page
+  width, including visually hidden content. Keep intentional scrolling
+  inside its designated region.
+- **Responsive layout.** Check both sides of the relevant breakpoint with
+  the app navigation present. Compare rendered bounds to verify the intended
+  order and alignment. Include a compact desktop with the sidebar expanded
+  when it reduces the available width.
+- **Keyboard focus.** Reach controls by keyboard and activate them through
+  boundary states, including when a control becomes disabled or disappears.
+  Check the active element and visible focus indicator after the update.
+- **Touch targets.** Measure the interactive element’s rendered width and
+  height against the 44 × 44 CSS pixel minimum, including cramped layouts.
+- **Charts.** Exercise populated and unavailable data. Where gaps matter,
+  use known values on both sides of a missing point and verify which points
+  the chart connects. Check each series separately when availability differs.
