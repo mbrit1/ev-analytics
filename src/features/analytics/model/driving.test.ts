@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChargingPlan } from '../../charging-plans'
 import type { ChargingSession } from '../../charging-sessions'
-import { createDrivingCalculator } from './driving'
+import { calculateDrivingTrends, createDrivingCalculator } from './driving'
 
 const november = { startUtc: new Date(2026, 10, 1), endUtc: new Date(2026, 11, 1) }
 const noPlans = { status: 'ready' as const, planVersions: [] }
@@ -273,6 +273,21 @@ describe('Driving per 100 km', () => {
       pricing_context: 'standard', ad_hoc_pricing: undefined,
     }
   }
+
+  it('anchors twelve months to today, including fees and excluding later readings this month', () => {
+    // Arrange: November has seven fee days. December has no receipts. January 20 is still ahead.
+    const tariff = plan('a')
+    const calculate = createDrivingCalculator([...calibration, qualify(1, tariff),
+      charge(5, 0, 60), charge(11, 1000, 40), charge(63, 2000, 60), charge(81, 3000, 40)])
+    // Act
+    const months = calculateDrivingTrends(calculate, { status: 'ready', planVersions: [tariff] }, new Date(2027, 0, 15))
+    // Assert
+    expect(months).toHaveLength(12)
+    expect(months[0].date).toEqual(new Date(2026, 1, 1))
+    expect(months[9].result).toMatchObject({ status: 'ready', centsPer100Km: 843.3, kwhPer100Km: 20.5 })
+    expect(months[10].result).toMatchObject({ status: 'unavailable', reason: 'readings' })
+    expect(months[11]).toMatchObject({ date: new Date(2027, 0, 1), result: { status: 'unavailable', reason: 'readings' } })
+  })
 
   it('counts both measured dates and rounds qualifying fees once per provider, outside the energy rate', () => {
     // Arrange: Seven days of November. Each provider adds 233 cents, even without a charge in the interval.

@@ -57,6 +57,7 @@ const emptyMonthlyQuery = {
   previousResult: monthlyResult,
   comparison: emptyComparison,
   driving: null,
+  trends: null,
   providerBreakdown: emptyProviderBreakdown,
   isProviderBreakdownLoading: false,
   isLoading: false,
@@ -239,6 +240,7 @@ describe('AnalyticsPage', () => {
       return {
         result: calculateMonthlySessionSpend(sessions, period),
         driving: null,
+        trends: null,
         providerBreakdown: calculateBillingProviderBreakdown(sessions, period),
         previousResult: monthlyResult,
         comparison: emptyComparison,
@@ -364,6 +366,7 @@ describe('AnalyticsPage', () => {
       return {
         result,
         driving: null,
+        trends: null,
         providerBreakdown: calculateBillingProviderBreakdown(sessions, period),
         previousResult,
         comparison: comparePreviousPeriod(result, previousResult, period, previousPeriod),
@@ -503,6 +506,7 @@ describe('AnalyticsPage', () => {
       return {
         result: monthlyResult,
         driving: null,
+        trends: null,
         providerBreakdown: calculateBillingProviderBreakdown([], period),
         isLoading: false,
         isProviderBreakdownLoading: false,
@@ -558,6 +562,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useMonthlySessionSpend).mockImplementation((period) => ({
       result: monthlyResult,
       driving: null,
+      trends: null,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
       isProviderBreakdownLoading: false,
@@ -614,6 +619,7 @@ describe('AnalyticsPage', () => {
     vi.mocked(useMonthlySessionSpend).mockImplementation((period) => ({
       result: monthlyResult,
       driving: null,
+      trends: null,
       providerBreakdown: calculateBillingProviderBreakdown([], period),
       isLoading: false,
       isProviderBreakdownLoading: false,
@@ -809,6 +815,7 @@ describe('AnalyticsPage', () => {
         result: current,
         previousResult: prior,
         driving: null,
+        trends: null,
         providerBreakdown: emptyProviderBreakdown,
         comparison: { status: 'compared', spending: { status: 'percentage', percentage: 25 }, energy: { status: 'percentage', percentage: 10 }, priceDifferenceEurPerKwh: 0.03 },
         isLoading: false,
@@ -869,6 +876,122 @@ describe('AnalyticsPage', () => {
     status: 'ready' as const, firstDate: new Date(2026, 10, 2), lastDate: new Date(2026, 10, 29),
     distanceKm: 1000, centsPer100Km: 820, kwhPer100Km: 20.5, suspects: [], ambiguous: [],
   }
+
+  it('keeps twelve selectable gaps across New Year even with no readings', async () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i + 1, 1),
+      result: { status: 'unavailable' as const, reason: 'readings' as const, suspects: [], ambiguous: [] },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    const user = userEvent.setup()
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const trends = within(screen.getByRole('region', { name: 'Driving trends' }))
+    // Assert
+    expect(trends.getByText('Last 12 months · Feb 2026 – Jan 2027')).toBeVisible()
+    expect(trends.getByText('January 2027', { selector: 'span' })).toBeVisible()
+    expect(trends.getByText('January in progress')).toBeVisible()
+    expect(trends.getAllByRole('rowheader')).toHaveLength(12)
+    expect(trends.getByText('Add odometer and start SoC to at least two sessions', { selector: 'p' })).toBeVisible()
+    await user.click(trends.getByRole('button', { name: 'Previous trend month' }))
+    expect(trends.getByText('December 2026', { selector: 'span' })).toBeVisible()
+    expect(trends.getByRole('button', { name: 'Next trend month' })).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('keeps focus on each trend arrow when reaching the end of the range', async () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({ date: new Date(2026, i, 1), result: measured }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    const user = userEvent.setup()
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const previous = screen.getByRole('button', { name: 'Previous trend month' })
+    const next = screen.getByRole('button', { name: 'Next trend month' })
+    const cost = screen.getByRole('slider', { name: 'Driving cost incl. base fees' })
+
+    // Act
+    cost.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    previous.focus()
+    await user.keyboard('{Enter}{Enter}')
+
+    // Assert
+    expect(previous).toHaveFocus()
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    expect(cost).toHaveAttribute('aria-valuenow', '1')
+
+    // Act
+    cost.focus()
+    await user.keyboard('{End}{ArrowLeft}')
+    next.focus()
+    await user.keyboard('[Space][Space]')
+
+    // Assert
+    expect(next).toHaveFocus()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    expect(cost).toHaveAttribute('aria-valuenow', '12')
+  })
+
+  it('breaks both lines at missing months and only the cost line at a missing fee', () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i, 1),
+      result: i === 4 ? { status: 'unavailable' as const, reason: 'distance' as const, suspects: [], ambiguous: [] }
+        : { ...measured, centsPer100Km: i === 8 ? null : 820 },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+
+    // Act
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const [cost, energy] = within(screen.getByRole('region', { name: 'Driving trends' })).getAllByRole('slider')
+    function segments(chart: HTMLElement) {
+      // Read the month positions of plotted segments, excluding horizontal grid lines.
+      const month = (x: string) => Math.floor(parseFloat(x) * 12 / 100) + 1
+      return Array.from(chart.querySelectorAll('line[x1][x2]'), line =>
+        [month(line.getAttribute('x1')!), month(line.getAttribute('x2')!)])
+    }
+
+    // Assert
+    const shared = [[1, 2], [2, 3], [3, 4], [6, 7], [7, 8]]
+    expect(segments(cost)).toEqual([...shared, [10, 11], [11, 12]])
+    expect(segments(energy)).toEqual([...shared, [8, 9], [9, 10], [10, 11], [11, 12]])
+  })
+
+  it('synchronizes both charts through gaps and fee problems independently of the reporting period', async () => {
+    // Arrange
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i, 1),
+      result: i === 9 ? { status: 'unavailable' as const, reason: 'distance' as const, suspects: [], ambiguous: [] }
+        : { ...measured, centsPer100Km: i === 10 ? null : i === 0 ? 0 : 820, kwhPer100Km: i === 10 ? 16.2 : 20.5 },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    const user = userEvent.setup()
+    render(<AnalyticsPage onAddSession={vi.fn()} />)
+    const region = screen.getByRole('region', { name: 'Driving trends' })
+    const trends = within(region)
+    const [cost, energy] = trends.getAllByRole('slider')
+    const summary = screen.getByRole('heading', { name: /summary,/i })
+    const periodLabel = summary.getAttribute('aria-label')
+    // Act
+    cost.focus()
+    await user.keyboard('{ArrowLeft}')
+    // Assert
+    expect(cost).toHaveAttribute('aria-valuetext', 'November 2026, Base fee unavailable')
+    expect(energy).toHaveAttribute('aria-valuetext', 'November 2026, 16,2 kWh / 100 km')
+    expect(trends.getByText('16,2')).toBeVisible()
+    energy.focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(trends.getByText('Not enough distance yet', { selector: 'p' })).toBeVisible()
+    expect(cost).toHaveAttribute('aria-valuenow', '10')
+    await user.keyboard('{Home}')
+    expect(trends.getByText('0,00')).toBeVisible()
+    expect(trends.getByRole('button', { name: 'Previous trend month' })).toHaveAttribute('aria-disabled', 'true')
+    await user.click(trends.getByRole('button', { name: 'Next trend month' }))
+    expect(energy).toHaveAttribute('aria-valuenow', '2')
+    expect(summary).toHaveAccessibleName(periodLabel ?? '')
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(cost).toHaveAttribute('aria-valuetext', 'February 2026, 8,20 € / 100 km')
+  })
 
   it.each(['sidebar', 'bottom-dock'] as const)('leads with measured Driving and explains the inputs on %s', async mode => {
     // Arrange
@@ -944,17 +1067,46 @@ describe('AnalyticsPage', () => {
     expect(card).not.toHaveTextContent(/previous period/i)
   })
 
+  const warningRow = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
+    id, user_id: 'driver', session_timestamp: new Date(2026, 10, 4), odometer_km,
+    provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
+    session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
+    created_at: new Date(), updated_at: new Date(),
+  })
+
+  it('opens the suspect or conflicting session for the selected trend month', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    const onReviewSession = vi.fn()
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      date: new Date(2026, i, 1),
+      result: i === 9 ? {
+        status: 'unavailable' as const, reason: 'ambiguous' as const, suspects: [],
+        ambiguous: [warningRow('first', 1000), warningRow('second', 500)],
+      } : { ...measured, suspects: i === 10 ? [warningRow('typo', 99999)] : [] },
+    }))
+    vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, trends: months })
+    render(<AnalyticsRoute onAddSession={vi.fn()} onReviewSession={onReviewSession} />)
+    const trends = within(screen.getByRole('region', { name: 'Driving trends' }))
+    const previous = trends.getByRole('button', { name: 'Previous trend month' })
+    // Act
+    await user.click(previous)
+    // Assert
+    expect(trends.getByText('1 odometer value looks wrong')).toBeVisible()
+    await user.click(trends.getByRole('button', { name: /Review 99.999 km/ }))
+    expect(onReviewSession).toHaveBeenCalledWith('typo')
+    await user.click(previous)
+    expect(trends.queryByText('1 odometer value looks wrong')).toBeNull()
+    expect(trends.getAllByRole('button', { name: /^Review/ })).toHaveLength(2)
+    await user.click(trends.getByRole('button', { name: /Review 500 km/ }))
+    expect(onReviewSession).toHaveBeenLastCalledWith('second')
+  })
+
   it('separates a definite typo from two readings with equally good repairs', () => {
     // Arrange
-    const row = (id: string, odometer_km: number): ChargingSession & { odometer_km: number } => ({
-      id, user_id: 'driver', session_timestamp: new Date(2026, 10, 4), odometer_km,
-      provider_name_snapshot: 'Home', charging_type: 'AC', kwh_billed: 30, total_cost: 900,
-      session_mode: 'plan', provider_id: 'p', tariff_plan_id: 't', applied_session_fee: 0,
-      created_at: new Date(), updated_at: new Date(),
-    })
     const selected = {
       status: 'unavailable' as const, reason: 'ambiguous' as const,
-      suspects: [row('typo', 99999)], ambiguous: [row('first', 1000), row('second', 500)],
+      suspects: [warningRow('typo', 99999)], ambiguous: [warningRow('first', 1000), warningRow('second', 500)],
     }
     vi.mocked(useMonthlySessionSpend).mockReturnValue({ ...emptyMonthlyQuery, driving: { selected, previous: measured } })
     // Act

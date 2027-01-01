@@ -1,5 +1,5 @@
 import type { ChargingSession } from '../../charging-sessions'
-import { localDayNumber, type AnalyticsPeriodBounds } from './analyticsPeriods'
+import { createMonthPeriod, getCalendarMonth, shiftCalendarMonth, localDayNumber, type AnalyticsPeriodBounds } from './analyticsPeriods'
 import { roundNonNegativeRationalCents } from './baseFees'
 import { checkDrivingOdometers, contradicts, hasOdometer, type WithOdometer } from './drivingOdometers'
 import { feesForInterval, type TariffHistory } from './providerBaseFees'
@@ -172,4 +172,21 @@ export function createDrivingCalculator(sessions: readonly ChargingSession[]) {
       centsPer100Km,
     }
   }
+}
+
+/** One local month and its measured interval, including gaps. */
+export interface DrivingMonth {
+  date: Date
+  result: DrivingResult
+}
+
+/** Reuses the full-history calibration and odometer checks across the calendar window. */
+export function calculateDrivingTrends(
+  calculate: ReturnType<typeof createDrivingCalculator>, history: TariffHistory, now: Date,
+): DrivingMonth[] {
+  const current = getCalendarMonth(now)
+  return Array.from({ length: 12 }, (_, i) => {
+    const period = createMonthPeriod(shiftCalendarMonth(current, i - 11), now)
+    return { date: period.startUtc, result: calculate(period, history) }
+  })
 }
