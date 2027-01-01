@@ -1,50 +1,44 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
-const deployPointerPath = resolve(repositoryRoot, '.wrangler/deploy/config.json')
-const deployPointer = JSON.parse(readFileSync(deployPointerPath, 'utf8'))
-const generatedConfigPath = resolve(dirname(deployPointerPath), deployPointer.configPath)
-const generatedConfig = JSON.parse(readFileSync(generatedConfigPath, 'utf8'))
-const assetsDirectory = resolve(dirname(generatedConfigPath), generatedConfig.assets?.directory ?? '')
+const assetsDirectory = resolve(repositoryRoot, '.cloudflare/output/v1/workers/default/assets')
 const indexHtml = readFileSync(resolve(assetsDirectory, 'index.html'), 'utf8')
 const securityHeaders = readFileSync(resolve(assetsDirectory, '_headers'), 'utf8')
 const jsPath = indexHtml.match(/<script[^>]+src="([^"]+\.js)"/)?.[1]
 const cssPath = indexHtml.match(/<link[^>]+href="([^"]+\.css)"/)?.[1]
 const expectedCsp = securityHeaders.match(/^  Content-Security-Policy: (.+)$/m)?.[1]
 
-if (!deployPointer.configPath || !jsPath || !cssPath || !expectedCsp || !generatedConfig.assets?.directory) {
-  throw new Error('Build dist/ first; expected generated deploy pointer, Wrangler config, security headers, index.html, JS, and CSS assets.')
+if (!jsPath || !cssPath || !expectedCsp) {
+  throw new Error('Expected security headers, JS and CSS in the built Worker assets.')
 }
 
 const port = await getAvailablePort()
 const origin = `http://127.0.0.1:${port}`
-const wranglerPath = new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url)
-const wrangler = spawn(process.execPath, [
-  fileURLToPath(wranglerPath),
-  'dev',
-  '--config',
-  generatedConfigPath,
-  '--ip',
+const vitePath = new URL('../node_modules/vite/bin/vite.js', import.meta.url)
+const preview = spawn(process.execPath, [
+  fileURLToPath(vitePath),
+  'preview',
+  '--host',
   '127.0.0.1',
   '--port',
   String(port),
-  '--local',
+  '--strictPort',
 ], {
   cwd: repositoryRoot,
   stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, NO_COLOR: '1', WRANGLER_SEND_METRICS: 'false' },
+  env: { ...process.env, NO_COLOR: '1' },
 })
 const failuresForCurrentRun = []
 
-let wranglerOutput = ''
-wrangler.stdout.setEncoding('utf8').on('data', (chunk) => { wranglerOutput += chunk })
-wrangler.stderr.setEncoding('utf8').on('data', (chunk) => { wranglerOutput += chunk })
+let previewOutput = ''
+preview.stdout.setEncoding('utf8').on('data', (chunk) => { previewOutput += chunk })
+preview.stderr.setEncoding('utf8').on('data', (chunk) => { previewOutput += chunk })
 
 try {
   await waitForServer()
@@ -132,8 +126,8 @@ try {
     console.log('Worker asset HTTP checks passed.')
   }
 } finally {
-  wrangler.kill('SIGTERM')
-  await waitForExit(wrangler)
+  preview.kill('SIGTERM')
+  await waitForExit(preview)
 }
 
 async function check(label, run) {
@@ -148,21 +142,21 @@ async function check(label, run) {
 async function waitForServer() {
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
-    if (wrangler.exitCode !== null) {
-      throw new Error(`Wrangler exited before becoming ready.\n${wranglerOutput}`)
+    if (preview.exitCode !== null || preview.signalCode !== null) {
+      throw new Error(`Worker preview exited before becoming ready.\n${previewOutput}`)
     }
 
     try {
       const response = await request(origin, { timeout: 1_000 })
       if (response.status < 500) return
     } catch {
-      // Wrangler is still booting or the local port is not open yet.
+      // Worker preview is still booting or the local port is not open yet.
     }
 
     await delay(250)
   }
 
-  throw new Error(`Timed out waiting for local Wrangler.\n${wranglerOutput}`)
+  throw new Error(`Timed out waiting for local Worker preview.\n${previewOutput}`)
 }
 
 function request(url, { timeout = 5_000, ...options } = {}) {

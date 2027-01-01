@@ -53,7 +53,8 @@ supabase/dump/
 .claude/previews/
 .claude/worktrees/
 
-# wrangler files
+# Cloudflare local state and build output
 .wrangler
+.cloudflare
 .dev.vars*
 !.dev.vars.example

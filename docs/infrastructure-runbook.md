@@ -598,12 +598,17 @@ FROM public.providers;
 
 ## Deploy to Cloudflare
 
-The application is deployed with Wrangler using the configuration in `wrangler.jsonc`. The `npm run deploy` command builds the Vite application before running `wrangler deploy`.
+The Cloudflare Vite plugin reads `cloudflare.config.ts` and writes the Worker
+bundle and client assets to `.cloudflare/output/v1/workers/default`.
+Use the project-local Cloudflare CLI installed by `npm ci`. The previous
+Wrangler workflow and any leftover `dist/client` files are obsolete.
+`npm run preview` builds and serves the package locally in the Workers runtime.
+`npm run deploy` rebuilds it and runs `cf deploy --prebuilt`.
 
-1. Authenticate Wrangler for the target Cloudflare account:
+1. Authenticate the Cloudflare CLI for the target Cloudflare account:
 
    ```bash
-   npx wrangler login
+   npx cf auth login
    ```
 
 2. Ensure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are available to the build, either through `.env.local` on a trusted maintainer machine or through protected CI environment variables.
@@ -613,13 +618,18 @@ The application is deployed with Wrangler using the configuration in `wrangler.j
    npm run lint && npm run test -- --run && npm run build
    ```
 
-4. Deploy:
+4. Check the packaged Worker without publishing. Confirm that the CLI reports the ASSETS binding and the intended Worker name is `ev-analytics` in the generated `worker.config.json`. Then deploy only with release approval.
+
+   ```bash
+   node scripts/check-worker-assets.mjs
+   npx cf deploy --prebuilt --dry-run
+   ```
 
    ```bash
    npm run deploy
    ```
 
-5. Open the deployed URL reported by Wrangler and verify:
+5. Open the deployed URL reported by the Cloudflare CLI and verify:
    - the SPA loads on a direct route and after refresh;
    - authentication succeeds;
    - existing data loads;
@@ -633,7 +643,7 @@ shell for a missing extensionless page path only on browser GET navigation,
 excluding `/assets` and `/icons`. Other misses return 404. Workbox applies
 the same exclusions to its offline navigation fallback. The build job checks
 that the tariff list, tariff form, and sync engine belong to the static startup
-graph and probes the generated deployment with local Wrangler. To run the HTTP
+graph and probes the generated deployment with Vite preview in the Workers runtime. To run the HTTP
 probe after a local build, use `node scripts/check-worker-assets.mjs`.
 
 Run the browser checks below on an isolated HTTPS test origin using two

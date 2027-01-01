@@ -48,8 +48,9 @@ persistence.
 
 ## App delivery and updates
 
-Vite builds the app and Wrangler deploys it to Cloudflare Workers static
-assets ([ADR 007](adr/007-cloudflare-workers-static-assets.md)).
+Vite builds the Worker and its static assets from
+[cloudflare.config.ts](../cloudflare.config.ts). Vite preview and the Cloudflare
+CLI use the same build output ([ADR 007](adr/007-cloudflare-workers-static-assets.md)).
 
 - A generated service worker precaches the build, so the app can open offline.
 - A new service worker activates and takes control without asking. An open

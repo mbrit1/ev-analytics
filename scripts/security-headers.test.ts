@@ -67,10 +67,21 @@ describe('security headers', () => {
       env,
       stdio: 'pipe',
     })
-    const clientOutput = `${repositoryRoot}/dist/client`
+    const workerOutput = `${repositoryRoot}/.cloudflare/output/v1/workers/default`
+    const config = JSON.parse(readFileSync(`${workerOutput}/worker.config.json`, 'utf8'))
+    const clientOutput = `${workerOutput}/assets`
     const headers = readFileSync(`${clientOutput}/_headers`, 'utf8')
 
     // Assert
+    expect(config).toMatchObject({
+      name: 'ev-analytics',
+      compatibilityDate: '2026-05-14',
+      compatibilityFlags: ['nodejs_compat'],
+      observability: { enabled: true },
+      assets: { notFoundHandling: 'none' },
+      env: { ASSETS: { type: 'assets' } },
+    })
+    expect(existsSync(`${workerOutput}/bundle/${config.manifest.mainModule}`)).toBe(true)
     expect(headers).toMatch(/^\/\*\n/)
     expect(headers).toContain("connect-src 'self' https://project.supabase.co")
     expect(headers).toContain("manifest-src 'self'")
