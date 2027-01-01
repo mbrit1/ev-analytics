@@ -241,6 +241,9 @@ No answer is assumed for a decision without one.
 2. **Device trust.** If not, what makes this phone trusted enough to open without
    a verified sign-in, and for how long? Should it show history or only accept a
    new receipt?
+   **Answered in part by the owner on 2027-01-01:** an earlier sign-in on this
+   phone is enough, with no extra unlock step, for a limited time. The length of
+   the limit and what the app shows are undecided.
 3. **Confirmed end of sign-in.** Once the server refuses the refresh, should entry
    stay blocked until the password is entered, even if that loses an open form?
 4. **Waiting.** Are about 26 seconds of spinner, and about a minute on the
