@@ -253,6 +253,8 @@ No answer is assumed for a decision without one.
    open form on the phone first, then ask for the password.
 4. **Waiting.** Are about 26 seconds of spinner, and about a minute on the
    sign-in screen after reconnecting, acceptable without an explanation?
+   **Answered by the owner on 2027-01-01:** keep the sign-in check before the
+   app opens, and say why it is taking time.
 5. **Upload after reconnect.** May a saved receipt wait until the driver returns to
    the app or chooses **Retry sync**?
 6. **Another owner on this phone.** Should B be able to sign in while A's changes
