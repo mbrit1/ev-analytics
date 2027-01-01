@@ -75,9 +75,13 @@ measurements in the running app. Record the state, viewport, theme, text
 size and observed result. Mark checks you could not run as unverified.
 
 - **Page width.** Compare the document element’s `scrollWidth` and
-  `clientWidth` at narrow widths and 200% text. Investigate any extra page
-  width, including visually hidden content. Keep intentional scrolling
-  inside its designated region.
+  `clientWidth` at narrow widths and 200% root text. Measure the real screen
+  in the states with the longest text, including unavailable reasons, not
+  only populated examples. Investigate any extra page width, including
+  visually hidden content. Keep intentional scrolling inside its designated
+  region.
+- **Text wrapping.** At 200% root text, check labels for mid-word breaks and
+  clipping. A page without extra width can still be unreadable.
 - **Responsive layout.** Check both sides of the relevant breakpoint with
   the app navigation present. Compare rendered bounds to verify the intended
   order and alignment. Include a compact desktop with the sidebar expanded
