@@ -65,7 +65,9 @@ if the tariff has current or upcoming prices, even free ones. If any paid
 overlap belongs to a retired tariff, the form names the latest final active
 day among those tariffs, including later free prices. Otherwise multiple
 overlaps or a version starting on or after the proposed start prevent a
-switch. A paid candidate must cover at least one day.
+switch. A paid candidate must cover at least one day. Stored periods with
+equal start and exclusive end remain in the snapshot but supply no prices.
+If historical versions overlap, the latest end determines the last active day.
 
 The offer keeps the submitted prices, the exact version ID and the whole
 opened tariff snapshot. Even staged provider writes roll back. Confirmation

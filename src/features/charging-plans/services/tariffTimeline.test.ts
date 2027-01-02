@@ -604,6 +604,44 @@ describe('tariff timeline rules', () => {
       expect(await storedState()).toEqual(before);
     });
 
+    it('keeps empty periods in the snapshot without letting them extend the last day', async () => {
+      // Arrange: A stored future version has no active days.
+      const tomorrow = utc('2026-08-17');
+      const future = utc('2026-12-01');
+      await db.charging_plans.bulkAdd([
+        buildPlan({ monthly_base_fee: 499, valid_to: tomorrow }),
+        buildPlan({ id: 'empty', valid_from: future, valid_to: future }),
+      ]);
+      const request = await offer();
+      expect(request.tariff.openedVersions.map(({ id }) => id)).toEqual(['current', 'empty']);
+
+      // Act
+      vi.setSystemTime(tomorrow);
+
+      // Assert: Both a confirmation and a fresh add respect retirement.
+      await expectRefusal(() => changeTariff(request), 'retired');
+      await expect(addTariff(candidate)).rejects.toMatchObject({
+        decision: { kind: 'retired', finalActiveDate: '2026-08-16' },
+      });
+    });
+
+    it('ignores stored empty periods in both the offer and the resulting prices', async () => {
+      // Arrange: One empty period is inside the candidate, another inside the shortened version.
+      await db.charging_plans.bulkAdd([
+        buildPlan({ monthly_base_fee: 499 }),
+        { ...otherPaid, valid_from: stamp, valid_to: stamp },
+        buildPlan({ id: 'empty', valid_from: utc('2026-03-01'), valid_to: utc('2026-03-01') }),
+      ]);
+      const request = await offer();
+
+      // Act
+      await changeTariff(request);
+
+      // Assert
+      expect((await db.charging_plans.get('current'))?.valid_to).toEqual(candidate.valid_from);
+      expect(await db.charging_plans.count()).toBe(5);
+    });
+
     it('refuses prices that retired at UTC midnight without any edit', async () => {
       // Arrange
       await db.charging_plans.add(buildPlan({ monthly_base_fee: 499, valid_to: utc('2026-08-17') }));

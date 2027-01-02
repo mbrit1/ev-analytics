@@ -15,7 +15,8 @@ import {
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
-import { AddPaidTariffOverlapError } from '../model/paidTariffSwitch';
+import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import { AddPaidTariffOverlapError, hasPricePeriod } from '../model/paidTariffSwitch';
 import type { OpenedTariff, TariffChange } from '../model/tariffChanges';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
@@ -237,6 +238,8 @@ const UNAVAILABLE_COPY: Record<TariffEditTarget['kind'], { title: string; descri
 };
 
 function describeSwitchFailure(error: unknown): string {
+  // A conflict in the resulting prices already names the tariff and dates to correct.
+  if (error instanceof PaidTariffOverlapError) return error.message;
   if (error instanceof TariffChangeRefusedError) {
     switch (error.reason) {
       case 'changed':
@@ -716,7 +719,7 @@ export function TariffList({
           incumbentName={pendingPaidTariffSwitch.incumbent.name}
           candidateName={pendingPaidTariffSwitch.candidate.name}
           incumbentHasLaterPrices={pendingPaidTariffSwitch.openedVersions.some(
-            (version) => version.valid_from.getTime() > pendingPaidTariffSwitch.incumbent.valid_from.getTime(),
+            (version) => hasPricePeriod(version) && version.valid_from.getTime() > pendingPaidTariffSwitch.incumbent.valid_from.getTime(),
           )}
           candidateStart={pendingPaidTariffSwitch.candidate.valid_from}
           returnFocus={returnFocusToCreateForm}

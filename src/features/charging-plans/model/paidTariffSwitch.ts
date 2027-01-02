@@ -1,6 +1,6 @@
 import type { ChargingPlan } from '../../../infra/db';
 import { findPaidTariffConflicts, PaidTariffOverlapError } from './chargingPlanInvariants';
-import { buildLogicalTariffs, getLogicalTariffKey } from './logicalTariffs';
+import { addUtcDays, buildLogicalTariffs, formatUtcDate, getLogicalTariffKey, sortPlansByStartDate } from './logicalTariffs';
 
 /** A paid overlap either identifies one version to shorten or explains why none can be offered. */
 export type PaidTariffConflict = { conflicts: readonly ChargingPlan[] } & (
@@ -9,26 +9,37 @@ export type PaidTariffConflict = { conflicts: readonly ChargingPlan[] } & (
   | { kind: 'ineligible'; reason: 'multiple' | 'not-earlier' | 'same-tariff' }
 );
 
+/** A stored empty period belongs in the snapshot but supplies no prices or fees. */
+export function hasPricePeriod(version: Pick<ChargingPlan, 'valid_from' | 'valid_to'>): boolean {
+  return version.valid_to == null || version.valid_from.getTime() !== version.valid_to.getTime();
+}
+
 /** Decides from one provider history, including free prices that can keep a tariff editable. */
 export function evaluatePaidTariffSwitch(
   candidate: ChargingPlan,
   providerVersions: readonly ChargingPlan[],
   today: Date,
 ): { kind: 'none' } | PaidTariffConflict {
-  const conflicts = findPaidTariffConflicts(candidate, providerVersions);
+  const conflicts = findPaidTariffConflicts(candidate, providerVersions.filter(hasPricePeriod));
   if (!conflicts.length) return { kind: 'none' };
 
   const affected = new Set(conflicts.map(getLogicalTariffKey));
-  const tariffs = buildLogicalTariffs(providerVersions.filter((version) => (
+  const history = providerVersions.filter((version) => (
     version.user_id === candidate.user_id && version.provider_id === candidate.provider_id
     && !version.deleted_at && affected.has(getLogicalTariffKey(version))
-  )), today);
+  ));
+  const tariffs = buildLogicalTariffs(history.filter(hasPricePeriod), today);
 
-  // The driver needs a start date beyond every retired tariff, even with multiple overlaps.
-  const retired = tariffs.filter(({ lifecycle }) => lifecycle.kind === 'retired')
-    .sort((a, b) => (b.lifecycle.finalActiveDate ?? '').localeCompare(a.lifecycle.finalActiveDate ?? ''))[0];
-  if (retired?.lifecycle.finalActiveDate) {
-    return { kind: 'retired', conflicts, name: retired.name, finalActiveDate: retired.lifecycle.finalActiveDate };
+  // With overlapping stored history, the last version to start may not be the last to end.
+  let retired: { name: string; end: Date } | undefined;
+  for (const tariff of tariffs) {
+    if (tariff.lifecycle.kind !== 'retired') continue;
+    for (const { valid_to: end } of tariff.versions) {
+      if (end && (!retired || end > retired.end)) retired = { name: tariff.name, end };
+    }
+  }
+  if (retired) {
+    return { kind: 'retired', conflicts, name: retired.name, finalActiveDate: formatUtcDate(addUtcDays(retired.end, -1)) };
   }
 
   if (conflicts.length !== 1) return { kind: 'ineligible', conflicts, reason: 'multiple' };
@@ -39,7 +50,7 @@ export function evaluatePaidTariffSwitch(
     return { kind: 'ineligible', conflicts, reason: 'not-earlier' };
   }
 
-  return { kind: 'eligible', conflicts, incumbent, versions: tariffs[0].versions };
+  return { kind: 'eligible', conflicts, incumbent, versions: sortPlansByStartDate(history) };
 }
 
 /** Only a refused add carries a switch decision from the transaction that found the overlap. */

@@ -18,6 +18,7 @@ const max = { ...later, id: 'other', name: 'Max' };
 describe('paid tariff switch eligibility', () => {
   it.each([
     ['no tariffs', pro, []],
+    ['an empty paid interval', pro, [{ ...later, valid_to: later.valid_from }]],
     ['no fee on the new tariff', { ...pro, monthly_base_fee: 0 }, [plus]],
     ['no existing fee', pro, [free]],
     ['adjacent prices', { ...pro, valid_from: day('04-01') }, [march]],
@@ -67,6 +68,10 @@ describe('paid tariff switch eligibility', () => {
     ['yesterday', [{ ...march, valid_to: day('06-01') }], 'Plus', '2027-05-31'],
     ['before another retired tariff', [march, { ...max, valid_to: day('06-01') }], 'Max', '2027-05-31'],
     ['before a current tariff', [march, max], 'Plus', '2027-03-31'],
+    ['before an empty future period', [march, { ...free, valid_from: day('07-01'), valid_to: day('07-01') }], 'Plus', '2027-03-31'],
+    ['after a shorter overlapping free period', [
+      march, { ...free, valid_from: day('02-01'), valid_to: day('02-28') },
+    ], 'Plus', '2027-03-31'],
     ['after free prices', [march, { ...free, valid_to: day('06-01') }], 'Plus', '2027-05-31'],
   ] as const)('reports the final day when paid prices ended %s', (_case, versions, name, finalActiveDate) => {
     // Arrange and Act

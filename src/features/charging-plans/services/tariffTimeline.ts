@@ -5,7 +5,7 @@ import {
   type Provider,
   type ProviderPlanSelection,
 } from '../../../infra/db';
-import { AddPaidTariffOverlapError, evaluatePaidTariffSwitch } from '../model/paidTariffSwitch';
+import { AddPaidTariffOverlapError, evaluatePaidTariffSwitch, hasPricePeriod } from '../model/paidTariffSwitch';
 import { assertNoPaidTariffOverlap } from '../model/chargingPlanInvariants';
 import { hydrateChargingPlanDates, normalizeTariffName, sortPlansByStartDate, startOfUtcDay } from '../model/logicalTariffs';
 import {
@@ -154,7 +154,8 @@ async function saveChange(request: Exclude<TariffChange, DeleteTariffChange>): P
 
     if (opened) {
       assertUnchangedSinceOpened(versions, opened.openedVersions);
-      assertNotRetired(versions, change.kind === 'switch-paid' ? today : now);
+      if (change.kind === 'switch-paid') assertNotRetired(versions.filter(hasPricePeriod), today);
+      else assertNotRetired(versions, now);
     }
 
     const writes = buildTariffWrites(change, { now, today, versions, providerVersions: stored.providerVersions });
@@ -164,14 +165,20 @@ async function saveChange(request: Exclude<TariffChange, DeleteTariffChange>): P
     // A switch ends the opened tariff on purpose, and removed prices leave their days empty
     // when no earlier ones continue, so both may leave a gap there.
     const allowsGap = change.kind === 'switch-paid' || change.kind === 'remove-upcoming';
-    assertResultingTimelines(writes, opened && { name: opened.name, versions }, stored, now, allowsGap);
+    // Compare every opened row above, but only actual price periods can overlap.
+    const paidAdd = change.kind === 'add' && change.plan.monthly_base_fee > 0;
+    const timelines: StoredTariffs = paidAdd || change.kind === 'switch-paid' ? {
+      versionsOf: (name) => stored.versionsOf(name).filter(hasPricePeriod),
+      providerVersions: () => stored.providerVersions().filter(hasPricePeriod),
+    } : stored;
+    assertResultingTimelines(writes, opened && { name: opened.name, versions }, timelines, now, allowsGap);
 
     if (change.kind === 'add') {
       const candidate = writes[0].plan;
       const decision = evaluatePaidTariffSwitch(candidate, stored.providerVersions(), today);
       if (decision.kind !== 'none') throw new AddPaidTariffOverlapError(candidate, decision);
     } else {
-      assertNoPaidTariffOverlap(writes.map(({ plan }) => plan), stored.providerVersions());
+      assertNoPaidTariffOverlap(writes.map(({ plan }) => plan), timelines.providerVersions());
     }
 
     for (const write of writes) {

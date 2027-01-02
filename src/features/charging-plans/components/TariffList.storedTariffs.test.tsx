@@ -514,6 +514,27 @@ describe('TariffList with stored tariffs', () => {
       }
     });
 
+    it('names an existing fee conflict outside the proposed dates when the resulting timeline is invalid', async () => {
+      // Arrange: Max conflicts with the part of Plus that the switch would keep.
+      await addPaidVersion('plus', addUtcDays(today, -50), null);
+      await addPaidVersion('max', addUtcDays(today, -30), start, 'Max');
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const before = await plansByStart();
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        `“Max” already has a monthly base fee from ${formatLongDisplayDate(addUtcDays(today, -30))}`,
+      );
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
     it('still offers a switch from a tariff whose last day is today', async () => {
       // Arrange: The paid tariff applies for the last time today.
       await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(today, 1));

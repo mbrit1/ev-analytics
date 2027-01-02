@@ -1,5 +1,5 @@
 import type { ChargingPlan, Provider } from '../../../infra/db';
-import { evaluatePaidTariffSwitch } from './paidTariffSwitch';
+import { evaluatePaidTariffSwitch, hasPricePeriod } from './paidTariffSwitch';
 import {
   addUtcDays,
   formatLongDisplayDate,
@@ -377,7 +377,7 @@ function retire(change: RetireTariffChange, { now, versions }: TariffChangeConte
 function prepareCandidate(plan: ChargingPlan): ChargingPlan {
   const candidate = hydrateChargingPlanDates(plan);
   // An empty replacement could end a paid tariff without supplying even one day of prices.
-  if (candidate.monthly_base_fee > 0 && candidate.valid_to?.getTime() === candidate.valid_from.getTime()) {
+  if (candidate.monthly_base_fee > 0 && !hasPricePeriod(candidate)) {
     throw new TariffChangeRefusedError('dates', '“Valid to” must not be before “Valid from”.');
   }
   return candidate;
