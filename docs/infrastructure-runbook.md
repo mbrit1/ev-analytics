@@ -609,7 +609,12 @@ Wrangler workflow and any leftover `dist/client` files are obsolete.
 
    ```bash
    npx cf auth login
+   npx cf auth whoami
    ```
+
+   Confirm that `whoami` lists the intended account. If it lists several, set
+   `CLOUDFLARE_ACCOUNT_ID` to the intended one before deploying. The dry run in
+   step 4 does not report the account.
 
 2. Ensure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are available to the build, either through `.env.local` on a trusted maintainer machine or through protected CI environment variables.
 3. Run the standard verification gate:
@@ -618,12 +623,14 @@ Wrangler workflow and any leftover `dist/client` files are obsolete.
    npm run lint && npm run test -- --run && npm run build
    ```
 
-4. Check the packaged Worker without publishing. Confirm that the CLI reports the ASSETS binding and the intended Worker name is `ev-analytics` in the generated `worker.config.json`. Then deploy only with release approval.
+4. Check the packaged Worker without publishing. Confirm that the CLI reports the ASSETS binding and the intended Worker name is `ev-analytics` in the generated `worker.config.json`.
 
    ```bash
    node scripts/check-worker-assets.mjs
    npx cf deploy --prebuilt --dry-run
    ```
+
+   Deploy only with release approval:
 
    ```bash
    npm run deploy
