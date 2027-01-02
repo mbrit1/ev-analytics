@@ -8,7 +8,7 @@ import featureBoundaries from './scripts/eslint-feature-boundaries.mjs'
 
 export default defineConfig([
   // .claude holds local agent worktrees, which are other checkouts of this repository.
-  globalIgnores(['dist', '.claude/**']),
+  globalIgnores(['dist', '.cloudflare/**', '.claude/**']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

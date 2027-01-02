@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
@@ -67,10 +67,25 @@ describe('security headers', () => {
       env,
       stdio: 'pipe',
     })
-    const clientOutput = `${repositoryRoot}/dist/client`
+    const workerOutput = `${repositoryRoot}/.cloudflare/output/v1/workers/default`
+    const config = JSON.parse(readFileSync(`${workerOutput}/worker.config.json`, 'utf8'))
+    const clientOutput = `${workerOutput}/assets`
     const headers = readFileSync(`${clientOutput}/_headers`, 'utf8')
 
     // Assert
+    expect(config).toMatchObject({
+      name: 'ev-analytics',
+      compatibilityDate: '2026-05-14',
+      compatibilityFlags: ['nodejs_compat'],
+      observability: { enabled: true },
+      assets: { notFoundHandling: 'none' },
+      env: { ASSETS: { type: 'assets' } },
+    })
+    // PWA files and headers belong only in the client assets, never in the Worker bundle.
+    expect(readdirSync(`${workerOutput}/bundle`).sort()).toEqual([
+      config.manifest.mainModule,
+      `${config.manifest.mainModule}.map`,
+    ])
     expect(headers).toMatch(/^\/\*\n/)
     expect(headers).toContain("connect-src 'self' https://project.supabase.co")
     expect(headers).toContain("manifest-src 'self'")
