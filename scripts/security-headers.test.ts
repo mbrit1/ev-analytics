@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
@@ -81,7 +81,11 @@ describe('security headers', () => {
       assets: { notFoundHandling: 'none' },
       env: { ASSETS: { type: 'assets' } },
     })
-    expect(existsSync(`${workerOutput}/bundle/${config.manifest.mainModule}`)).toBe(true)
+    // PWA files and headers belong only in the client assets, never in the Worker bundle.
+    expect(readdirSync(`${workerOutput}/bundle`).sort()).toEqual([
+      config.manifest.mainModule,
+      `${config.manifest.mainModule}.map`,
+    ])
     expect(headers).toMatch(/^\/\*\n/)
     expect(headers).toContain("connect-src 'self' https://project.supabase.co")
     expect(headers).toContain("manifest-src 'self'")
