@@ -1575,7 +1575,7 @@ describe('TariffList', () => {
     await waitFor(() => {
       expect(changeTariff.mock.calls).toEqual([
         [{ kind: 'add', plan: candidate }],
-        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+        [{ kind: 'switch-paid', incumbentVersionId: incumbent.id, tariff: openedIncumbent(incumbent), plan: candidate }],
       ]);
     });
     expect(candidate.id).not.toBe(retiredFinalVersion.id);
@@ -1887,7 +1887,7 @@ describe('TariffList', () => {
     await waitFor(() => {
       expect(changeTariff.mock.calls).toEqual([
         [{ kind: 'add', plan: candidate }],
-        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+        [{ kind: 'switch-paid', incumbentVersionId: incumbent.id, tariff: openedIncumbent(incumbent), plan: candidate }],
       ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });

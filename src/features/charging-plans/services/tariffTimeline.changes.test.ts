@@ -652,7 +652,7 @@ describe('tariff changes', () => {
       await db.charging_plans.bulkAdd([buildPlan({ monthly_base_fee: 499 }), buildPlan({ id: 'free', name: 'Free' })]);
 
       // Act: Switch in September.
-      await changeTariff({ kind: 'switch-paid', tariff: await openTariff(), plan: replacement });
+      await changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff: await openTariff(), plan: replacement });
 
       // Assert: The end is queued before the replacement, so the fees never overlap on the server.
       expect(await db.charging_plans.get('current')).toMatchObject({ valid_to: utc('2026-09-01') });
@@ -678,7 +678,7 @@ describe('tariff changes', () => {
 
       // Act and Assert: The opened tariff keeps its end date.
       await expectNothingWritten(
-        () => changeTariff({ kind: 'switch-paid', tariff, plan: { ...replacement, ...overrides } }),
+        () => changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff, plan: { ...replacement, ...overrides } }),
         message,
       );
     });
@@ -689,7 +689,10 @@ describe('tariff changes', () => {
       const tariff = await openTariff();
 
       // Act and Assert: A tariff the user did not confirm is never ended.
-      await expectNothingWritten(() => changeTariff({ kind: 'switch-paid', tariff, plan: replacement }), oneEarlier);
+      await expectNothingWritten(
+        () => changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff, plan: replacement }),
+        'The prices to end have changed',
+      );
     });
   });
 

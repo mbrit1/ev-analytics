@@ -3,7 +3,8 @@ import { db, type ChargingPlan, type ChargingSession, type ProviderPlanSelection
 import { formatLongDisplayDate } from '../model/logicalTariffs';
 import { TariffChangeRefusedError } from '../model/tariffChangeRefusal';
 import { snapshotTariffVersions } from '../model/tariffTimelineRules';
-import type { OpenedTariff } from '../model/tariffChanges';
+import { AddPaidTariffOverlapError } from '../model/paidTariffSwitch';
+import type { OpenedTariff, SwitchPaidTariffChange } from '../model/tariffChanges';
 import { ProviderReferenceUnavailableError } from './providerService';
 import { changeTariff } from './tariffTimeline';
 import 'fake-indexeddb/auto';
@@ -64,6 +65,7 @@ const addPromotion = (tariff: OpenedTariff) => changeTariff({
 const retire = (tariff: OpenedTariff) => changeTariff({ kind: 'retire', tariff, lastDay: utc('2026-08-16') });
 const switchAway = (tariff: OpenedTariff) => changeTariff({
   kind: 'switch-paid',
+  incumbentVersionId: 'current',
   tariff,
   plan: buildPlan({
     id: 'candidate', name: 'New', valid_from: utc('2026-08-20'), valid_to: utc('2026-09-01'), monthly_base_fee: 999,
@@ -112,7 +114,7 @@ const seedOverlappingTariff = () => db.charging_plans.bulkAdd([
 ]);
 
 const storedState = () => Promise.all([
-  db.providers.toArray(), db.charging_plans.toArray(), db.provider_plan_selections.toArray(), db.sync_outbox.toArray(),
+  db.providers.toArray(), db.charging_plans.toArray(), db.provider_plan_selections.toArray(), db.sync_outbox.toArray(), db.sessions.toArray(),
 ]);
 
 const expectRefusal = async (
@@ -463,6 +465,7 @@ describe('tariff timeline rules', () => {
 
     // Act and Assert: The provider-level rule applies whichever change adds the fee.
     await expectRefusal(() => change(opened), 'paid-overlap');
+    await expect(change(opened)).rejects.not.toBeInstanceOf(AddPaidTariffOverlapError);
   });
 
   it('refuses overwriting a stored version when adding a tariff', async () => {
@@ -489,6 +492,224 @@ describe('tariff timeline rules', () => {
     await expectRefusal(
       () => addTariff(buildPlan({ ac_price_per_kwh: 45.5 })), 'prices', 'AC price must be a whole number of cents.',
     );
+  });
+
+  describe('confirming a paid switch', () => {
+    const candidate = buildPlan({
+      id: 'new', name: 'Pro', monthly_base_fee: 999, valid_from: utc('2026-07-01'), valid_to: utc('2026-09-01'),
+    });
+
+    /** Keep a prior queue entry and obtain consent facts from a real attempted add. */
+    async function offer(plan = candidate): Promise<SwitchPaidTariffChange> {
+      await addTariff(buildPlan({ id: 'free', name: 'Free' }));
+      const before = await storedState();
+      const error = await addTariff(plan).catch((failure: unknown) => failure);
+      expect(await storedState()).toEqual(before);
+      if (!(error instanceof AddPaidTariffOverlapError) || error.decision.kind !== 'eligible') {
+        throw new Error('Expected a paid switch offer.');
+      }
+      const { incumbent, versions } = error.decision;
+      return {
+        kind: 'switch-paid', incumbentVersionId: incumbent.id, plan: error.candidate,
+        tariff: {
+          name: incumbent.name, userId: incumbent.user_id, providerId: incumbent.provider_id,
+          openedVersions: snapshotTariffVersions(versions),
+        },
+      };
+    }
+
+    it('refuses the wrong version ID even if the opened tariff is unchanged', async () => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+
+      // Act and Assert
+      await expectRefusal(() => changeTariff({ ...request, incumbentVersionId: 'upcoming' }), 'changed');
+    });
+
+    it('keeps normalized same-name overlaps out of both add and direct switch', async () => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+      const plan = { ...candidate, name: '  LIdL ' };
+
+      // Act and Assert
+      await expectRefusal(() => addTariff(plan), 'overlap');
+      await expectRefusal(() => changeTariff({ ...request, plan }), 'paid-overlap');
+    });
+
+    const otherPaid = buildPlan({ id: 'other', name: 'Max', monthly_base_fee: 299 });
+    const updateCurrent = (fields: Partial<ChargingPlan>) => db.charging_plans.update('current', fields);
+    const addOther = () => db.charging_plans.add(otherPaid);
+    const stamp = utc('2026-08-16');
+
+    it.each<[string, () => Promise<unknown>, TariffChangeRefusedError['reason']]>([
+      ['the timestamp changes', () => updateCurrent({ updated_at: stamp }), 'changed'],
+      ['the start moves', () => updateCurrent({ valid_from: utc('2026-02-01') }), 'changed'],
+      ['the end moves', () => updateCurrent({ valid_to: utc('2026-08-31') }), 'changed'],
+      ['the tariff moves', () => updateCurrent({ provider_id: 'elsewhere' }), 'changed'],
+      ['history grows', () => db.charging_plans.add(buildPlan({
+        id: 'old', name: ' LIDL ', valid_from: utc('2025-01-01'), valid_to: utc('2026-01-01'),
+      })), 'changed'],
+      ['later prices disappear', () => db.charging_plans.delete('upcoming'), 'changed'],
+      ['later notes change', () => db.charging_plans.update('upcoming', { notes: 'Edit', updated_at: stamp }), 'changed'],
+      ['the fee disappears', () => updateCurrent({ monthly_base_fee: 0 }), 'paid-overlap'],
+      ['a different tariff takes over', async () => {
+        await updateCurrent({ monthly_base_fee: 0 });
+        await addOther();
+      }, 'changed'],
+      ['history and paid overlaps both change', async () => {
+        await updateCurrent({ updated_at: stamp });
+        await addOther();
+      }, 'changed'],
+      ['new free prices would overlap Pro', () => db.charging_plans.add(buildPlan({ id: 'pro', name: ' pro ' })), 'overlap'],
+      ['another fee overlaps the shortened version only', () => db.charging_plans.add({
+        ...otherPaid, valid_to: candidate.valid_from,
+      }), 'paid-overlap'],
+    ])('preserves the intervening write when %s', async (_case, intervene, reason) => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+
+      // Act
+      await intervene();
+
+      // Assert
+      await expectRefusal(() => changeTariff(request), reason);
+    });
+
+    it('refuses a second fee that starts only after the approved prices end', async () => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer({ ...candidate, valid_to: null });
+
+      // Act
+      await db.charging_plans.add({ ...otherPaid, valid_from: utc('2026-09-01') });
+
+      // Assert
+      await expectRefusal(() => changeTariff(request), 'paid-overlap');
+    });
+
+    it.each(['missing', 'deleted', 'foreign'])('refuses a now %s provider without touching the queue', async (state) => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+      if (state === 'missing') await db.providers.delete('provider-1');
+      if (state === 'deleted') await db.providers.update('provider-1', { deleted_at: stamp });
+      if (state === 'foreign') await db.providers.update('provider-1', { user_id: 'other' });
+      const before = await storedState();
+
+      // Act and Assert
+      await expect(changeTariff(request)).rejects.toBeInstanceOf(ProviderReferenceUnavailableError);
+      expect(await storedState()).toEqual(before);
+    });
+
+    it('refuses prices that retired at UTC midnight without any edit', async () => {
+      // Arrange
+      await db.charging_plans.add(buildPlan({ monthly_base_fee: 499, valid_to: utc('2026-08-17') }));
+      const request = await offer();
+
+      // Act
+      vi.setSystemTime(utc('2026-08-17'));
+
+      // Assert
+      await expectRefusal(() => changeTariff(request), 'retired');
+    });
+
+    it.each<[string, () => Promise<unknown> | void]>([
+      ['an identical rewrite', async () => db.charging_plans.bulkPut(await db.charging_plans.toArray())],
+      ['an unrelated free tariff', () => db.charging_plans.add({ ...otherPaid, monthly_base_fee: 0 })],
+      ['an adjacent fee', () => db.charging_plans.add({ ...otherPaid, valid_from: utc('2026-09-01') })],
+      ['a provider rename', () => db.providers.update('provider-1', { name: 'Renamed' })],
+      ['a harmless midnight', () => { vi.setSystemTime(utc('2026-08-17')); }],
+      ['an edit outside the dates', () => db.charging_plans.update('past', { notes: 'Edited', updated_at: stamp })],
+      ['a positive fee change invisible to the snapshot', () => updateCurrent({ monthly_base_fee: 799 })],
+    ])('still shortens exactly the approved prices after %s', async (_case, intervene) => {
+      // Arrange
+      await seedHealthyTariff();
+      await db.charging_plans.add({ ...otherPaid, id: 'past', valid_from: utc('2025-01-01'), valid_to: utc('2026-01-01') });
+      const request = await offer();
+      await intervene();
+      const current = await db.charging_plans.get('current');
+      const later = await db.charging_plans.get('upcoming');
+
+      // Act
+      await changeTariff(request);
+
+      // Assert
+      expect(await db.charging_plans.get('current')).toEqual({ ...current, valid_to: candidate.valid_from, updated_at: expect.any(Date) });
+      expect(await db.charging_plans.get('upcoming')).toEqual(later);
+      expect(await db.sync_outbox.orderBy('id').toArray()).toMatchObject([
+        { action: 'INSERT', payload: { id: 'free' } },
+        { action: 'UPDATE', payload: { id: 'current', valid_to: candidate.valid_from } },
+        { action: 'INSERT', payload: { id: 'new', valid_to: candidate.valid_to } },
+      ]);
+    });
+
+    it.each(['row', 'queue'])('rolls back both changes if the second %s fails', async (failure) => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+      const before = await storedState();
+      if (failure === 'row') {
+        const put = db.charging_plans.put.bind(db.charging_plans);
+        vi.spyOn(db.charging_plans, 'put').mockImplementationOnce(put).mockRejectedValueOnce(new Error('second row'));
+      } else {
+        const add = db.sync_outbox.add.bind(db.sync_outbox);
+        vi.spyOn(db.sync_outbox, 'add').mockImplementationOnce(add).mockRejectedValueOnce(new Error('second queue'));
+      }
+
+      // Act and Assert
+      await expect(changeTariff(request)).rejects.toThrow(`second ${failure}`);
+      expect(await storedState()).toEqual(before);
+    });
+
+    it('never restores open-ended prices after a finite replacement or rewrites recorded costs', async () => {
+      // Arrange
+      await db.charging_plans.add(buildPlan({ monthly_base_fee: 499 }));
+      await db.provider_plan_selections.add(selection);
+      const session: ChargingSession = {
+        id: 'recorded', user_id: 'user-1', provider_id: 'provider-1', provider_name_snapshot: 'Provider',
+        session_mode: 'plan', tariff_plan_id: 'current', plan_selection_id: selection.id, price_snapshot: selection.price_snapshot,
+        session_timestamp: stamp, charging_type: 'AC', kwh_billed: 10, total_cost: 490, applied_session_fee: 0,
+        created_at: stamp, updated_at: stamp,
+      };
+      await db.sessions.add(session);
+      const request = await offer();
+
+      // Act
+      await changeTariff(request);
+
+      // Assert
+      expect(await db.charging_plans.toArray()).toMatchObject([
+        { id: 'current', valid_to: candidate.valid_from }, { id: 'free' }, { id: 'new', valid_to: candidate.valid_to },
+      ]);
+      expect(await db.sessions.toArray()).toEqual([session]);
+      expect(await db.provider_plan_selections.toArray()).toEqual([selection]);
+    });
+
+    it('refuses an empty paid interval before offering to end any prices', async () => {
+      // Arrange: The inclusive last day entered is the day before the first.
+      await seedHealthyTariff();
+
+      // Act and Assert
+      await expectRefusal(() => addTariff({ ...candidate, valid_to: candidate.valid_from }), 'dates');
+    });
+
+    it.each<[string, Partial<ChargingPlan>]>([
+      ['deleted', { deleted_at: stamp }], ['foreign', { user_id: 'other' }], ['without a fee', { monthly_base_fee: 0 }],
+      ['invalid date', { valid_from: new Date(NaN) }], ['invalid price', { session_fee: -1 }], ['reused ID', { id: 'free' }],
+      ['empty interval', { valid_to: candidate.valid_from }],
+    ])('rejects a malformed switch candidate (%s)', async (_case, fields) => {
+      // Arrange
+      await seedHealthyTariff();
+      const request = await offer();
+      const before = await storedState();
+
+      // Act and Assert
+      await expect(changeTariff({ ...request, plan: { ...candidate, ...fields } })).rejects.toThrow();
+      expect(await storedState()).toEqual(before);
+    });
   });
 
   describe('all or nothing', () => {

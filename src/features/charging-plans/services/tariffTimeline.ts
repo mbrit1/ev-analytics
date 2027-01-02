@@ -10,6 +10,7 @@ import { assertNoPaidTariffOverlap } from '../model/chargingPlanInvariants';
 import { hydrateChargingPlanDates, normalizeTariffName, sortPlansByStartDate, startOfUtcDay } from '../model/logicalTariffs';
 import {
   buildTariffWrites,
+  preparePaidSwitch,
   type DeleteTariffChange,
   type OpenedTariff,
   type TariffChange,
@@ -126,7 +127,8 @@ function assertNewProviderOwnsTariff(newProvider: Provider, plan: ChargingPlan):
   }
 }
 
-async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Promise<void> {
+async function saveChange(request: Exclude<TariffChange, DeleteTariffChange>): Promise<void> {
+  const change = request.kind === 'switch-paid' ? preparePaidSwitch(request) : request;
   const { scope, opened, newProvider } = change.kind === 'add'
     ? {
       scope: { userId: change.plan.user_id, providerId: change.plan.provider_id },
@@ -146,15 +148,16 @@ async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Pr
 
     await assertOwnedProviderReference(scope.userId, scope.providerId);
     const now = new Date();
+    const today = startOfUtcDay(now);
     const stored = await loadStoredTariffs(scope);
     const versions = opened ? stored.versionsOf(opened.name) : [];
 
     if (opened) {
       assertUnchangedSinceOpened(versions, opened.openedVersions);
-      assertNotRetired(versions, now);
+      assertNotRetired(versions, change.kind === 'switch-paid' ? today : now);
     }
 
-    const writes = buildTariffWrites(change, { now, versions, providerVersions: stored.providerVersions });
+    const writes = buildTariffWrites(change, { now, today, versions, providerVersions: stored.providerVersions });
 
     writes.forEach(({ plan }) => assertValidVersion(plan));
     await assertInsertsAreNew(writes);
@@ -165,7 +168,7 @@ async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Pr
 
     if (change.kind === 'add') {
       const candidate = writes[0].plan;
-      const decision = evaluatePaidTariffSwitch(candidate, stored.providerVersions(), startOfUtcDay(now));
+      const decision = evaluatePaidTariffSwitch(candidate, stored.providerVersions(), today);
       if (decision.kind !== 'none') throw new AddPaidTariffOverlapError(candidate, decision);
     } else {
       assertNoPaidTariffOverlap(writes.map(({ plan }) => plan), stored.providerVersions());

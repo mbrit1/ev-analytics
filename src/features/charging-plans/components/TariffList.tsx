@@ -601,6 +601,7 @@ export function TariffList({
       const { candidate, incumbent, openedVersions } = pendingPaidTariffSwitch;
       await changeTariff({
         kind: 'switch-paid',
+        incumbentVersionId: incumbent.id,
         tariff: toOpenedTariff({ providerId: incumbent.provider_id, name: incumbent.name }, openedVersions),
         plan: candidate,
       });

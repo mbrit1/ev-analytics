@@ -1,10 +1,11 @@
 import type { ChargingPlan, Provider } from '../../../infra/db';
-import { periodsOverlap } from './chargingPlanInvariants';
+import { evaluatePaidTariffSwitch } from './paidTariffSwitch';
 import {
   addUtcDays,
   formatLongDisplayDate,
   hydrateChargingPlanDates,
   resolveEffectivePlanForDate,
+  startOfUtcDay,
 } from './logicalTariffs';
 import { TariffChangeRefusedError } from './tariffChangeRefusal';
 import { assertValidVersion, findVersion, isNamingVersion, type TariffVersionSnapshot } from './tariffTimelineRules';
@@ -108,7 +109,8 @@ export interface RetireTariffChange {
 /** Ends the only tariff with a monthly fee where another one with a monthly fee starts. */
 export interface SwitchPaidTariffChange {
   kind: 'switch-paid';
-  /** The tariff to end. */
+  /** Only the version named in the offer may be shortened. */
+  incumbentVersionId: string;
   tariff: OpenedTariff;
   /** The tariff that replaces it. */
   plan: ChargingPlan;
@@ -142,14 +144,12 @@ export interface TariffVersionWrite {
 export interface TariffChangeContext {
   /** Time of the change; rows the change stamps must use it, as their queue entries do. */
   now: Date;
+  /** UTC calendar day captured from the transaction time. */
+  today: Date;
   /** Non-deleted versions of the opened tariff in date order; empty when adding a tariff. */
   versions: readonly ChargingPlan[];
   /** Non-deleted versions of all the user's tariffs at the provider. */
   providerVersions: () => readonly ChargingPlan[];
-}
-
-function startOfUtcDay(date: Date): Date {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
 function buildNewVersion(plan: ChargingPlan, now: Date): ChargingPlan {
@@ -374,8 +374,18 @@ function retire(change: RetireTariffChange, { now, versions }: TariffChangeConte
   ];
 }
 
-function switchPaid(change: SwitchPaidTariffChange, { now, versions, providerVersions }: TariffChangeContext): TariffVersionWrite[] {
-  const replacement = hydrateChargingPlanDates(change.plan);
+function prepareCandidate(plan: ChargingPlan): ChargingPlan {
+  const candidate = hydrateChargingPlanDates(plan);
+  // An empty replacement could end a paid tariff without supplying even one day of prices.
+  if (candidate.monthly_base_fee > 0 && candidate.valid_to?.getTime() === candidate.valid_from.getTime()) {
+    throw new TariffChangeRefusedError('dates', '“Valid to” must not be before “Valid from”.');
+  }
+  return candidate;
+}
+
+/** Check the submitted dates and scope before looking up or comparing stored timelines. */
+export function preparePaidSwitch(change: SwitchPaidTariffChange): SwitchPaidTariffChange {
+  const replacement = prepareCandidate(change.plan);
 
   if (replacement.user_id !== change.tariff.userId || replacement.provider_id !== change.tariff.providerId) {
     throw new Error('A paid tariff switch must stay with one user and provider');
@@ -388,21 +398,25 @@ function switchPaid(change: SwitchPaidTariffChange, { now, versions, providerVer
     throw new Error('A paid tariff switch requires a replacement with a monthly base fee');
   }
 
-  const conflicts = providerVersions().filter((version) => (
-    version.monthly_base_fee > 0
-    && periodsOverlap(replacement.valid_from, replacement.valid_to, version.valid_from, version.valid_to)
-  ));
-  const [ended] = conflicts;
+  return { ...change, plan: replacement };
+}
 
-  if (
-    conflicts.length !== 1
-    || !versions.some((version) => version.id === ended.id)
-    || ended.valid_from.getTime() >= replacement.valid_from.getTime()
-  ) {
+function switchPaid(
+  change: SwitchPaidTariffChange,
+  { now, today, versions, providerVersions }: TariffChangeContext,
+): TariffVersionWrite[] {
+  const replacement = change.plan;
+  const decision = evaluatePaidTariffSwitch(replacement, providerVersions(), today);
+  if (decision.kind !== 'eligible') {
     throw new TariffChangeRefusedError(
       'paid-overlap',
       'Switching needs exactly one earlier tariff with a monthly base fee. Correct the existing tariff dates first.',
     );
+  }
+
+  const ended = decision.incumbent;
+  if (ended.id !== change.incumbentVersionId || !versions.some((version) => version.id === ended.id)) {
+    throw new TariffChangeRefusedError('changed', 'The prices to end have changed since you opened this switch.');
   }
 
   return [
@@ -421,7 +435,7 @@ export function buildTariffWrites(
 ): TariffVersionWrite[] {
   switch (change.kind) {
     case 'add':
-      return [{ action: 'INSERT', plan: buildNewVersion(hydrateChargingPlanDates(change.plan), context.now) }];
+      return [{ action: 'INSERT', plan: buildNewVersion(prepareCandidate(change.plan), context.now) }];
     case 'edit-current':
       return editCurrent(change, context);
     case 'edit-upcoming':
