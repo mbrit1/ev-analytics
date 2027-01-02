@@ -11,12 +11,13 @@ import { useProviders } from '../hooks/useProviders';
 import {
   formatLongDisplayDate,
   getLogicalTariffKey,
+  hasPricePeriod,
   parseUtcDateInput,
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
-import { AddPaidTariffOverlapError, hasPricePeriod } from '../model/paidTariffSwitch';
+import { AddPaidTariffOverlapError } from '../model/paidTariffSwitch';
 import type { OpenedTariff, TariffChange } from '../model/tariffChanges';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
@@ -253,16 +254,13 @@ function describeSwitchFailure(error: unknown): string {
   return error instanceof Error ? error.message : 'Could not switch paid tariff.';
 }
 
-function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> | null {
+function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> {
+  const initialValues: Partial<ChargingPlan> = { provider_id: logicalTariff.providerId, name: logicalTariff.name };
   const finalVersion = logicalTariff.lifecycle.finalEffectiveVersion;
-  if (!finalVersion) return null;
+  if (!finalVersion) return initialValues;
 
-  const initialValues: Partial<ChargingPlan> = {
-    provider_id: logicalTariff.providerId,
-    name: logicalTariff.name,
-    monthly_base_fee: finalVersion.monthly_base_fee,
-    session_fee: finalVersion.session_fee,
-  };
+  initialValues.monthly_base_fee = finalVersion.monthly_base_fee;
+  initialValues.session_fee = finalVersion.session_fee;
 
   if (finalVersion.affiliation != null) initialValues.affiliation = finalVersion.affiliation;
   if (finalVersion.notes != null) initialValues.notes = finalVersion.notes;
@@ -812,7 +810,7 @@ export function TariffList({
 
       {!isShellOwnedFormVisible && resolvedSurface.kind === 'promotion' && activeSurfaceLogicalTariff && (
         <TemporaryPromotionForm
-          versions={activeSurfaceLogicalTariff.versions}
+          versions={activeSurfaceLogicalTariff.priceVersions}
           onSubmit={async (values) => {
             await changeTariff({
               kind: 'add-promotion',
@@ -983,10 +981,8 @@ export function TariffList({
                           retiredCreateButtonElementsRef.current[logicalTariff.key] = element;
                         }}
                         onClick={() => {
-                          const initialValues = buildRetiredTariffCloneDefaults(logicalTariff);
-                          if (!initialValues) return;
                           setRetiredTariffCloneDraft({
-                            initialValues,
+                            initialValues: buildRetiredTariffCloneDefaults(logicalTariff),
                             restoreFocusKey: logicalTariff.key,
                           });
                           setRetiredCloneRestoreFocusKey(null);

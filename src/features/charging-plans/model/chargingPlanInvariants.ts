@@ -1,5 +1,5 @@
 import type { ChargingPlan } from '../../../infra/db';
-import { formatLongDisplayDate, normalizeTariffName } from './logicalTariffs';
+import { formatLongDisplayDate, hasPricePeriod, normalizeTariffName } from './logicalTariffs';
 import { quoteTariffName, TariffChangeRefusedError } from './tariffChangeRefusal';
 
 /** A field-addressable plan involved in a provider-rebind tariff conflict. */
@@ -203,7 +203,7 @@ export function evaluateProviderRebindTariffConflicts(input: {
 
 /** Finds the versions whose monthly fee would be charged at the same time as the candidate's. */
 export function findPaidTariffConflicts(candidate: ChargingPlan, others: readonly ChargingPlan[]): ChargingPlan[] {
-  if (candidate.deleted_at || candidate.monthly_base_fee <= 0) {
+  if (candidate.deleted_at || candidate.monthly_base_fee <= 0 || !hasPricePeriod(candidate)) {
     return [];
   }
 
@@ -213,6 +213,7 @@ export function findPaidTariffConflicts(candidate: ChargingPlan, others: readonl
     && other.user_id === candidate.user_id
     && other.provider_id === candidate.provider_id
     && other.monthly_base_fee > 0
+    && hasPricePeriod(other)
     && periodsOverlap(candidate.valid_from, candidate.valid_to, other.valid_from, other.valid_to)
   ));
 }

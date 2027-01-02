@@ -154,6 +154,7 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     providerId: overrides.providerId ?? 'p1',
     name: overrides.name ?? 'Lidl',
     versions: overrides.versions ?? [baseline, successor],
+    priceVersions: overrides.priceVersions ?? overrides.versions ?? [baseline, successor],
     currentVersion: overrides.currentVersion ?? baseline,
     nextVersion: overrides.nextVersion === undefined ? successor : overrides.nextVersion,
     shownVersion: overrides.shownVersion ?? overrides.currentVersion ?? baseline,

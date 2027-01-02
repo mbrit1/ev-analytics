@@ -34,6 +34,19 @@ closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive last day.
 
+A version with equal start and exclusive end dates covers no days. Keep those rows in the
+opened snapshot and include them in whole-tariff renames and deletion.
+The list, editor and local changes use only actual price periods for
+availability, upcoming prices, gaps and overlaps. An empty row still
+reserves its start date under the stored name. The database ignores case
+but preserves surrounding spaces in legacy names. Before queuing any
+writes, check all remaining rows for duplicate starts, including when
+a promotion restores prices or a switch adds a replacement. A refused
+save scrolls the form to the error unless the stopped sign-out note
+already handles scrolling.
+If every row is empty, the retired entry has no last day and creating a
+new tariff from it copies only the provider and name.
+
 ## Paid tariff switch
 
 Adding a paid tariff, including one created from retired history, can shorten
@@ -65,8 +78,8 @@ if the tariff has current or upcoming prices, even free ones. If any paid
 overlap belongs to a retired tariff, the form names the latest final active
 day among those tariffs, including later free prices. Otherwise multiple
 overlaps or a version starting on or after the proposed start prevent a
-switch. A paid candidate must cover at least one day. Stored periods with
-equal start and exclusive end remain in the snapshot but supply no prices.
+switch. A new paid tariff must cover at least one day, even without a
+conflict. This restriction does not apply to a new tariff without a base fee.
 If historical versions overlap, the latest end determines the last active day.
 
 The offer keeps the submitted prices, the exact version ID and the whole

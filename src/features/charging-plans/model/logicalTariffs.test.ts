@@ -817,6 +817,21 @@ describe('logicalTariffs', () => {
     expect(logical.history[0]?.startDate).toBe('2026-01-01')
   })
 
+  it('keeps an empty future row in the snapshot without scheduling prices or extending retirement', () => {
+    // Arrange
+    const ended = buildPlan({ valid_to: utc('2026-04-01'), monthly_base_fee: 499 })
+    const empty = buildPlan({ id: 'empty', valid_from: utc('2026-09-01'), valid_to: utc('2026-09-01') })
+
+    // Act
+    const [tariff] = buildLogicalTariffs([ended, empty], utc('2026-06-01'))
+
+    // Assert
+    expect(tariff.lifecycle).toMatchObject({ kind: 'retired', finalActiveDate: '2026-03-31', finalEffectiveVersion: ended })
+    expect(tariff.nextVersion).toBeNull()
+    expect(tariff.dateLabels).toEqual([])
+    expect(tariff.versions).toEqual([ended, empty])
+  })
+
   it('derives lifecycle and final effective history from non-deleted UTC intervals', () => {
     // Arrange: Cover active, scheduled, ending-today, retired, and historical timeline shapes.
     const cases = [

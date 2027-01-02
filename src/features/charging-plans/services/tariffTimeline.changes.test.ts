@@ -88,6 +88,27 @@ describe('tariff changes', () => {
     vi.useRealTimers();
   });
 
+  it('can edit and retire prices beside a legacy empty row whose stored name includes spaces', async () => {
+    // Arrange: The app groups these names together, but their stored keys differ.
+    const empty = buildPlan({ id: 'empty', name: ' Lidl ', monthly_base_fee: 499, valid_to: utc('2026-01-01') });
+    await db.charging_plans.add(empty);
+    await changeTariff({ kind: 'add', plan: buildPlan({ monthly_base_fee: 999 }) });
+
+    // Act
+    await changeTariff({
+      kind: 'edit-current', tariff: await openTariff(), versionId: 'current', name: 'Lidl', validTo: null,
+      ...details, prices: { ...prices, monthly_base_fee: 999 },
+    });
+    await changeTariff({ kind: 'retire', tariff: await openTariff(), lastDay: today });
+
+    // Assert
+    expect(await db.charging_plans.get('empty')).toEqual(empty);
+    expect(await db.charging_plans.get('current')).toMatchObject({ ac_price_per_kwh: 39, valid_to: utc('2026-08-17') });
+    expect((await queued()).map(([, action, id]) => [action, id])).toEqual([
+      ['INSERT', 'current'], ['UPDATE', 'current'], ['UPDATE', 'current'],
+    ]);
+  });
+
   describe('adding a tariff', () => {
     it('stores the trimmed tariff, keeps missing prices unavailable and queues it', async () => {
       // Arrange: Only roaming prices and a monthly fee are known.

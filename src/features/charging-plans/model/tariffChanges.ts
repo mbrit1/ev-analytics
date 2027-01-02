@@ -1,8 +1,9 @@
 import type { ChargingPlan, Provider } from '../../../infra/db';
-import { evaluatePaidTariffSwitch, hasPricePeriod } from './paidTariffSwitch';
+import { evaluatePaidTariffSwitch } from './paidTariffSwitch';
 import {
   addUtcDays,
   formatLongDisplayDate,
+  hasPricePeriod,
   hydrateChargingPlanDates,
   resolveEffectivePlanForDate,
   startOfUtcDay,
@@ -146,8 +147,10 @@ export interface TariffChangeContext {
   now: Date;
   /** UTC calendar day captured from the transaction time. */
   today: Date;
-  /** Non-deleted versions of the opened tariff in date order; empty when adding a tariff. */
+  /** Renaming also moves stored rows that never supplied prices. */
   versions: readonly ChargingPlan[];
+  /** Price periods of the opened tariff in date order; empty when adding a tariff. */
+  priceVersions: readonly ChargingPlan[];
   /** Non-deleted versions of all the user's tariffs at the provider. */
   providerVersions: () => readonly ChargingPlan[];
 }
@@ -208,8 +211,8 @@ function renameAll(versions: readonly ChargingPlan[], edited: ChargingPlan, name
   }));
 }
 
-function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
-  const current = findVersion(versions, change.versionId);
+function editCurrent(change: EditCurrentChange, { now, priceVersions, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const current = findVersion(priceVersions, change.versionId);
 
   if (current.valid_to && current.valid_to.getTime() <= startOfUtcDay(now).getTime()) {
     throw new TariffChangeRefusedError(
@@ -218,11 +221,15 @@ function editCurrent(change: EditCurrentChange, { now, versions }: TariffChangeC
     );
   }
 
-  return renameAll(versions, { ...editVersion(current, change, now), valid_to: change.validTo }, change.name.trim(), now);
+  const edited = { ...editVersion(current, change, now), valid_to: change.validTo };
+  const name = change.name.trim();
+
+  // A price-only edit must preserve distinct stored names, including legacy whitespace.
+  return name === current.name.trim() ? [{ action: 'UPDATE', plan: edited }] : renameAll(versions, edited, name, now);
 }
 
-function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
-  const upcoming = findVersion(versions, change.versionId);
+function editUpcoming(change: EditUpcomingChange, { now, priceVersions, versions }: TariffChangeContext): TariffVersionWrite[] {
+  const upcoming = findVersion(priceVersions, change.versionId);
 
   if (upcoming.valid_from.getTime() <= startOfUtcDay(now).getTime()) {
     throw new TariffChangeRefusedError(
@@ -238,7 +245,7 @@ function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChang
     return [{ action: 'UPDATE', plan: edited }];
   }
 
-  if (!isNamingVersion(versions, upcoming.id, startOfUtcDay(now))) {
+  if (!isNamingVersion(priceVersions, upcoming.id, startOfUtcDay(now))) {
     throw new TariffChangeRefusedError(
       'name',
       'The tariff can only be renamed from its current prices, or from its first upcoming prices if it has no current ones.',
@@ -248,7 +255,7 @@ function editUpcoming(change: EditUpcomingChange, { now, versions }: TariffChang
   return renameAll(versions, edited, name, now);
 }
 
-function addVersion(change: AddVersionChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+function addVersion(change: AddVersionChange, { now, priceVersions: versions }: TariffChangeContext): TariffVersionWrite[] {
   if (change.validFrom.getTime() <= startOfUtcDay(now).getTime()) {
     throw new TariffChangeRefusedError('dates', 'New prices must start after today. Pick a later start date.');
   }
@@ -281,7 +288,7 @@ function addVersion(change: AddVersionChange, { now, versions }: TariffChangeCon
 
 function removeUpcoming(
   change: RemoveUpcomingChange,
-  { now, versions, providerVersions }: TariffChangeContext,
+  { now, priceVersions: versions, providerVersions }: TariffChangeContext,
 ): TariffVersionWrite[] {
   const { removed, continued, feeConflict } = planUpcomingRemoval(versions, change.versionId, providerVersions());
 
@@ -304,7 +311,7 @@ function removeUpcoming(
   ];
 }
 
-function addPromotion(change: AddPromotionChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+function addPromotion(change: AddPromotionChange, { now, priceVersions: versions }: TariffChangeContext): TariffVersionWrite[] {
   const { firstDay, lastDay } = change;
 
   if (lastDay.getTime() < firstDay.getTime()) {
@@ -350,7 +357,7 @@ function addPromotion(change: AddPromotionChange, { now, versions }: TariffChang
   ];
 }
 
-function retire(change: RetireTariffChange, { now, versions }: TariffChangeContext): TariffVersionWrite[] {
+function retire(change: RetireTariffChange, { now, priceVersions: versions }: TariffChangeContext): TariffVersionWrite[] {
   const today = startOfUtcDay(now);
 
   if (startOfUtcDay(change.lastDay).getTime() !== today.getTime()) {

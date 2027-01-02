@@ -238,6 +238,30 @@ describe('TariffList with stored tariffs', () => {
     expect(await db.sync_outbox.count()).toBeGreaterThan(0);
   });
 
+  it('can schedule prices across an empty future row without changing it', async () => {
+    // Arrange
+    const base = (await db.charging_plans.get('base'))!;
+    await db.charging_plans.add({ ...base, id: 'empty', valid_from: resumeDate, valid_to: resumeDate });
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    // Act
+    await openPrices(user, /add upcoming prices/i);
+    pickDay(/valid from/i, resumeDate);
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `This tariff already has a version starting on ${formatLongDisplayDate(resumeDate)}`,
+    );
+    expect(await db.sync_outbox.count()).toBe(0);
+    pickDay(/valid from/i, promoEnd);
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+
+    // Assert
+    await waitFor(async () => expect((await db.charging_plans.get('base'))?.valid_to).toEqual(promoEnd));
+    expect(await db.charging_plans.get('empty')).toEqual({ ...base, id: 'empty', valid_from: resumeDate, valid_to: resumeDate });
+    expect(await db.sync_outbox.count()).toBe(2);
+  });
+
   it('adds upcoming prices offline and ends the current ones the day before', async () => {
     // Arrange: Open the form for new prices of a tariff with only current ones.
     await db.charging_plans.update('base', { affiliation: 'Lidl Plus', notes: 'With the app' });
@@ -286,6 +310,21 @@ describe('TariffList with stored tariffs', () => {
       { id: 'base', name: 'eCharge', ac_price_per_kwh: 44 },
       { id: 'second', name: 'eCharge', ac_price_per_kwh: 39 },
     ]));
+  });
+
+  it('can reuse the name of a tariff with no active days without copying its prices', async () => {
+    // Arrange
+    await db.charging_plans.update('base', { valid_from: promoEnd, valid_to: promoEnd });
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: /retired tariffs/i }));
+    await user.click(screen.getByRole('button', { name: 'Create new from retired' }));
+
+    // Assert
+    expect(await screen.findByLabelText(/tariff name/i)).toHaveValue('Lidl');
+    expect(screen.getByLabelText('AC Price')).toHaveValue('');
   });
 
   it('focuses the card of a retired tariff that was added again, not its old entry', async () => {

@@ -152,6 +152,84 @@ describe('tariff timeline rules', () => {
     vi.useRealTimers();
   });
 
+  it.each(['Max', 'Pro'])('can edit and retire paid prices added over an empty period of %s', async (name) => {
+    // Arrange: An older app accepted a paid version that never applied.
+    const boundary = utc('2026-06-01');
+    await db.charging_plans.add(buildPlan({
+      id: 'empty', name, valid_from: boundary, valid_to: boundary, monthly_base_fee: 499,
+    }));
+
+    // Act
+    await addTariff(buildPlan({ name: 'Pro', monthly_base_fee: 999 }));
+    await changeTariff({
+      kind: 'edit-current', tariff: await openTariff('Pro'), versionId: 'current', name: 'Pro', validTo: null, ...paidDetails,
+    });
+    await retire(await openTariff('Pro'));
+
+    // Assert
+    expect(await db.charging_plans.get('current')).toMatchObject({
+      ac_price_per_kwh: 39, monthly_base_fee: 999, valid_to: utc('2026-08-17'),
+    });
+    expect(await db.charging_plans.get('empty')).toMatchObject({ valid_from: boundary, valid_to: boundary });
+  });
+
+  it.each<[string, string, ChangeOpenedTariff]>([
+    ['new prices', '2026-10-01', addVersion],
+    ['a promotion', '2026-09-10', addPromotion],
+    ['restored prices', '2026-09-21', addPromotion],
+  ])('refuses %s starting on a stored empty row before queuing any changes', async (_label, date, change) => {
+    // Arrange
+    const boundary = utc(date);
+    await db.charging_plans.bulkAdd([buildPlan(), buildPlan({ id: 'empty', valid_from: boundary, valid_to: boundary })]);
+    const opened = await openTariff();
+
+    // Act and Assert
+    await expectRefusal(() => change(opened), 'dates');
+  });
+
+  it('reserves the start of an empty row for adds, renames and paid switch confirmation', async () => {
+    // Arrange: An empty row appeared under the destination name after the offer.
+    const start = utc('2026-08-20');
+    await db.charging_plans.add(buildPlan({ monthly_base_fee: 499 }));
+    const opened = await openTariff();
+    await db.charging_plans.add(buildPlan({ id: 'empty', name: 'NEW', valid_from: start, valid_to: start }));
+
+    // Act and Assert: No attempted replacement can shorten the paid prices.
+    await expectRefusal(() => switchAway(opened), 'dates');
+    await expectRefusal(() => addTariff(buildPlan({ id: 'added', name: 'New', valid_from: start, monthly_base_fee: 999 })), 'dates');
+    await db.charging_plans.add(buildPlan({ id: 'past', name: 'New', valid_from: utc('2026-01-01'), valid_to: utc('2026-01-01') }));
+    await expectRefusal(() => editCurrent(opened, { name: 'New' }), 'dates');
+  });
+
+  it('continues earlier prices across empty rows when removing upcoming prices', async () => {
+    // Arrange: An empty row in each tariff must neither truncate the continuation nor charge a fee.
+    await seedHealthyTariff();
+    const boundary = utc('2026-10-01');
+    const empty = buildPlan({ id: 'empty', valid_from: boundary, valid_to: boundary });
+    await db.charging_plans.bulkAdd([empty, { ...empty, id: 'other', name: 'Max', monthly_base_fee: 499 }]);
+
+    // Act
+    await removeUpcoming(await openTariff());
+
+    // Assert
+    expect((await db.charging_plans.get('current'))?.valid_to).toBeNull();
+    expect(await db.charging_plans.get('empty')).toEqual(empty);
+    expect(await db.sync_outbox.count()).toBe(2);
+  });
+
+  it('refuses a stale edit even when only an empty row changed', async () => {
+    // Arrange
+    const boundary = utc('2026-10-01');
+    await db.charging_plans.bulkAdd([buildPlan(), buildPlan({ id: 'empty', valid_from: boundary, valid_to: boundary })]);
+    const opened = await openTariff();
+
+    // Act
+    await db.charging_plans.update('empty', { updated_at: utc('2026-08-16') });
+
+    // Assert
+    await expectRefusal(() => editCurrent(opened), 'changed');
+  });
+
   describe('changed since opened', () => {
     it.each(everyChange)('refuses %s when another version changed meanwhile', async (_name, change) => {
       // Arrange: Open the tariff, then let sync bring in a newer upcoming version.

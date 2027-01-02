@@ -1,4 +1,4 @@
-import type { FormEventHandler, ReactNode } from 'react';
+import { useEffect, useRef, type FormEventHandler, type ReactNode } from 'react';
 import { Save, X } from 'lucide-react';
 import { Slab } from '../../../shared/ui';
 import { SignOutStoppedNote } from './SignOutStoppedNote';
@@ -37,6 +37,15 @@ export function TariffFormShell({
   footer,
   children,
 }: TariffFormShellProps): React.ReactElement {
+  const errorRef = useRef<HTMLParagraphElement>(null);
+
+  // The submit button can be a screen below the refusal. A stopped sign-out scrolls to its own note.
+  useEffect(() => {
+    if (submitError && !isSubmitting && !stoppedSignOut) {
+      errorRef.current?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [submitError, isSubmitting, stoppedSignOut]);
+
   return (
     // The padding follows the text size only while the narrow screen has room for it.
     <Slab padding="none" className="p-[min(2rem,8.5vw)]">
@@ -52,7 +61,7 @@ export function TariffFormShell({
       {navigation}
       <form onSubmit={onSubmit} className="space-y-8" noValidate>
         {submitError && (
-          <p role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>
+          <p ref={errorRef} role="alert" className="text-sm text-red-500 font-medium">{submitError}</p>
         )}
         {stoppedSignOut && <SignOutStoppedNote />}
         {children}
