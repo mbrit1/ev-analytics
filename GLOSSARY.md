@@ -84,5 +84,5 @@ Billed energy used per 100 km between two readings, adjusted for the change in b
 ### Access
 
 **Offline access**:
-Using the app without reception after the sign-in has expired, based on an earlier sign-in on this phone. It lasts up to 30 days after the last successful server check and shows limited history.
+Using the app after the sign-in has expired and cannot be checked, for example without reception. It is based on an earlier sign-in on this phone, lasts up to 30 days after the last successful server check and shows limited history.
 _Avoid_: Offline mode, offline login
