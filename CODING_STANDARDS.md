@@ -37,6 +37,10 @@ session that asked is still current. The same account can sign out and in within
 one React update, so a matching user ID is not proof. See the
 [session change tests](src/app/App.sessionOwnerChange.test.tsx).
 
+Records can change or disappear while a form or dialog is open. Check that it
+still saves what it shows, and that it does not replace the driver's choice
+unnoticed.
+
 Follow errors through the service and its consumers. Internal diagnostics
 should explain the failure without exposing private values. Consult the [outbox](docs/adr/005-outbox-sync-strategy.md),
 [conflict recovery](docs/adr/010-provider-conflict-reconciliation.md) and
