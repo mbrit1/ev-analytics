@@ -39,7 +39,8 @@ days after the last successful server check, without an extra unlock step.
 - A **successful server check** is a password sign-in or a token renewal that
   the server accepted.
 - A **failed check** got no usable answer, because the server was unreachable or
-  returned a server error. It says nothing about the sign-in.
+  returned a server error. An error page from something in between, such as a
+  public Wi-Fi login, is also a failed check. It says nothing about the sign-in.
 - A **refused sign-in** is an answer from the server that the stored sign-in is
   no longer valid. It never leads to offline access.
 
@@ -47,7 +48,7 @@ days after the last successful server check, without an extra unlock step.
 
 | State | Meaning | On screen | Uploads |
 | --- | --- | --- | --- |
-| Verified | The stored sign-in has not expired, or the server has just accepted it | Full app | Yes |
+| Verified | The stored sign-in has not expired, or the server has just accepted it. Includes an app that was already open at expiry | Full app | Yes |
 | Offline access | The sign-in has expired and the check failed, within the limits below | Data entry and limited history | No |
 | Finishing a form after a refusal | The server refused the sign-in while a session form was open | That form only | No |
 | Signed out | No usable sign-in and no offline access | Sign-in screen, with the reason if offline access ended | No |
@@ -63,7 +64,7 @@ stateDiagram-v2
   [*] --> Offline: Opened, check failed, within limits
   [*] --> Out: Opened, otherwise
   Offline --> Verified: Server accepts the sign-in
-  Offline --> Out: Limit passed
+  Offline --> Out: Limit passed (see open point 3)
   Verified --> Finishing: Refused, session form open
   Offline --> Finishing: Refused, session form open
   Verified --> Out: Refused, no session form open
@@ -74,7 +75,9 @@ stateDiagram-v2
 ```
 
 An app that is already open when the sign-in expires behaves as today until it
-is reopened. It does not switch to offline access by itself.
+is reopened. It keeps the full app and does not switch to offline access by
+itself. Its sync also runs as today, so an upload attempt can fail and add a
+retry delay. The upload rules below cover the other states.
 
 Returning to verified needs no password while the server still accepts the
 stored sign-in. The owner stays the same, so an open form is kept.
@@ -92,7 +95,8 @@ these:
 
 Each successful check restarts the 30 days. Opening the app offline does not.
 When a limit ends offline access, the app shows the sign-in screen and says why.
-It deletes no data and keeps every unsent change.
+It deletes no data and keeps every unsent change. The record stays, so a
+corrected clock can make offline access possible again.
 
 Sign-out and a refused sign-in remove the record, so reopening the app cannot
 bring offline access back. A phone that never completed a check has no record.
@@ -101,9 +105,9 @@ successful check first.
 
 ### What offline access shows
 
-- Creating and editing charging sessions and tariffs stays available. Saved
-  sessions keep their [pricing snapshot](./006-tariff-snapshots.md) and wait in
-  the outbox.
+- Creating and editing charging sessions and tariffs stays available, using the
+  saved providers and tariffs. Saved sessions keep their
+  [pricing snapshot](./006-tariff-snapshots.md) and wait in the outbox.
 - History shows the 5 newest charging sessions by session time. They can be
   edited.
 - Analytics cannot be reached, including by address.
@@ -127,12 +131,15 @@ does today.
 
 Nothing uploads during offline access or while finishing a form. Waiting for
 verification is not a failed upload, so it adds no retry count or delay under
-[ADR 005](./005-outbox-sync-strategy.md). Upload timing after verification stays
-as it is.
+[ADR 005](./005-outbox-sync-strategy.md). Downloads do not run either, because
+without a valid sign-in the server returns none of the driver's data. Upload
+timing after verification stays as it is.
 
 The sign-out guard of ADR 013 is unchanged. It needs a sign-in it can verify, so
 during offline access it stops **Sign Out** and keeps all data. Signing out
 becomes possible once the server has accepted the sign-in and the queue is empty.
+This follows from keeping the guard: without reception, the driver cannot end
+offline access by signing out.
 
 ## Security limits
 
@@ -146,6 +153,10 @@ reception.
   This is already true today, including on the sign-in screen.
 - The 30 days rely on the device clock. Someone who can change the clock can
   extend them.
+- The limits only bound a phone that stays offline. If the phone gets reception
+  while the server still accepts the stored sign-in, the full app opens without
+  a password, even after 30 days. This is already true today. For a lost phone,
+  the remedy is to end the sign-in from another device or on the server.
 - A sign-in ended elsewhere is noticed only when the phone reaches the server.
   Until then offline access continues, for 30 days at most.
 
@@ -155,22 +166,24 @@ gives no access to data on the server.
 ## Open points
 
 These came up while checking the agreed rules against the installed sign-in
-library (`@supabase/auth-js` 2.121.0) with simulated responses. None was part of
-the agreed rules. The recommendations are not decisions.
+library (`@supabase/auth-js` 2.121.0) with simulated responses. The
+recommendations are not decisions.
 
-1. **Some failed checks look like a refusal.** The library also deletes the
-   stored sign-in after an expired sign-in gets a rate limit (429) or an error
-   page such as a 403 from a public Wi-Fi login. Without the stored sign-in
-   there is no offline access, although the server did not refuse it.
-   *Recommendation:* make the app treat only a clear refusal from the sign-in
-   server as one, and everything else as a failed check.
-2. **A clock set back can skip the check.** An expired sign-in then looks valid
-   to the library, and the full app opens offline with all history.
-   *Recommendation:* compare the clock with the record first. If it is earlier,
-   require a successful server check before opening.
-3. **The limit can pass while the app is open.** The rules cover opening the
-   app. *Recommendation:* check again when the app returns to the foreground,
-   and let an open session form be finished first.
+1. **Is a rate limit a refusal?** When the sign-in has expired, the library
+   deletes it after any answer it does not class as temporary. That includes a
+   rate limit (429) and a 403 error page from a public Wi-Fi login. Without the
+   stored sign-in there is no offline access. The error page is a failed check
+   by the terms above, so the app has to prevent this. The agreed rules do not
+   mention the rate limit. *Recommendation:* treat it as a failed check too.
+2. **How is the clock rule enforced?** It is agreed that a clock earlier than
+   the last check ends offline access. But with the clock set back, an expired
+   sign-in looks valid to the library, and the full app opens offline with all
+   history. Checking the rule only after expiry would therefore miss it.
+   *Recommendation:* compare the clock with the record before trusting the
+   stored sign-in. If the clock is earlier, require a successful server check.
+3. **When is the limit checked in an open app?** The agreed rules do not
+   say. *Recommendation:* check again when the app returns to the foreground, and
+   let an open session form be finished first.
 
 ## Alternatives considered
 
@@ -180,8 +193,8 @@ the agreed rules. The recommendations are not decisions.
   step to one-handed entry. Left out.
 - **Store less data on the phone.** Exposes less, but price calculation and form
   guidance need the data offline. Left out.
-- **No time limit.** Simpler, but a lost phone would stay open indefinitely.
-  Rejected in favour of 30 days.
+- **No time limit.** Simpler, but a lost phone kept offline would stay open
+  indefinitely. Rejected in favour of 30 days.
 - **Allow entry on a phone without an earlier sign-in.** Such records would have
   no known owner. Left out.
 
