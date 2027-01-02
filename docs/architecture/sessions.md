@@ -76,6 +76,25 @@ snapshot when the active tariff is unavailable; unchanged pricing remains
 snapshot-based. Auth-owner changes invalidate stale choices and pending
 submissions. See [tariff validity](tariffs.md#validity-and-base-fees) for the provider rules.
 
+### Recorded rate while editing
+
+While provider, tariff and visible date match the receipt, the edit form offers
+the recorded rate at its recorded price, even if the tariff no longer has a price
+for it. The price is marked as recorded when the tariff has a different price or
+none, as in `0,45 €/kWh recorded`. [`getRecordedPricePerKwh`](../../src/features/charging-sessions/model/recordedPrice.ts)
+supplies it to the form and to receipt preparation: the applied price first, then
+the price snapshot. Zero is a recorded price. Without either, saving is refused.
+
+All other rates show the prices of the tariff version on the selected date, and
+choosing one reprices the receipt. A deleted tariff offers only the recorded rate.
+This also holds when its version is deleted while the form is open, or when the
+user comes back from another provider: the form keeps the receipt's tariff instead
+of selecting the only remaining one.
+When a new date or tariff has no price for the selected rate, the form selects the
+first priced rate and announces it. Returning to the receipt's provider, tariff
+and date restores the recorded rate even if the user explicitly selected it before
+the detour. A different explicit choice still takes precedence when available.
+
 ### Ad-hoc charging type
 
 The session form offers a required AC/DC choice for ad-hoc pricing. New forms start with AC; ad-hoc edits initialize from the saved type. The ad-hoc type draft remains separate from the plan charging rate so plan normalization cannot overwrite it during pricing-source detours. Submission uses the active mode's type. Drafts last only while the form is mounted; a fresh form starts from its normal defaults. This choice uses the existing session persistence path and does not change prices or snapshots.
@@ -121,5 +140,6 @@ drops the message once the tariff data covers the date.
 
 - [Session entry](../../src/features/charging-sessions/components/SessionForm.tsx) · [retirement and historical edit tests](../../src/features/charging-sessions/components/SessionForm.test.tsx)
 - [Receipt transaction](../../src/features/charging-sessions/services/sessionService.ts) · [tests](../../src/features/charging-sessions/services/sessionService.test.ts)
+- [Rate choices](../../src/features/charging-sessions/model/chargingRates.ts) · [recorded rate tests](../../src/features/charging-sessions/components/SessionForm.recordedRate.test.tsx)
 - [Tariff eligibility in the form](../../src/features/charging-sessions/components/SessionForm.tsx) · [tests](../../src/features/charging-sessions/components/SessionForm.tariffBoundary.test.tsx)
 - [Account changes](../../src/app/App.tsx) · [tests](../../src/app/App.sessionOwnerChange.test.tsx)

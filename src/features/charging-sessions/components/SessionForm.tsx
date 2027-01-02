@@ -35,6 +35,7 @@ import {
   toChargingRateValue,
   type ChargingRate,
 } from '../model/chargingRates';
+import { getRecordedPricePerKwh } from '../model/recordedPrice';
 import { describePricingFeedback, type PricingFeedback } from '../model/pricingFeedback';
 import { getRecentProviders, type PlanSession } from '../model/recentProviders';
 
@@ -337,6 +338,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const [refusedSave, setRefusedSave] = React.useState<{ formHadVersion: boolean } | null>(null);
   const hasUserChangedProviderRef = React.useRef(false);
   const hasUserChangedLogicalSelectionRef = React.useRef(false);
+  // The last rate the user picked. A fallback does not set it, so returning to the receipt
+  // can tell a forced rate from a chosen one.
+  const chosenRateRef = React.useRef<ChargingRate | null>(null);
+  // Key of the receipt's tariff as last seen. It changes when that version is deleted.
+  const receiptTariffKeyRef = React.useRef('');
   const currentOwnerRef = React.useRef(ownerId);
   const currentAuthLoadingRef = React.useRef(isAuthLoading);
   const authGenerationRef = React.useRef<AbortController | null>(null);
@@ -557,19 +563,45 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   const isPlanSelectDisabled = isPlanEligibilityLoading
     || (isChargingPlanPricing && selectablePlanCount <= 1 && !isOnlyPlanSelectable);
   const selectedChargingRate = toChargingRateValue(selectedChargingType, selectedPricingMode);
-  const planRateOptions = React.useMemo(
-    () => buildChargingRateOptions(effectivePlan ?? undefined),
-    [effectivePlan]
+  /** Whether a selection still names the provider, tariff and day on the receipt. */
+  const matchesReceipt = (providerId: string, logicalTariffKey: string | undefined, date: string) => Boolean(
+    existingSession
+    && isOriginalSessionOwner
+    && providerId === existingSession.provider_id
+    && logicalTariffKey === initialLogicalKey
+    && date === formatUtcDateInputValue(existingSession.session_timestamp)
   );
-  const selectedProviderName = eligibleProviders.find(provider => provider.id === selectedProviderId)?.name;
-  const appliedRate = planRateOptions.find(option => option.value === selectedChargingRate) ?? planRateOptions[0];
-  const appliedPricing = effectivePlan && appliedRate && selectedProviderName
-    ? `${selectedProviderName}, ${effectivePlan.name}, ${appliedRate.label}, ${appliedRate.secondaryLabel}.`
+  const isReceiptSelection = isChargingPlanPricing
+    && matchesReceipt(selectedProviderId, selectedLogicalTariffKey, selectedSessionDate);
+  const recordedRateValue = toChargingRateValue(
+    existingSession?.charging_type ?? 'AC',
+    resolveInitialPricingMode(legacyInitialValues),
+  );
+  const recordedPrice = existingSession && getRecordedPricePerKwh(existingSession);
+  // While tariffs load, the recorded price would look as if it differed from the tariff.
+  const isRecordedRateOffered = isReceiptSelection && !isPlanEligibilityLoading && recordedPrice != null;
+  const planRateOptions = React.useMemo(
+    () => buildChargingRateOptions(
+      effectivePlan ?? undefined,
+      isRecordedRateOffered ? { value: recordedRateValue, price: recordedPrice } : undefined,
+    ),
+    [effectivePlan, isRecordedRateOffered, recordedPrice, recordedRateValue]
+  );
+  const eligibleProviderName = eligibleProviders.find(provider => provider.id === selectedProviderId)?.name;
+  const selectedProviderName = eligibleProviderName
+    ?? (isUsingExistingProviderSelection ? existingSession?.provider_name_snapshot : undefined);
+  const appliedPlanName = effectivePlan?.name
+    ?? (isRecordedRateOffered ? existingSession?.charging_plan_name_snapshot : undefined);
+  const appliedRate = planRateOptions.find(option => option.value === selectedChargingRate);
+  const appliedPricing = appliedRate
+    ? [selectedProviderName, appliedPlanName, appliedRate.label, appliedRate.secondaryLabel].filter(Boolean).join(', ') + '.'
     : '';
   const pricingMessage = pricingFeedback && !isPlanEligibilityLoading
     ? describePricingFeedback(pricingFeedback, {
-      providerName: selectedProviderName,
+      // Without the recorded rate, a provider that is only on the receipt has no tariff to offer.
+      providerName: isRecordedRateOffered ? selectedProviderName : eligibleProviderName,
       planId: effectivePlan?.id,
+      rate: selectedChargingRate,
       appliedPricing,
       noEligibleProvider,
     })
@@ -580,6 +612,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     && Boolean(selectedLogicalTariff)
     && !isHistoricalLogicalSelection
     && !effectivePlan
+    // The recorded rate needs no tariff version.
+    && !appliedRate
   )
     ? NO_TARIFF_VERSION_MESSAGE
     : undefined;
@@ -617,6 +651,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     if (refusal === 'drop') setRefusedSave(null);
     if (refusal !== 'keep') clearRefusalMessage();
   };
+
+  /** An edit has to say when the next tariff cannot keep the rate that is selected now. */
+  const tariffChangeFeedback: PricingFeedback | null = isEditMode
+    ? { kind: 'tariff', previousRate: selectedChargingRate }
+    : null;
 
   const applyRate = React.useCallback((rate: ChargingRate) => {
     setValue('charging_type', rate.chargingType, { shouldDirty: true });
@@ -730,6 +769,20 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     const currentLogicalTariffStillValid = logicalTariffsForProvider.some(
       (logicalTariff) => logicalTariff.key === currentLogicalKey
     );
+    // A tariff deleted while the form is open must not move the receipt to another price. On
+    // another date, a remaining version stays selected until the date on the receipt returns.
+    const isReceiptDate = Boolean(
+      existingSession && selectedSessionDate === formatUtcDateInputValue(existingSession.session_timestamp)
+    );
+    if (isOriginalProvider && (isReceiptDate || !currentLogicalTariffStillValid)) {
+      const previousReceiptKey = receiptTariffKeyRef.current;
+      receiptTariffKeyRef.current = initialLogicalKey;
+      if (currentLogicalKey && currentLogicalKey === previousReceiptKey && currentLogicalKey !== initialLogicalKey) {
+        setValue('logical_tariff_key', initialLogicalKey);
+        return;
+      }
+    }
+
     const isPersistedHistoricalSelection = hasHistoricalPlanFallback
       && historicalLogicalTariffKey === currentLogicalKey;
     if (currentLogicalTariffStillValid || isPersistedHistoricalSelection) {
@@ -737,8 +790,14 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
 
     // A tariff that disappears around a save must not be replaced by another price unnoticed.
-    const canSelectOnlyTariff = !isSubmitting && !refusedSave;
-    if (canSelectOnlyTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
+    const canSelectTariff = !isSubmitting && !refusedSave;
+    // Coming back to the provider on the receipt selects its deleted tariff, not another price.
+    if (canSelectTariff && hasHistoricalPlanFallback) {
+      setValue('logical_tariff_key', historicalLogicalTariffKey, { shouldDirty: true });
+      return;
+    }
+
+    if (canSelectTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
       setValue('logical_tariff_key', logicalTariffsForProvider[0].key, { shouldDirty: true });
       return;
     }
@@ -752,6 +811,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     eligibleProviders,
     existingSession,
     getValues,
+    initialLogicalKey,
     isForeignSession,
     isOriginalSessionOwner,
     isSubmitting,
@@ -760,6 +820,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     selectedLogicalTariffKey,
     selectedPricingSource,
     selectedProviderId,
+    selectedSessionDate,
     historicalLogicalTariffKey,
     hasHistoricalPlanFallback,
     setValue,
@@ -808,6 +869,18 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
+    if (isReceiptSelection) {
+      // The recorded rate stays even if the tariff has no price for it. A rate the user chose
+      // comes first, and is not replaced unnoticed when the whole tariff is gone.
+      const chosenRate = chosenRateRef.current;
+      if (chosenRate && effectivePlan && chosenRate.getPrice(effectivePlan) != null) {
+        applyRate(chosenRate);
+      } else if (!chosenRate || chosenRate.value === recordedRateValue || effectivePlan) {
+        applyRate(parseChargingRateValue(recordedRateValue));
+      }
+      return;
+    }
+
     if (!effectivePlan) {
       return;
     }
@@ -821,7 +894,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
 
     const nextRate = findFirstPricedRate(effectivePlan);
     if (nextRate) applyRate(nextRate);
-  }, [applyRate, effectivePlan, getValues, selectedPricingSource]);
+  }, [applyRate, effectivePlan, getValues, isReceiptSelection, recordedRateValue, selectedPricingSource]);
 
   React.useLayoutEffect(() => {
     const heading = headingRef.current;
@@ -932,18 +1005,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         }
 
         const tariffDate = parseDateInputAsUtc(values.session_timestamp);
-        const visibleDateMatchesExisting = Boolean(
-          existingSession
-          && formatUtcDateInputValue(existingSession.session_timestamp) === values.session_timestamp
-        );
-        const planIdentityIsUnchanged = Boolean(
-          existingSession
-          && providerId === existingSession.provider_id
-          && values.logical_tariff_key === initialLogicalKey
-          && visibleDateMatchesExisting
-          && values.charging_type === existingSession.charging_type
-          && values.pricing_mode === (existingSession.pricing_context ?? 'standard')
-        );
+        const planIdentityIsUnchanged = matchesReceipt(providerId, values.logical_tariff_key, values.session_timestamp)
+          && toChargingRateValue(values.charging_type, values.pricing_mode) === recordedRateValue;
         const planInput = {
           ...sessionBase,
           provider_id: providerId,
@@ -1174,10 +1237,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 value={field.value}
                 onChange={(value) => {
                   if (value === field.value) return;
-                  changePricingInput('drop', !isEditMode && isChargingPlanPricing && selectedProviderName ? {
+                  changePricingInput('drop', isChargingPlanPricing && selectedProviderName ? {
                     kind: 'date',
                     providerName: selectedProviderName,
                     previousPlanId: effectivePlan?.id,
+                    previousPricing: appliedPricing,
                   } : null);
                   field.onChange(value);
                 }}
@@ -1267,7 +1331,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanEligibilityLoading}
                       onChange={(event) => {
                         hasUserChangedProviderRef.current = true;
-                        changePricingInput('drop');
+                        changePricingInput('drop', tariffChangeFeedback);
                         field.onChange(event);
                       }}
                       required
@@ -1316,7 +1380,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                       disabled={isPlanSelectDisabled}
                       onChange={(event) => {
                         hasUserChangedLogicalSelectionRef.current = true;
-                        changePricingInput('hide');
+                        changePricingInput('hide', tariffChangeFeedback);
                         field.onChange(event);
                       }}
                       required={isChargingPlanPricing}
@@ -1366,24 +1430,26 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
                 <TactileMatrix
                   label="Charging Rate"
                   className={`lg:col-span-2 ${SESSION_MATRIX_REFLOW}`}
-                  value={selectedChargingRate}
+                  // An empty value keeps the group reachable by keyboard when the chosen rate is gone.
+                  value={appliedRate?.value ?? ''}
                   onChange={(value) => {
-                    changePricingInput('keep');
-                    applyRate(parseChargingRateValue(value));
+                    const rate = parseChargingRateValue(value);
+                    chosenRateRef.current = rate;
+                    // Going back to the recorded rate resolves a refusal, because it needs no tariff.
+                    changePricingInput(isRecordedRateOffered && rate.value === recordedRateValue ? 'hide' : 'keep');
+                    applyRate(rate);
                   }}
                   options={planRateOptions}
                 />
               )}
-              {!isEditMode && (
-                <p
-                  role="status"
-                  aria-label="Pricing selection"
-                  aria-atomic="true"
-                  className={pricingMessage ? '-mt-4 text-sm text-slab-secondary [overflow-wrap:anywhere] lg:col-span-2' : 'sr-only'}
-                >
-                  {pricingMessage}
-                </p>
-              )}
+              <p
+                role="status"
+                aria-label="Pricing selection"
+                aria-atomic="true"
+                className={pricingMessage ? '-mt-4 text-sm text-slab-secondary [overflow-wrap:anywhere] lg:col-span-2' : 'sr-only'}
+              >
+                {pricingMessage}
+              </p>
             </>
           ) : (
             <>
