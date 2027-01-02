@@ -59,18 +59,20 @@ const otherTariff = buildVersion({
   dc_price_per_kwh: 55,
 });
 
+// Prices are literals so that no expectation depends on how the form looks them up.
 const rates = [
-  { chargingType: 'AC', context: 'standard', field: 'ac_price_per_kwh' },
-  { chargingType: 'DC', context: 'standard', field: 'dc_price_per_kwh' },
-  { chargingType: 'AC', context: 'roaming', field: 'roaming_ac_price_per_kwh' },
-  { chargingType: 'DC', context: 'roaming', field: 'roaming_dc_price_per_kwh' },
+  { label: 'Domestic AC', chargingType: 'AC', context: 'standard', shown: ['0,40', '0,45'], cents: [40, 45] },
+  { label: 'Domestic DC', chargingType: 'DC', context: 'standard', shown: ['0,50', '0,37'], cents: [50, 37] },
+  { label: 'Roaming AC', chargingType: 'AC', context: 'roaming', shown: ['0,60', '0,66'], cents: [60, 66] },
+  { label: 'Roaming DC', chargingType: 'DC', context: 'roaming', shown: ['0,70', '0,88'], cents: [70, 88] },
 ] as const;
 
+// Each total is ten times the price plus the version's session fee.
 const dates = [
-  { day: '2026-06-30', version: predecessor },
-  { day: '2026-07-01', version: successor },
-  { day: '2026-07-02', version: successor },
-];
+  { day: '2026-06-30', version: predecessor, versionIndex: 0, totals: [425, 525, 625, 725] },
+  { day: '2026-07-01', version: successor, versionIndex: 1, totals: [485, 405, 695, 915] },
+  { day: '2026-07-02', version: successor, versionIndex: 1, totals: [485, 405, 695, 915] },
+] as const;
 
 /**
  * Test suite for session pricing across a tariff version boundary.
@@ -120,8 +122,14 @@ describe('SessionForm tariff version boundary', () => {
     await db.charging_plans.bulkAdd([predecessor, successor]);
   });
 
-  /** Submits the form once its live tariff data has loaded and returns the request. */
-  async function submit(initialValues: Partial<ChargingSession>): Promise<SaveSessionRequest> {
+  /**
+   * Submits the form once its live tariff data has loaded and returns the request.
+   * `beforeSave` can operate the loaded form first.
+   */
+  async function submit(
+    initialValues: Partial<ChargingSession>,
+    beforeSave?: () => void,
+  ): Promise<SaveSessionRequest> {
     const onSubmit = vi.fn<(request: SaveSessionRequest) => Promise<void>>();
     onSubmit.mockResolvedValue(undefined);
     const view = render(
@@ -132,6 +140,7 @@ describe('SessionForm tariff version boundary', () => {
     // Save stays disabled until providers and tariffs have loaded.
     const save = screen.getByRole('button', { name: /save session/i });
     await waitFor(() => expect(save).toBeEnabled());
+    beforeSave?.();
     fireEvent.click(save);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     view.unmount();
@@ -151,26 +160,38 @@ describe('SessionForm tariff version boundary', () => {
     kwh_billed: 10,
   });
 
-  it.each(dates.flatMap((date) => rates.map((rate) => ({ ...date, ...rate }))))(
-    'persists the $context $chargingType price of the version effective on $day',
-    async ({ day, version, chargingType, context, field }) => {
-      // Arrange: Enter a backdated session for one side of the boundary.
-      const values = newSessionValues(day, chargingType, context);
+  it.each(dates.flatMap((date) => rates.map((rate, rateIndex) => ({ ...date, ...rate, rateIndex }))))(
+    'saves the clicked $label rate of the version effective on $day',
+    async ({ day, version, versionIndex, totals, label, chargingType, context, shown, cents, rateIndex }) => {
+      // Arrange: Open the form on another rate, so that the click has to change it.
+      const other = rates[(rateIndex + 1) % rates.length];
+      const values = newSessionValues(day, other.chargingType, other.context);
 
-      // Act: Submit the form and persist the prepared request locally.
-      const request = await submit(values);
+      // Act and Assert: Click the rate, check what it shows, then persist the request locally.
+      const request = await submit(values, () => {
+        const radio = screen.getByRole('radio', { name: new RegExp(label, 'i') });
+        fireEvent.click(radio);
+        expect(radio).toHaveAttribute('aria-checked', 'true');
+        expect(radio).toHaveTextContent(`${shown[versionIndex]}`);
+      });
       await saveSession(request);
 
-      // Assert: The stored row carries that version's rate, total, and fees.
-      const price = version[field] as number;
-      expect(await db.sessions.get(request.session.id)).toMatchObject({
-        session_timestamp: utc(day),
+      // Assert: The stored and queued rows agree on rate, snapshot, total and fees.
+      const price = cents[versionIndex];
+      const receipt = {
         tariff_plan_id: version.id,
+        charging_type: chargingType,
+        pricing_context: context,
         applied_price_per_kwh: price,
         applied_session_fee: version.session_fee,
         applied_monthly_base_fee: version.monthly_base_fee,
-        total_cost: 10 * price + version.session_fee,
-      });
+        price_snapshot: { label: 'Boundary Provider Boundary Tariff', kWhPrice: price, sessionFee: version.session_fee },
+        total_cost: totals[rateIndex],
+      };
+      expect(await db.sessions.get(request.session.id)).toMatchObject({ session_timestamp: utc(day), ...receipt });
+      const uploads = await db.sync_outbox.filter((entry) => entry.table_name === 'sessions').toArray();
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0].payload).toMatchObject(receipt);
     },
   );
 

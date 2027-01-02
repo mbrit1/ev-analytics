@@ -470,6 +470,76 @@ describe('sessionService', () => {
     expect(session.total_cost).toBe(3710);
   });
 
+  const ratedVersion = (): ChargingPlan => buildVersionFixture({
+    ac_price_per_kwh: 41,
+    dc_price_per_kwh: 52,
+    roaming_ac_price_per_kwh: 63,
+    roaming_dc_price_per_kwh: 74,
+    session_fee: 35,
+  });
+
+  const ratedInput = (chargingType: 'AC' | 'DC', context: 'standard' | 'roaming') => ({
+    session_mode: 'plan' as const,
+    session_timestamp: utc('2026-03-01'),
+    user_id: 'u1',
+    provider_id: 'p1',
+    tariff_plan_id: 'version-fixture',
+    charging_type: chargingType,
+    pricing_context: context,
+    kwh_billed: 10,
+  });
+
+  it.each([
+    { chargingType: 'AC', context: 'standard', price: 41, total: 445 },
+    { chargingType: 'DC', context: 'standard', price: 52, total: 555 },
+    { chargingType: 'AC', context: 'roaming', price: 63, total: 665 },
+    { chargingType: 'DC', context: 'roaming', price: 74, total: 775 },
+  ] as const)('records one $context $chargingType price in the receipt', ({ chargingType, context, price, total }) => {
+    // Arrange
+    const input = ratedInput(chargingType, context);
+
+    // Act
+    const session = prepareSession(input, ratedVersion(), mockProvider);
+
+    // Assert
+    expect(session).toMatchObject({
+      applied_price_per_kwh: price,
+      applied_session_fee: 35,
+      price_snapshot: { label: 'Ionity Versioned Plan', kWhPrice: price, sessionFee: 35 },
+      total_cost: total,
+    });
+  });
+
+  it('builds the snapshot from the tariff version even if the input carries another', () => {
+    // Arrange: plan input no longer declares a snapshot, so a stale one arrives only untyped.
+    const input = {
+      ...ratedInput('DC', 'roaming'),
+      price_snapshot: { label: 'Stale', kWhPrice: 1, sessionFee: 999 },
+    };
+
+    // Act
+    const session = prepareSession(
+      input as unknown as Parameters<typeof prepareSession>[0], ratedVersion(), mockProvider,
+    );
+
+    // Assert
+    expect(session.price_snapshot).toEqual({ label: 'Ionity Versioned Plan', kWhPrice: 74, sessionFee: 35 });
+  });
+
+  it.each([
+    { chargingType: 'AC', context: 'standard', field: 'ac_price_per_kwh', message: 'domestic AC' },
+    { chargingType: 'DC', context: 'standard', field: 'dc_price_per_kwh', message: 'domestic DC' },
+    { chargingType: 'AC', context: 'roaming', field: 'roaming_ac_price_per_kwh', message: 'roaming AC' },
+    { chargingType: 'DC', context: 'roaming', field: 'roaming_dc_price_per_kwh', message: 'roaming DC' },
+  ] as const)('refuses a $context $chargingType receipt without its price', ({ chargingType, context, field, message }) => {
+    // Arrange
+    const version = { ...ratedVersion(), [field]: undefined };
+
+    // Act and Assert
+    expect(() => prepareSession(ratedInput(chargingType, context), version, mockProvider))
+      .toThrow(`No matching ${message} price for selected charging plan`);
+  });
+
   it('should throw when selected pricing context has no matching price', () => {
     // Arrange: Remove roaming DC price and request roaming DC calculation.
     const planMissingRoamingDc: ChargingPlan = {
@@ -849,7 +919,6 @@ describe('sessionService', () => {
       session_mode: 'plan',
       tariff_plan_id: original.tariff_plan_id!,
       plan_selection_id: original.plan_selection_id,
-      price_snapshot: original.price_snapshot,
       pricing_context: original.pricing_context,
     });
 
@@ -985,7 +1054,6 @@ describe('sessionService', () => {
       session_mode: 'plan',
       tariff_plan_id: currentPlan.id,
       plan_selection_id: 'selection-new',
-      price_snapshot: { label: 'Stale caller snapshot', kWhPrice: 1, sessionFee: 999 },
       pricing_context: 'standard',
     }, currentPlan, currentProvider);
 
@@ -1061,7 +1129,6 @@ describe('sessionService', () => {
       session_mode: 'plan',
       tariff_plan_id: original.tariff_plan_id!,
       plan_selection_id: original.plan_selection_id,
-      price_snapshot: original.price_snapshot,
       pricing_context: original.pricing_context,
     })).toThrow('kwh_billed must be greater than 0');
   });

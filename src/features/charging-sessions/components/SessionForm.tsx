@@ -12,7 +12,7 @@ import {
   useProviders,
 } from '../../charging-plans';
 import { useAuth } from '../../auth';
-import { type ChargingPlan, type ChargingSession, type TariffPriceSnapshot } from '../../../infra/db';
+import { type ChargingPlan, type ChargingSession } from '../../../infra/db';
 import {
   AdHocTariffConflictError,
   prepareSession,
@@ -29,12 +29,13 @@ import { SessionFormDevTools } from './SessionFormDevTools';
 import { useSessions } from '../hooks/useSessions';
 import { getSessionOdometerGuidance } from '../model/sessionOdometerGuidance';
 import {
-  buildChargingRateOptions,
-  findFirstPricedRate,
+  getRatePrice,
+  listPricedRates,
   parseChargingRateValue,
   toChargingRateValue,
   type ChargingRate,
 } from '../model/chargingRates';
+import { buildChargingRateOptions } from './buildChargingRateOptions';
 import { getRecordedPricePerKwh } from '../model/recordedPrice';
 import { describePricingFeedback, type PricingFeedback } from '../model/pricingFeedback';
 import { getRecentProviders, type PlanSession } from '../model/recentProviders';
@@ -256,43 +257,6 @@ function resolveInitialLogicalKey(
 
   const plan = plans.find((candidate) => candidate.id === rawPlanId);
   return plan ? getLogicalTariffKey(plan) : `historical::${rawPlanId}`;
-}
-
-function resolvePlanSnapshotKwhPrice(
-  plan: ChargingPlan,
-  pricingMode: SessionFormValues['pricing_mode'],
-  chargingType: SessionFormValues['charging_type']
-): number {
-  if (pricingMode === 'roaming') {
-    const roamingPrice = chargingType === 'AC'
-      ? plan.roaming_ac_price_per_kwh
-      : plan.roaming_dc_price_per_kwh;
-    if (roamingPrice == null) {
-      throw new Error(`No matching roaming ${chargingType} price for selected charging plan`);
-    }
-    return roamingPrice;
-  }
-
-  const domesticPrice = chargingType === 'AC'
-    ? plan.ac_price_per_kwh
-    : plan.dc_price_per_kwh;
-  if (domesticPrice == null) {
-    throw new Error(`No matching domestic ${chargingType} price for selected charging plan`);
-  }
-  return domesticPrice;
-}
-
-function buildTariffPriceSnapshot(
-  plan: ChargingPlan,
-  providerName: string,
-  pricingMode: SessionFormValues['pricing_mode'],
-  chargingType: SessionFormValues['charging_type']
-): TariffPriceSnapshot {
-  return {
-    label: `${providerName} ${plan.name}`,
-    kWhPrice: resolvePlanSnapshotKwhPrice(plan, pricingMode, chargingType),
-    sessionFee: plan.session_fee
-  };
 }
 
 interface SessionFormProps {
@@ -685,8 +649,10 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     const rememberedRate = parseChargingRateValue(
       toChargingRateValue(session.charging_type, session.pricing_context ?? 'standard')
     );
-    const hasRememberedRate = rememberedRate.getPrice(applicableVersion) != null;
-    const rate = hasRememberedRate ? rememberedRate : findFirstPricedRate(applicableVersion);
+    const hasRememberedRate = getRatePrice(
+      applicableVersion, rememberedRate.chargingType, rememberedRate.pricingMode
+    ) != null;
+    const rate = hasRememberedRate ? rememberedRate : listPricedRates(applicableVersion)[0];
 
     setValue('logical_tariff_key', rememberedTariff.key, { shouldDirty: true });
     if (rate) applyRate(rate);
@@ -873,7 +839,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       // The recorded rate stays even if the tariff has no price for it. A rate the user chose
       // comes first, and is not replaced unnoticed when the whole tariff is gone.
       const chosenRate = chosenRateRef.current;
-      if (chosenRate && effectivePlan && chosenRate.getPrice(effectivePlan) != null) {
+      if (chosenRate && effectivePlan
+        && getRatePrice(effectivePlan, chosenRate.chargingType, chosenRate.pricingMode) != null) {
         applyRate(chosenRate);
       } else if (!chosenRate || chosenRate.value === recordedRateValue || effectivePlan) {
         applyRate(parseChargingRateValue(recordedRateValue));
@@ -888,11 +855,11 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     const currentOption = parseChargingRateValue(
       toChargingRateValue(getValues('charging_type'), getValues('pricing_mode'))
     );
-    if (currentOption.getPrice(effectivePlan) != null) {
+    if (getRatePrice(effectivePlan, currentOption.chargingType, currentOption.pricingMode) != null) {
       return;
     }
 
-    const nextRate = findFirstPricedRate(effectivePlan);
+    const nextRate = listPricedRates(effectivePlan)[0];
     if (nextRate) applyRate(nextRate);
   }, [applyRate, effectivePlan, getValues, isReceiptSelection, recordedRateValue, selectedPricingSource]);
 
@@ -1020,7 +987,6 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
               ...planInput,
               tariff_plan_id: existingSession.tariff_plan_id!,
               plan_selection_id: existingSession.plan_selection_id,
-              price_snapshot: existingSession.price_snapshot,
             }),
             mode,
             signal,
@@ -1044,12 +1010,6 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
           throw new Error('Select an active provider and charging plan to change historical pricing');
         }
 
-        const snapshot = buildTariffPriceSnapshot(
-          submittedEffectivePlan,
-          provider.name,
-          values.pricing_mode,
-          values.charging_type
-        );
         // Validation is asynchronous, so the tariffs can have changed since the render that
         // this handler belongs to. Account changes and loading were already checked above.
         const latestEligibility = currentPlanEligibilityRef.current;
@@ -1067,7 +1027,6 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
         const input = {
           ...planInput,
           tariff_plan_id: submittedEffectivePlan.id,
-          price_snapshot: snapshot,
         };
         const session = existingSession
           ? prepareSessionEdit(existingSession, input, submittedEffectivePlan, provider)

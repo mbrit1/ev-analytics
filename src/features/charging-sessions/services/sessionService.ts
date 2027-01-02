@@ -13,6 +13,7 @@ import type {
 } from '../model/types';
 import { sortSessionsNewestFirst } from '../model/types';
 import { getRecordedPricePerKwh } from '../model/recordedPrice';
+import { getRatePrice } from '../model/chargingRates';
 import {
   applyPlanSelectionForSession,
   assertOwnedProviderReference,
@@ -215,27 +216,13 @@ export function prepareSession(
       throw new Error('Charging plan is required for plan pricing');
     }
 
-    const resolveAppliedPricePerKwh = (): number => {
-      if (input.pricing_context === 'roaming') {
-        const roamingPrice = input.charging_type === 'AC'
-          ? plan.roaming_ac_price_per_kwh
-          : plan.roaming_dc_price_per_kwh;
-        if (roamingPrice == null) {
-          throw new Error(`No matching roaming ${input.charging_type} price for selected charging plan`);
-        }
-        return roamingPrice;
-      }
+    const pricingMode = input.pricing_context ?? 'standard';
+    const appliedPricePerKwh = getRatePrice(plan, input.charging_type, pricingMode);
+    if (appliedPricePerKwh == null) {
+      const modeName = pricingMode === 'roaming' ? 'roaming' : 'domestic';
+      throw new Error(`No matching ${modeName} ${input.charging_type} price for selected charging plan`);
+    }
 
-      const domesticPrice = input.charging_type === 'AC'
-        ? plan.ac_price_per_kwh
-        : plan.dc_price_per_kwh;
-      if (domesticPrice == null) {
-        throw new Error(`No matching domestic ${input.charging_type} price for selected charging plan`);
-      }
-      return domesticPrice;
-    };
-
-    const appliedPricePerKwh = resolveAppliedPricePerKwh();
     const appliedDomesticAc = assertOptionalIntegerCents(
       plan.ac_price_per_kwh,
       'plan.ac_price_per_kwh'
@@ -271,7 +258,7 @@ export function prepareSession(
       session_mode: 'plan',
       tariff_plan_id: input.tariff_plan_id,
       plan_selection_id: input.plan_selection_id,
-      price_snapshot: input.price_snapshot ?? {
+      price_snapshot: {
         label: `${provider.name} ${plan.name}`,
         kWhPrice: normalizedAppliedPricePerKwh,
         sessionFee: appliedSessionFee
@@ -416,10 +403,7 @@ export function prepareSessionEdit(
     };
   }
 
-  const repricingInput = input.session_mode === 'plan'
-    ? { ...input, price_snapshot: undefined }
-    : input;
-  const prepared = prepareSession(repricingInput, plan, provider);
+  const prepared = prepareSession(input, plan, provider);
   return {
     ...prepared,
     id: existing.id,

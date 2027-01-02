@@ -23,7 +23,7 @@ export type ChargingPlanSessionPreparationInput = SessionPreparationBaseInput & 
   provider_id: string;
   tariff_plan_id: string;
   plan_selection_id?: string | null;
-  price_snapshot?: TariffPriceSnapshot;
+  price_snapshot?: never;
   pricing_context?: 'standard' | 'roaming';
   ad_hoc_pricing?: never;
 };

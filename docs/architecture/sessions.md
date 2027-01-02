@@ -76,6 +76,15 @@ snapshot when the active tariff is unavailable; unchanged pricing remains
 snapshot-based. Auth-owner changes invalidate stale choices and pending
 submissions. See [tariff validity](tariffs.md#validity-and-base-fees) for the provider rules.
 
+### Charging rates and receipt prices
+
+[`getRatePrice` and `listPricedRates`](../../src/features/charging-sessions/model/chargingRates.ts)
+are the only mapping from a charging rate to a tariff version price. The rate
+picker and receipt preparation both use it. A missing price makes a rate
+unavailable; zero is a free rate. Receipt preparation derives the applied price,
+total and price snapshot from the selected tariff version and refuses an
+unavailable rate. The form does not supply a snapshot for a saved tariff.
+
 ### Recorded rate while editing
 
 While provider, tariff and visible date match the receipt, the edit form offers
@@ -126,7 +135,7 @@ when the stored tariff version was deleted, does not apply at the session
 timestamp, or belongs to another user or provider. The check runs in the save
 transaction, so another tab cannot remove the version unnoticed, and a refusal
 writes no selection, session or outbox entry. Prices are not compared: if the
-version still applies, the price calculated by the form is kept. Edits that keep
+version still applies, the price calculated before the save is kept. Edits that keep
 the original pricing skip the check, as do ad-hoc sessions.
 
 The form then stays open with its entries and shows the refusal on the Plan
@@ -140,6 +149,7 @@ drops the message once the tariff data covers the date.
 
 - [Session entry](../../src/features/charging-sessions/components/SessionForm.tsx) · [retirement and historical edit tests](../../src/features/charging-sessions/components/SessionForm.test.tsx)
 - [Receipt transaction](../../src/features/charging-sessions/services/sessionService.ts) · [tests](../../src/features/charging-sessions/services/sessionService.test.ts)
-- [Rate choices](../../src/features/charging-sessions/model/chargingRates.ts) · [recorded rate tests](../../src/features/charging-sessions/components/SessionForm.recordedRate.test.tsx)
+- [Charging rates](../../src/features/charging-sessions/model/chargingRates.ts) · [tests](../../src/features/charging-sessions/model/chargingRates.test.ts)
+- [Rate choices](../../src/features/charging-sessions/components/buildChargingRateOptions.ts) · [recorded rate tests](../../src/features/charging-sessions/components/SessionForm.recordedRate.test.tsx)
 - [Tariff eligibility in the form](../../src/features/charging-sessions/components/SessionForm.tsx) · [tests](../../src/features/charging-sessions/components/SessionForm.tariffBoundary.test.tsx)
 - [Account changes](../../src/app/App.tsx) · [tests](../../src/app/App.sessionOwnerChange.test.tsx)
