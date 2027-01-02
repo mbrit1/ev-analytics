@@ -8,6 +8,7 @@ import { useAuth } from '../../auth';
 import { addUtcDays, formatLongDisplayDate, formatUtcDate, resolveEffectivePlanForDate } from '../model/logicalTariffs';
 import { snapshotTariffVersions } from '../model/tariffTimelineRules';
 import { getChargingPlanVersions } from '../services/planService';
+import * as timeline from '../services/tariffTimeline';
 import { changeTariff } from '../services/tariffTimeline';
 import { applyDeviceProfile } from '../../../test/deviceProfile';
 import { TariffList } from './TariffList';
@@ -237,6 +238,30 @@ describe('TariffList with stored tariffs', () => {
     expect(await db.sync_outbox.count()).toBeGreaterThan(0);
   });
 
+  it('can schedule prices across an empty future row without changing it', async () => {
+    // Arrange
+    const base = (await db.charging_plans.get('base'))!;
+    await db.charging_plans.add({ ...base, id: 'empty', valid_from: resumeDate, valid_to: resumeDate });
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    // Act
+    await openPrices(user, /add upcoming prices/i);
+    pickDay(/valid from/i, resumeDate);
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `This tariff already has a version starting on ${formatLongDisplayDate(resumeDate)}`,
+    );
+    expect(await db.sync_outbox.count()).toBe(0);
+    pickDay(/valid from/i, promoEnd);
+    await user.click(screen.getByRole('button', { name: 'Save upcoming prices' }));
+
+    // Assert
+    await waitFor(async () => expect((await db.charging_plans.get('base'))?.valid_to).toEqual(promoEnd));
+    expect(await db.charging_plans.get('empty')).toEqual({ ...base, id: 'empty', valid_from: resumeDate, valid_to: resumeDate });
+    expect(await db.sync_outbox.count()).toBe(2);
+  });
+
   it('adds upcoming prices offline and ends the current ones the day before', async () => {
     // Arrange: Open the form for new prices of a tariff with only current ones.
     await db.charging_plans.update('base', { affiliation: 'Lidl Plus', notes: 'With the app' });
@@ -285,6 +310,21 @@ describe('TariffList with stored tariffs', () => {
       { id: 'base', name: 'eCharge', ac_price_per_kwh: 44 },
       { id: 'second', name: 'eCharge', ac_price_per_kwh: 39 },
     ]));
+  });
+
+  it('can reuse the name of a tariff with no active days without copying its prices', async () => {
+    // Arrange
+    await db.charging_plans.update('base', { valid_from: promoEnd, valid_to: promoEnd });
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: /retired tariffs/i }));
+    await user.click(screen.getByRole('button', { name: 'Create new from retired' }));
+
+    // Assert
+    expect(await screen.findByLabelText(/tariff name/i)).toHaveValue('Lidl');
+    expect(screen.getByLabelText('AC Price')).toHaveValue('');
   });
 
   it('focuses the card of a retired tariff that was added again, not its old entry', async () => {
@@ -393,6 +433,145 @@ describe('TariffList with stored tariffs', () => {
       // Assert: The refusal is about the retired tariff that ended last.
       expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
       expect(screen.queryByRole('dialog', { name: 'Switch tariff?' })).not.toBeInTheDocument();
+    });
+
+    it('uses the stored last day when the tariff retires while Save waits', async () => {
+      // Arrange: The form sees an ongoing tariff. Sync ends it before the add transaction starts.
+      await addPaidVersion('plus', addUtcDays(today, -50), null);
+      const save = changeTariff;
+      vi.spyOn(timeline, 'changeTariff').mockImplementationOnce(async (change) => {
+        await db.charging_plans.update('plus', { valid_to: addUtcDays(lastDay, 1) });
+        return save(change);
+      });
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act
+      await addPaidTariff(user);
+
+      // Assert
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Lidl Pro');
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
+    it('confirms offline with the full timeline even when it first arrives during Save', async () => {
+      // Arrange: Neither version was in the list when the driver submitted the form.
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const save = changeTariff;
+      vi.spyOn(timeline, 'changeTariff').mockImplementationOnce(async (change) => {
+        await addPaidVersion('plus', addUtcDays(today, -50), today);
+        await addPaidVersion('later', today, null);
+        await db.charging_plans.update('later', { monthly_base_fee: 0 });
+        return save(change);
+      });
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const later = await db.charging_plans.get('later');
+      expect(dialog).not.toHaveTextContent('Retired tariffs');
+      expect(await db.sync_outbox.count()).toBe(0);
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert: Confirmation can only succeed if it saw both versions.
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect((await db.charging_plans.get('plus'))?.valid_to).toEqual(start);
+      expect(await db.charging_plans.get('later')).toEqual(later);
+      expect(await db.sync_outbox.count()).toBe(2);
+    });
+
+    it('keeps the proposal stable after an edit and lets the driver cancel, review and save again', async () => {
+      // Arrange
+      await addPaidVersion('plus', addUtcDays(today, -50), today);
+      await addPaidVersion('later', today, null);
+      await db.charging_plans.update('later', { monthly_base_fee: 0 });
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const description = 'Later prices for Lidl Plus stay unchanged.';
+      await db.charging_plans.update('later', { updated_at: today, notes: 'New details' });
+      const before = await plansByStart();
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert: The offer is still the one the driver opened.
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(/cancel and review the switch/i);
+      expect(dialog).toHaveTextContent(description);
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      const save = screen.getByRole('button', { name: 'Save Tariff' });
+      expect(save).toHaveFocus();
+      expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Lidl Pro');
+      expect(screen.getByLabelText('Monthly Base Fee')).toHaveValue('7,99');
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
+
+      // Act: A fresh Save captures the changed timeline.
+      await user.click(save);
+      await user.click(await screen.findByRole('button', { name: 'Switch tariff' }));
+
+      // Assert
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect((await db.charging_plans.get('plus'))?.valid_to).toEqual(start);
+      expect((await db.charging_plans.get('later'))?.notes).toBe('New details');
+      expect(await db.sync_outbox.count()).toBe(2);
+    });
+
+    it.each([
+      ['the last day passes', /tariff has ended.*cancel and review the dates/i],
+      ['another fee starts', /cancel and review the dates/i],
+    ] as const)('explains why the switch failed when %s', async (scenario, message) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date'], now: today });
+      try {
+        await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(today, 1));
+        const user = userEvent.setup();
+        render(<Harness />);
+        await addPaidTariff(user);
+        const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+        if (scenario === 'the last day passes') vi.setSystemTime(addUtcDays(today, 1));
+        else await addPaidVersion('max', addUtcDays(today, 1), null, 'Max');
+        const before = await plansByStart();
+
+        // Act
+        await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+        // Assert
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+        expect(await plansByStart()).toEqual(before);
+        expect(await db.sync_outbox.count()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('names an existing fee conflict outside the proposed dates when the resulting timeline is invalid', async () => {
+      // Arrange: Max conflicts with the part of Plus that the switch would keep.
+      await addPaidVersion('plus', addUtcDays(today, -50), null);
+      await addPaidVersion('max', addUtcDays(today, -30), start, 'Max');
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const before = await plansByStart();
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        `“Max” already has a monthly base fee from ${formatLongDisplayDate(addUtcDays(today, -30))}`,
+      );
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
     });
 
     it('still offers a switch from a tariff whose last day is today', async () => {

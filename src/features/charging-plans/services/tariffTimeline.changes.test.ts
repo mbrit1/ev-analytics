@@ -88,6 +88,27 @@ describe('tariff changes', () => {
     vi.useRealTimers();
   });
 
+  it('can edit and retire prices beside a legacy empty row whose stored name includes spaces', async () => {
+    // Arrange: The app groups these names together, but their stored keys differ.
+    const empty = buildPlan({ id: 'empty', name: ' Lidl ', monthly_base_fee: 499, valid_to: utc('2026-01-01') });
+    await db.charging_plans.add(empty);
+    await changeTariff({ kind: 'add', plan: buildPlan({ monthly_base_fee: 999 }) });
+
+    // Act
+    await changeTariff({
+      kind: 'edit-current', tariff: await openTariff(), versionId: 'current', name: 'Lidl', validTo: null,
+      ...details, prices: { ...prices, monthly_base_fee: 999 },
+    });
+    await changeTariff({ kind: 'retire', tariff: await openTariff(), lastDay: today });
+
+    // Assert
+    expect(await db.charging_plans.get('empty')).toEqual(empty);
+    expect(await db.charging_plans.get('current')).toMatchObject({ ac_price_per_kwh: 39, valid_to: utc('2026-08-17') });
+    expect((await queued()).map(([, action, id]) => [action, id])).toEqual([
+      ['INSERT', 'current'], ['UPDATE', 'current'], ['UPDATE', 'current'],
+    ]);
+  });
+
   describe('adding a tariff', () => {
     it('stores the trimmed tariff, keeps missing prices unavailable and queues it', async () => {
       // Arrange: Only roaming prices and a monthly fee are known.
@@ -141,6 +162,25 @@ describe('tariff changes', () => {
     describe('together with its provider', () => {
       const newProvider = buildProvider({ id: 'provider-new', name: '  EWE Go  ' });
       const plan = buildPlan({ provider_id: 'provider-new' });
+
+      it('rolls back a staged provider and queue entry when the add needs confirmation', async () => {
+        // Arrange: Stored prices already reference the staged provider ID.
+        const existing = { ...plan, monthly_base_fee: 499 };
+        await db.charging_plans.add(existing);
+        const candidate = { ...plan, id: 'new', name: 'Pro', valid_from: today, monthly_base_fee: 999 };
+
+        // Act
+        const add = changeTariff({ kind: 'add', plan: candidate, newProvider });
+
+        // Assert
+        await expect(add).rejects.toMatchObject({
+          reason: 'paid-overlap', candidate: { id: 'new' }, conflicts: [existing],
+          decision: { kind: 'eligible', incumbent: existing, versions: [existing] },
+        });
+        expect(await db.providers.get(newProvider.id)).toBeUndefined();
+        expect(await db.charging_plans.toArray()).toEqual([existing]);
+        expect(await queued()).toEqual([]);
+      });
 
       it('queues the provider before the tariff that refers to it', async () => {
         // Arrange: The user typed a provider that does not exist yet.
@@ -633,7 +673,7 @@ describe('tariff changes', () => {
       await db.charging_plans.bulkAdd([buildPlan({ monthly_base_fee: 499 }), buildPlan({ id: 'free', name: 'Free' })]);
 
       // Act: Switch in September.
-      await changeTariff({ kind: 'switch-paid', tariff: await openTariff(), plan: replacement });
+      await changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff: await openTariff(), plan: replacement });
 
       // Assert: The end is queued before the replacement, so the fees never overlap on the server.
       expect(await db.charging_plans.get('current')).toMatchObject({ valid_to: utc('2026-09-01') });
@@ -659,7 +699,7 @@ describe('tariff changes', () => {
 
       // Act and Assert: The opened tariff keeps its end date.
       await expectNothingWritten(
-        () => changeTariff({ kind: 'switch-paid', tariff, plan: { ...replacement, ...overrides } }),
+        () => changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff, plan: { ...replacement, ...overrides } }),
         message,
       );
     });
@@ -670,7 +710,10 @@ describe('tariff changes', () => {
       const tariff = await openTariff();
 
       // Act and Assert: A tariff the user did not confirm is never ended.
-      await expectNothingWritten(() => changeTariff({ kind: 'switch-paid', tariff, plan: replacement }), oneEarlier);
+      await expectNothingWritten(
+        () => changeTariff({ kind: 'switch-paid', incumbentVersionId: 'current', tariff, plan: replacement }),
+        'The prices to end have changed',
+      );
     });
   });
 

@@ -4,6 +4,7 @@ import {
   addUtcDays,
   buildLogicalTariffs,
   formatLongDisplayDate,
+  formatUtcDate,
   resolveEffectivePlanForDate,
   sortPlansByStartDate,
 } from './logicalTariffs';
@@ -320,6 +321,22 @@ export function assertNoOverlap({ stored, resulting, opened, now }: {
     `The prices of ${quoteTariffName(broken[0]?.name ?? '', 'this tariff')} from ${formatLongDisplayDate(earlier.valid_from)} and from `
     + `${formatLongDisplayDate(later.valid_from)} overlap. ${describeRepair(broken, now)}`,
   );
+}
+
+/** The active-version unique index reserves a start even when the stored period covers no days. */
+export function assertDistinctVersionStarts(versions: readonly ChargingPlan[]): void {
+  const starts = new Set<string>();
+  for (const version of versions) {
+    // The database indexes lower(name) and a UTC date. Legacy names can include surrounding spaces.
+    const start = `${formatUtcDate(version.valid_from)}:${version.name.toLowerCase()}`;
+    if (starts.has(start)) {
+      throw new TariffChangeRefusedError(
+        'dates',
+        `This tariff already has a version starting on ${formatLongDisplayDate(version.valid_from)}. Choose another date or name.`,
+      );
+    }
+    starts.add(start);
+  }
 }
 
 /** Refuses an edit that creates or widens a period without prices; existing gaps may stay. */

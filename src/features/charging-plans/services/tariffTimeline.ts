@@ -5,16 +5,25 @@ import {
   type Provider,
   type ProviderPlanSelection,
 } from '../../../infra/db';
+import { AddPaidTariffOverlapError, evaluatePaidTariffSwitch } from '../model/paidTariffSwitch';
 import { assertNoPaidTariffOverlap } from '../model/chargingPlanInvariants';
-import { hydrateChargingPlanDates, normalizeTariffName, sortPlansByStartDate } from '../model/logicalTariffs';
+import {
+  hasPricePeriod,
+  hydrateChargingPlanDates,
+  normalizeTariffName,
+  sortPlansByStartDate,
+  startOfUtcDay,
+} from '../model/logicalTariffs';
 import {
   buildTariffWrites,
+  preparePaidSwitch,
   type DeleteTariffChange,
   type OpenedTariff,
   type TariffChange,
   type TariffVersionWrite,
 } from '../model/tariffChanges';
 import {
+  assertDistinctVersionStarts,
   assertNoNewGap,
   assertNoOverlap,
   assertNotRetired,
@@ -58,13 +67,15 @@ async function loadStoredTariffs({ userId, providerId }: Pick<OpenedTariff, 'use
 }
 
 /** Checks the timelines that saving `writes` would result in. */
-function assertResultFollowsRules(
+function assertResultingTimelines(
   writes: readonly TariffVersionWrite[],
   opened: { versions: readonly ChargingPlan[]; name: string } | null,
-  { versionsOf, providerVersions }: StoredTariffs,
+  { versionsOf }: StoredTariffs,
   now: Date,
   allowsGap: boolean,
 ): void {
+  // Snapshot checks and renames need every row. Only real prices can overlap or leave gaps.
+  const openedPrices = opened?.versions ?? [];
   const written = writes.map(({ plan }) => plan);
   const writtenIds = new Set(written.map((plan) => plan.id));
   const applyTo = (versions: readonly ChargingPlan[], added: readonly ChargingPlan[]): ChargingPlan[] => [
@@ -75,20 +86,20 @@ function assertResultFollowsRules(
 
   for (const name of touchedNames) {
     const stored = versionsOf(name);
+    const resulting = applyTo(stored, written.filter((plan) => normalizeTariffName(plan.name) === name));
 
     assertNoOverlap({
-      stored,
-      resulting: applyTo(stored, written.filter((plan) => normalizeTariffName(plan.name) === name)),
-      opened: opened?.versions ?? [],
+      stored: stored.filter(hasPricePeriod),
+      resulting: resulting.filter(hasPricePeriod),
+      opened: openedPrices,
       now,
     });
+    assertDistinctVersionStarts(resulting);
   }
 
   if (opened && !allowsGap) {
-    assertNoNewGap(opened.versions, applyTo(opened.versions, written));
+    assertNoNewGap(openedPrices, applyTo(openedPrices, written).filter(hasPricePeriod));
   }
-
-  assertNoPaidTariffOverlap(written, providerVersions());
 }
 
 async function assertInsertsAreNew(writes: readonly TariffVersionWrite[]): Promise<void> {
@@ -127,7 +138,8 @@ function assertNewProviderOwnsTariff(newProvider: Provider, plan: ChargingPlan):
   }
 }
 
-async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Promise<void> {
+async function saveChange(request: Exclude<TariffChange, DeleteTariffChange>): Promise<void> {
+  const change = request.kind === 'switch-paid' ? preparePaidSwitch(request) : request;
   const { scope, opened, newProvider } = change.kind === 'add'
     ? {
       scope: { userId: change.plan.user_id, providerId: change.plan.provider_id },
@@ -147,22 +159,34 @@ async function saveChange(change: Exclude<TariffChange, DeleteTariffChange>): Pr
 
     await assertOwnedProviderReference(scope.userId, scope.providerId);
     const now = new Date();
+    const today = startOfUtcDay(now);
     const stored = await loadStoredTariffs(scope);
     const versions = opened ? stored.versionsOf(opened.name) : [];
 
     if (opened) {
       assertUnchangedSinceOpened(versions, opened.openedVersions);
-      assertNotRetired(versions, now);
+      assertNotRetired(versions, today);
     }
 
-    const writes = buildTariffWrites(change, { now, versions, providerVersions: stored.providerVersions });
+    const priceVersions = versions.filter(hasPricePeriod);
+    const writes = buildTariffWrites(change, {
+      now, today, versions, priceVersions, providerVersions: stored.providerVersions,
+    });
 
     writes.forEach(({ plan }) => assertValidVersion(plan));
     await assertInsertsAreNew(writes);
     // A switch ends the opened tariff on purpose, and removed prices leave their days empty
     // when no earlier ones continue, so both may leave a gap there.
     const allowsGap = change.kind === 'switch-paid' || change.kind === 'remove-upcoming';
-    assertResultFollowsRules(writes, opened && { name: opened.name, versions }, stored, now, allowsGap);
+    assertResultingTimelines(writes, opened && { name: opened.name, versions: priceVersions }, stored, now, allowsGap);
+
+    if (change.kind === 'add') {
+      const candidate = writes[0].plan;
+      const decision = evaluatePaidTariffSwitch(candidate, stored.providerVersions(), today);
+      if (decision.kind !== 'none') throw new AddPaidTariffOverlapError(candidate, decision);
+    } else {
+      assertNoPaidTariffOverlap(writes.map(({ plan }) => plan), stored.providerVersions());
+    }
 
     for (const write of writes) {
       await writeVersion(write, now);

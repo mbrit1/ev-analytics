@@ -44,7 +44,10 @@ export interface LogicalTariff {
   key: string
   providerId: string
   name: string
+  /** Complete stored history for snapshots, renaming and deletion. */
   versions: ChargingPlan[]
+  /** Only versions that actually supply prices, in date order. */
+  priceVersions: ChargingPlan[]
   currentVersion: ChargingPlan | null
   nextVersion: ChargingPlan | null
   lifecycle: LogicalTariffLifecycle
@@ -88,6 +91,11 @@ export const hydrateChargingPlanDates = (plan: ChargingPlan): ChargingPlan => ({
   updated_at: coerceChargingPlanDate(plan.updated_at as ChargingPlanDateValue, 'updated_at')!,
   deleted_at: coerceChargingPlanDate(plan.deleted_at as ChargingPlanDateValue, 'deleted_at') ?? undefined,
 })
+
+/** A stored empty period belongs in the snapshot but supplies no prices or fees. */
+export function hasPricePeriod(version: Pick<ChargingPlan, 'valid_from' | 'valid_to'>): boolean {
+  return version.valid_to == null || version.valid_from.getTime() !== version.valid_to.getTime()
+}
 
 export const normalizeTariffName = (name: string): string => (name ?? '').trim().toLowerCase()
 
@@ -151,7 +159,8 @@ const PRICE_PREVIEW_FIELDS = [
   ['session_fee', 'Session Fee'],
 ] as const
 
-const startOfUtcDay = (date: Date): Date =>
+/** The UTC calendar boundary used for tariff eligibility. */
+export const startOfUtcDay = (date: Date): Date =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
 
 const getDaysUntilChange = (effectiveDate: Date, today: Date): number => {
@@ -343,7 +352,7 @@ const deriveCardPrices = (
   today: Date,
 ): Pick<LogicalTariff, 'shownVersion' | 'dateLabels' | 'endsToday' | 'upcomingVisibility'> => {
   // The card dates the price run that applies now, or the one that applies first.
-  const hasNeverApplied = versions[0].valid_from.getTime() > today.getTime()
+  const hasNeverApplied = versions.length > 0 && versions[0].valid_from.getTime() > today.getTime()
   const datedVersion = currentVersion ?? (hasNeverApplied ? versions[0] : null)
   // A tariff returning after a gap lists its prices only shortly before they apply.
   const returningVersion = !datedVersion && nextVersion && isWithinPreviewWindow(nextVersion.valid_from, today)
@@ -401,27 +410,29 @@ export const buildLogicalTariffs = (plans: ChargingPlan[], today: Date): Logical
     .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
     .map(([key, groupPlans]) => {
       const versions = sortPlansByStartDate(groupPlans)
-      const currentVersion = resolveEffectivePlanForDate(versions, today)
-      const nextVersion = versions.find((plan) => plan.valid_from.getTime() > today.getTime()) ?? null
+      const prices = versions.filter(hasPricePeriod)
+      const currentVersion = resolveEffectivePlanForDate(prices, today)
+      const nextVersion = prices.find((plan) => plan.valid_from.getTime() > today.getTime()) ?? null
 
-      const history = versions.map((plan): LogicalTariffHistoryRow => ({
+      const history = prices.map((plan): LogicalTariffHistoryRow => ({
         plan,
         labels: [getTemporalLabel(plan, today)],
         startDate: formatUtcDate(plan.valid_from),
         endDateInclusive: plan.valid_to ? formatUtcDate(addUtcDays(plan.valid_to, -1)) : null,
       }))
 
-      const lifecycle = deriveLogicalTariffLifecycle(versions, currentVersion, nextVersion, today)
+      const lifecycle = deriveLogicalTariffLifecycle(prices, currentVersion, nextVersion, today)
 
       return {
         key,
         providerId: versions[0].provider_id,
         name: trimTariffName(versions[0].name),
         versions,
+        priceVersions: prices,
         currentVersion,
         nextVersion,
         lifecycle,
-        ...deriveCardPrices(versions, currentVersion, nextVersion, today),
+        ...deriveCardPrices(prices, currentVersion, nextVersion, today),
         history,
       }
     })

@@ -11,11 +11,13 @@ import { useProviders } from '../hooks/useProviders';
 import {
   formatLongDisplayDate,
   getLogicalTariffKey,
+  hasPricePeriod,
   parseUtcDateInput,
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
 import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import { AddPaidTariffOverlapError } from '../model/paidTariffSwitch';
 import type { OpenedTariff, TariffChange } from '../model/tariffChanges';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
@@ -236,16 +238,29 @@ const UNAVAILABLE_COPY: Record<TariffEditTarget['kind'], { title: string; descri
   },
 };
 
-function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> | null {
-  const finalVersion = logicalTariff.lifecycle.finalEffectiveVersion;
-  if (!finalVersion) return null;
+function describeSwitchFailure(error: unknown): string {
+  // A conflict in the resulting prices already names the tariff and dates to correct.
+  if (error instanceof PaidTariffOverlapError) return error.message;
+  if (error instanceof TariffChangeRefusedError) {
+    switch (error.reason) {
+      case 'changed':
+        return 'The prices have changed. Cancel and review the switch before trying again.';
+      case 'retired':
+        return 'The old tariff has ended. Cancel and review the dates.';
+      case 'paid-overlap':
+        return 'The monthly base fees no longer allow this switch. Cancel and review the dates.';
+    }
+  }
+  return error instanceof Error ? error.message : 'Could not switch paid tariff.';
+}
 
-  const initialValues: Partial<ChargingPlan> = {
-    provider_id: logicalTariff.providerId,
-    name: logicalTariff.name,
-    monthly_base_fee: finalVersion.monthly_base_fee,
-    session_fee: finalVersion.session_fee,
-  };
+function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> {
+  const initialValues: Partial<ChargingPlan> = { provider_id: logicalTariff.providerId, name: logicalTariff.name };
+  const finalVersion = logicalTariff.lifecycle.finalEffectiveVersion;
+  if (!finalVersion) return initialValues;
+
+  initialValues.monthly_base_fee = finalVersion.monthly_base_fee;
+  initialValues.session_fee = finalVersion.session_fee;
 
   if (finalVersion.affiliation != null) initialValues.affiliation = finalVersion.affiliation;
   if (finalVersion.notes != null) initialValues.notes = finalVersion.notes;
@@ -566,36 +581,26 @@ export function TariffList({
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
-      if (!(error instanceof PaidTariffOverlapError)) throw error;
-      // A retired tariff is read-only, so no switch from it is offered. Of several
-      // overlapping ones, the latest last day is the one a new start date must pass.
-      const [retired] = error.conflicts
-        .map((conflict) => logicalTariffsByKey.get(getLogicalTariffKey(conflict)))
-        .filter((tariff) => tariff?.lifecycle.kind === 'retired')
-        .sort((left, right) => (right?.lifecycle.finalActiveDate ?? '').localeCompare(left?.lifecycle.finalActiveDate ?? ''));
-      if (retired?.lifecycle.finalActiveDate) {
+      if (!(error instanceof AddPaidTariffOverlapError)) throw error;
+      const { decision } = error;
+      if (decision.kind === 'retired') {
         throw new TariffChangeRefusedError(
           'paid-overlap',
-          `These dates overlap ${quoteTariffName(retired.name, 'the tariff without a name')}, `
+          `These dates overlap ${quoteTariffName(decision.name, 'the tariff without a name')}, `
           + 'a retired tariff with a monthly base fee. Set “Valid from” after '
-          + `${formatLongDisplayDate(parseUtcDateInput(retired.lifecycle.finalActiveDate))}, `
+          + `${formatLongDisplayDate(parseUtcDateInput(decision.finalActiveDate))}, `
           + 'or add the new tariff without a monthly base fee.',
         );
       }
-      const incumbent = error.conflicts.length === 1 ? error.conflicts[0] : null;
-      const canSwitch = candidate.monthly_base_fee > 0
-        && incumbent != null
-        && incumbent.monthly_base_fee > 0
-        && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
-      if (!canSwitch) throw error;
+      if (decision.kind !== 'eligible') throw error;
       // If the driver left Tariffs, the confirmation cannot open and nothing would explain a stop.
       const stoppedSignOut = tariffListFallbackRef.current !== null && stopSignOut();
       setPaidTariffSwitchError(null);
       // In the same update as the stop, so that the two dialogs are never open together.
       setPendingPaidTariffSwitch((replaced) => ({
-        candidate,
-        incumbent,
-        openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
+        candidate: error.candidate,
+        incumbent: decision.incumbent,
+        openedVersions: snapshotTariffVersions(decision.versions),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
         // A save from a canceled form can have opened a confirmation that already explains the stop.
         stoppedSignOut: stoppedSignOut || replaced?.stoppedSignOut === true,
@@ -611,6 +616,7 @@ export function TariffList({
       const { candidate, incumbent, openedVersions } = pendingPaidTariffSwitch;
       await changeTariff({
         kind: 'switch-paid',
+        incumbentVersionId: incumbent.id,
         tariff: toOpenedTariff({ providerId: incumbent.provider_id, name: incumbent.name }, openedVersions),
         plan: candidate,
       });
@@ -621,7 +627,7 @@ export function TariffList({
       }));
       setPendingPaidTariffSwitch(null);
     } catch (error) {
-      setPaidTariffSwitchError(error instanceof Error ? error.message : 'Could not switch paid tariff.');
+      setPaidTariffSwitchError(describeSwitchFailure(error));
     } finally {
       setPaidTariffSwitchPending(false);
     }
@@ -711,7 +717,7 @@ export function TariffList({
           incumbentName={pendingPaidTariffSwitch.incumbent.name}
           candidateName={pendingPaidTariffSwitch.candidate.name}
           incumbentHasLaterPrices={pendingPaidTariffSwitch.openedVersions.some(
-            (version) => version.valid_from.getTime() > pendingPaidTariffSwitch.incumbent.valid_from.getTime(),
+            (version) => hasPricePeriod(version) && version.valid_from.getTime() > pendingPaidTariffSwitch.incumbent.valid_from.getTime(),
           )}
           candidateStart={pendingPaidTariffSwitch.candidate.valid_from}
           returnFocus={returnFocusToCreateForm}
@@ -804,7 +810,7 @@ export function TariffList({
 
       {!isShellOwnedFormVisible && resolvedSurface.kind === 'promotion' && activeSurfaceLogicalTariff && (
         <TemporaryPromotionForm
-          versions={activeSurfaceLogicalTariff.versions}
+          versions={activeSurfaceLogicalTariff.priceVersions}
           onSubmit={async (values) => {
             await changeTariff({
               kind: 'add-promotion',
@@ -975,10 +981,8 @@ export function TariffList({
                           retiredCreateButtonElementsRef.current[logicalTariff.key] = element;
                         }}
                         onClick={() => {
-                          const initialValues = buildRetiredTariffCloneDefaults(logicalTariff);
-                          if (!initialValues) return;
                           setRetiredTariffCloneDraft({
-                            initialValues,
+                            initialValues: buildRetiredTariffCloneDefaults(logicalTariff),
                             restoreFocusKey: logicalTariff.key,
                           });
                           setRetiredCloneRestoreFocusKey(null);

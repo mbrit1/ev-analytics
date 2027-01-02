@@ -45,31 +45,33 @@ export function PaidTariffSwitchDialog({
       initialFocusRef={cancelRef}
       onDismiss={isPending ? undefined : onCancel}
       returnFocus={returnFocus}
-      panelClassName="max-w-lg"
+      panelClassName="max-w-lg wrap-anywhere"
     >
-      <Slab className="w-full space-y-4 p-6">
+      <Slab className="w-full space-y-4 p-[min(1.5rem,6vw)]">
         <div className="space-y-2">
           <h2 id="paid-tariff-switch-heading" className="text-xl font-semibold text-primary">
             Switch tariff?
           </h2>
-          <div id="paid-tariff-switch-description" className="space-y-2 text-sm text-secondary">
+          <div id="paid-tariff-switch-description" className="space-y-2 text-sm text-slab-secondary">
             <p>
-              {providerName}: only one tariff can have a monthly base fee at a time. The last day of{' '}
-              {oldName ? <strong>{oldName}</strong> : 'the old tariff'} is{' '}
+              {providerName}: only one tariff can have a monthly base fee at a time.{' '}
+              {incumbentHasLaterPrices ? 'These prices for ' : 'The last day of '}
+              {oldName ? <strong>{oldName}</strong> : 'the old tariff'}
+              {incumbentHasLaterPrices ? ' end on ' : ' is '}
               <strong>{formatLongDisplayDate(addUtcDays(candidateStart, -1))}</strong>, and{' '}
               {newName ? <strong>{newName}</strong> : 'the new tariff'} starts on{' '}
               <strong>{formatLongDisplayDate(candidateStart)}</strong>.
             </p>{' '}
-            {!incumbentHasLaterPrices && (
-              <>
-                <p>{oldName || 'The old tariff'} then moves to Retired tariffs.</p>{' '}
-              </>
-            )}
+            <p>
+              {incumbentHasLaterPrices
+                ? `Later prices for ${oldName || 'the old tariff'} stay unchanged.`
+                : `${oldName || 'The old tariff'} then moves to Retired tariffs.`}
+            </p>{' '}
             <p>Recorded charging sessions keep their prices.</p>{' '}
             {stoppedSignOut && <p>{SIGN_OUT_STOPPED_NOTE}</p>}
           </div>
         </div>
-        {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-sm font-medium text-(--feedback-error-foreground)">{error}</p>}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button
             ref={cancelRef}

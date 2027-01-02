@@ -142,7 +142,8 @@ function PriceForm({
   // Keep the prices as opened: live queries refresh them, and a UTC day change can end them.
   // Saving against the refreshed ones would silently overwrite a change the user never saw.
   const [{ kind, version }] = useState(liveOpened);
-  const [versions] = useState(tariff.versions);
+  const [openedVersions] = useState(() => snapshotTariffVersions(tariff.versions));
+  const [versions] = useState(tariff.priceVersions);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [pendingSwitch, setPendingSwitch] = useState<{ target: TariffEditTarget; link: HTMLAnchorElement } | null>(null);
   const [removalState, setRemovalState] = useState<'closed' | 'open' | 'pending'>('closed');
@@ -229,7 +230,7 @@ function PriceForm({
   const save = async (values: PriceFormValues) => {
     clearErrors('root.submit');
     try {
-      await onSubmit(toChange(values), snapshotTariffVersions(versions));
+      await onSubmit(toChange(values), openedVersions);
     } catch (error) {
       setError('root.submit', {
         type: 'server',
@@ -247,7 +248,7 @@ function PriceForm({
   const saveRemoval = async (change: TariffPricesChange) => {
     setRemovalState('pending');
     try {
-      await onSubmit(change, snapshotTariffVersions(versions));
+      await onSubmit(change, openedVersions);
     } catch (error) {
       setRemovalState('open');
       throw error;
@@ -280,7 +281,7 @@ function PriceForm({
           <TariffPricesNavigation
             editable={editable}
             opened={{ kind, version }}
-            canAdd={getNewVersionStartRange(tariff.versions, today) != null}
+            canAdd={getNewVersionStartRange(tariff.priceVersions, today) != null}
             cannotAddNote={cannotAddNote}
             getHref={getHref}
             onActivate={handleActivate}

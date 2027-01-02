@@ -19,10 +19,10 @@ export type OpenedPrices =
   | { kind: 'new'; version: ChargingPlan };
 
 /** Lists the versions that can be edited, in date order. */
-export function listEditablePrices({ versions, currentVersion }: LogicalTariff, today: Date): OpenedPrices[] {
+export function listEditablePrices({ priceVersions, currentVersion }: LogicalTariff, today: Date): OpenedPrices[] {
   return [
     ...(currentVersion ? [{ kind: 'current' as const, version: currentVersion }] : []),
-    ...versions
+    ...priceVersions
       .filter((version) => version.valid_from.getTime() > today.getTime())
       .map((version) => ({ kind: 'upcoming' as const, version })),
   ];
@@ -39,6 +39,6 @@ export function resolveOpenedPrices(tariff: LogicalTariff, target: TariffEditTar
     case 'upcoming':
       return editable.find(({ kind, version }) => kind === 'upcoming' && version.id === target.versionId) ?? null;
     case 'new':
-      return last && getNewVersionStartRange(tariff.versions, today) ? { kind: 'new', version: last.version } : null;
+      return last && getNewVersionStartRange(tariff.priceVersions, today) ? { kind: 'new', version: last.version } : null;
   }
 }

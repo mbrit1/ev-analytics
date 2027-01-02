@@ -10,7 +10,7 @@ import { useUtcToday } from '../hooks/useUtcToday';
 import { useAuth } from '../../auth';
 import type { ChargingPlan, Provider } from '../../../infra/db';
 import { buildLogicalTariffs, type LogicalTariff } from '../model/logicalTariffs';
-import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import { AddPaidTariffOverlapError, evaluatePaidTariffSwitch } from '../model/paidTariffSwitch';
 import type { TariffChange } from '../model/tariffChanges';
 import { DuplicateProviderNameError } from '../services/providerService';
 import type { TariffVersionEditorProps } from './TariffVersionEditor';
@@ -120,6 +120,12 @@ const buildPlan = (overrides: Partial<ChargingPlan> = {}): ChargingPlan => ({
   deleted_at: overrides.deleted_at,
 });
 
+function addConflict(candidate: ChargingPlan, versions: ChargingPlan[]) {
+  const decision = evaluatePaidTariffSwitch(candidate, versions, utc('2026-08-16'));
+  if (decision.kind === 'none') throw new Error('Expected the submitted tariff to overlap.');
+  return new AddPaidTariffOverlapError(candidate, decision);
+}
+
 const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTariff => {
   const baseline = buildPlan({
     id: 'baseline',
@@ -148,6 +154,7 @@ const buildLogicalTariff = (overrides: Partial<LogicalTariff> = {}): LogicalTari
     providerId: overrides.providerId ?? 'p1',
     name: overrides.name ?? 'Lidl',
     versions: overrides.versions ?? [baseline, successor],
+    priceVersions: overrides.priceVersions ?? overrides.versions ?? [baseline, successor],
     currentVersion: overrides.currentVersion ?? baseline,
     nextVersion: overrides.nextVersion === undefined ? successor : overrides.nextVersion,
     shownVersion: overrides.shownVersion ?? overrides.currentVersion ?? baseline,
@@ -1542,7 +1549,7 @@ describe('TariffList', () => {
       monthly_base_fee: 299,
     });
     const changeTariff = vi.fn()
-      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
+      .mockRejectedValueOnce(addConflict(candidate, [incumbent]))
       .mockResolvedValue(undefined);
     useInitialValuesForCreateSubmission = true;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
@@ -1569,7 +1576,7 @@ describe('TariffList', () => {
     await waitFor(() => {
       expect(changeTariff.mock.calls).toEqual([
         [{ kind: 'add', plan: candidate }],
-        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+        [{ kind: 'switch-paid', incumbentVersionId: incumbent.id, tariff: openedIncumbent(incumbent), plan: candidate }],
       ]);
     });
     expect(candidate.id).not.toBe(retiredFinalVersion.id);
@@ -1717,7 +1724,7 @@ describe('TariffList', () => {
       monthly_base_fee: 299,
       ac_price_per_kwh: 29,
     });
-    const changeTariff = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
+    const changeTariff = vi.fn().mockRejectedValue(addConflict(candidate, [incumbent]));
     const onSaveComplete = vi.fn();
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
@@ -1757,7 +1764,7 @@ describe('TariffList', () => {
     });
     mockedCreatePlanOverrides = candidate;
     replaceSubmitDuringAsyncOpen = true;
-    const overlapError = new PaidTariffOverlapError(candidate, [incumbent]);
+    const overlapError = addConflict(candidate, [incumbent]);
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       changeTariff: vi.fn<() => Promise<void>>(() => new Promise<void>((_, reject) => {
         setTimeout(() => reject(overlapError), 0);
@@ -1789,7 +1796,7 @@ describe('TariffList', () => {
       id: 'incumbent-plan', user_id: 'user-1', provider_id: 'p1', name: 'Current Tariff',
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
-    const changeTariff = vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent]));
+    const changeTariff = vi.fn().mockRejectedValue(addConflict(candidate, [incumbent]));
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({ changeTariff }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
@@ -1817,7 +1824,7 @@ describe('TariffList', () => {
     const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
+      changeTariff: vi.fn().mockRejectedValue(addConflict(candidate, [incumbent])),
     }));
     const props = { tariffFormState: { mode: action ? 'closed' as const : 'create' as const } };
     const { rerender } = render(tariffListElement(props));
@@ -1862,7 +1869,7 @@ describe('TariffList', () => {
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
     const changeTariff = vi.fn()
-      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
+      .mockRejectedValueOnce(addConflict(candidate, [incumbent]))
       .mockResolvedValue(undefined);
     const onSaveComplete = vi.fn();
     mockedCreatePlanOverrides = candidate;
@@ -1881,7 +1888,7 @@ describe('TariffList', () => {
     await waitFor(() => {
       expect(changeTariff.mock.calls).toEqual([
         [{ kind: 'add', plan: candidate }],
-        [{ kind: 'switch-paid', tariff: openedIncumbent(incumbent), plan: candidate }],
+        [{ kind: 'switch-paid', incumbentVersionId: incumbent.id, tariff: openedIncumbent(incumbent), plan: candidate }],
       ]);
       expect(onSaveComplete).toHaveBeenCalledWith('p1::created tariff');
     });
@@ -1902,8 +1909,8 @@ describe('TariffList', () => {
     });
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      logicalTariffs: buildLogicalTariffs([incumbent, later], utc('2026-08-16')),
-      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, [incumbent])),
+      logicalTariffs: [],
+      changeTariff: vi.fn().mockRejectedValue(addConflict(candidate, [incumbent, later])),
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
@@ -1922,7 +1929,7 @@ describe('TariffList', () => {
     const incumbent = buildPlan({ id: 'incumbent-plan', provider_id: 'p1', name: 'Current Tariff', monthly_base_fee: 299 });
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      changeTariff: vi.fn().mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent])).mockResolvedValue(undefined),
+      changeTariff: vi.fn().mockRejectedValueOnce(addConflict(candidate, [incumbent])).mockResolvedValue(undefined),
     }));
     function App() {
       const [mode, setMode] = useState<'create' | 'closed'>('create');
@@ -1955,8 +1962,9 @@ describe('TariffList', () => {
       valid_from: utc('2026-01-01'), monthly_base_fee: 299, ac_price_per_kwh: 29,
     });
     const changeTariff = vi.fn()
-      .mockRejectedValueOnce(new PaidTariffOverlapError(candidate, [incumbent]))
-      .mockRejectedValue(new Error('switch failed'));
+      .mockRejectedValueOnce(addConflict(candidate, [incumbent]))
+      .mockRejectedValueOnce(new Error('switch failed'))
+      .mockResolvedValueOnce(undefined);
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       changeTariff,
@@ -1971,6 +1979,11 @@ describe('TariffList', () => {
     // Assert: Failure is recoverable and confirmation remains open.
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/switch failed|could not switch/i);
+
+    // Act and Assert: Retrying uses the same proposal, without another add.
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(changeTariff.mock.calls[2]).toEqual(changeTariff.mock.calls[1]);
   });
 
   it('does not offer confirmation for ambiguous paid-tariff conflicts', async () => {
@@ -1985,7 +1998,7 @@ describe('TariffList', () => {
     ];
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
-      changeTariff: vi.fn().mockRejectedValue(new PaidTariffOverlapError(candidate, conflicts)),
+      changeTariff: vi.fn().mockRejectedValue(addConflict(candidate, conflicts)),
     }));
     renderTariffList({ tariffFormState: { mode: 'create' } });
 
