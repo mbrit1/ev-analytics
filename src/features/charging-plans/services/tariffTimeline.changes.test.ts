@@ -142,6 +142,25 @@ describe('tariff changes', () => {
       const newProvider = buildProvider({ id: 'provider-new', name: '  EWE Go  ' });
       const plan = buildPlan({ provider_id: 'provider-new' });
 
+      it('rolls back a staged provider and queue entry when the add needs confirmation', async () => {
+        // Arrange: Stored prices already reference the staged provider ID.
+        const existing = { ...plan, monthly_base_fee: 499 };
+        await db.charging_plans.add(existing);
+        const candidate = { ...plan, id: 'new', name: 'Pro', valid_from: today, monthly_base_fee: 999 };
+
+        // Act
+        const add = changeTariff({ kind: 'add', plan: candidate, newProvider });
+
+        // Assert
+        await expect(add).rejects.toMatchObject({
+          reason: 'paid-overlap', candidate: { id: 'new' }, conflicts: [existing],
+          decision: { kind: 'eligible', incumbent: existing, versions: [existing] },
+        });
+        expect(await db.providers.get(newProvider.id)).toBeUndefined();
+        expect(await db.charging_plans.toArray()).toEqual([existing]);
+        expect(await queued()).toEqual([]);
+      });
+
       it('queues the provider before the tariff that refers to it', async () => {
         // Arrange: The user typed a provider that does not exist yet.
 

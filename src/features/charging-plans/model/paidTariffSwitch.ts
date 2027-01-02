@@ -1,5 +1,5 @@
 import type { ChargingPlan } from '../../../infra/db';
-import { findPaidTariffConflicts } from './chargingPlanInvariants';
+import { findPaidTariffConflicts, PaidTariffOverlapError } from './chargingPlanInvariants';
 import { buildLogicalTariffs, getLogicalTariffKey } from './logicalTariffs';
 
 /** A paid overlap either identifies one version to shorten or explains why none can be offered. */
@@ -40,4 +40,14 @@ export function evaluatePaidTariffSwitch(
   }
 
   return { kind: 'eligible', conflicts, incumbent, versions: tariffs[0].versions };
+}
+
+/** Only a refused add carries a switch decision from the transaction that found the overlap. */
+export class AddPaidTariffOverlapError extends PaidTariffOverlapError {
+  readonly decision: PaidTariffConflict;
+
+  constructor(candidate: ChargingPlan, decision: PaidTariffConflict) {
+    super(candidate, decision.conflicts);
+    this.decision = decision;
+  }
 }

@@ -15,7 +15,7 @@ import {
   type LogicalTariff,
   type TariffPriceComparisonRow,
 } from '../model/logicalTariffs';
-import { PaidTariffOverlapError } from '../model/chargingPlanInvariants';
+import { AddPaidTariffOverlapError } from '../model/paidTariffSwitch';
 import type { OpenedTariff, TariffChange } from '../model/tariffChanges';
 import { resolveOpenedPrices, type TariffEditTarget } from '../model/tariffEditTarget';
 import { DeleteLogicalTariffDialog } from './DeleteLogicalTariffDialog';
@@ -566,36 +566,26 @@ export function TariffList({
       setRetiredTariffCloneDraft(null);
       onSaveComplete(getLogicalTariffKey({ provider_id: candidate.provider_id, name: candidate.name }));
     } catch (error) {
-      if (!(error instanceof PaidTariffOverlapError)) throw error;
-      // A retired tariff is read-only, so no switch from it is offered. Of several
-      // overlapping ones, the latest last day is the one a new start date must pass.
-      const [retired] = error.conflicts
-        .map((conflict) => logicalTariffsByKey.get(getLogicalTariffKey(conflict)))
-        .filter((tariff) => tariff?.lifecycle.kind === 'retired')
-        .sort((left, right) => (right?.lifecycle.finalActiveDate ?? '').localeCompare(left?.lifecycle.finalActiveDate ?? ''));
-      if (retired?.lifecycle.finalActiveDate) {
+      if (!(error instanceof AddPaidTariffOverlapError)) throw error;
+      const { decision } = error;
+      if (decision.kind === 'retired') {
         throw new TariffChangeRefusedError(
           'paid-overlap',
-          `These dates overlap ${quoteTariffName(retired.name, 'the tariff without a name')}, `
+          `These dates overlap ${quoteTariffName(decision.name, 'the tariff without a name')}, `
           + 'a retired tariff with a monthly base fee. Set “Valid from” after '
-          + `${formatLongDisplayDate(parseUtcDateInput(retired.lifecycle.finalActiveDate))}, `
+          + `${formatLongDisplayDate(parseUtcDateInput(decision.finalActiveDate))}, `
           + 'or add the new tariff without a monthly base fee.',
         );
       }
-      const incumbent = error.conflicts.length === 1 ? error.conflicts[0] : null;
-      const canSwitch = candidate.monthly_base_fee > 0
-        && incumbent != null
-        && incumbent.monthly_base_fee > 0
-        && incumbent.valid_from.getTime() < candidate.valid_from.getTime();
-      if (!canSwitch) throw error;
+      if (decision.kind !== 'eligible') throw error;
       // If the driver left Tariffs, the confirmation cannot open and nothing would explain a stop.
       const stoppedSignOut = tariffListFallbackRef.current !== null && stopSignOut();
       setPaidTariffSwitchError(null);
       // In the same update as the stop, so that the two dialogs are never open together.
       setPendingPaidTariffSwitch((replaced) => ({
-        candidate,
-        incumbent,
-        openedVersions: snapshotTariffVersions(logicalTariffsByKey.get(getLogicalTariffKey(incumbent))?.versions ?? []),
+        candidate: error.candidate,
+        incumbent: decision.incumbent,
+        openedVersions: snapshotTariffVersions(decision.versions),
         providerName: providerNameById.get(candidate.provider_id) ?? candidate.provider_id,
         // A save from a canceled form can have opened a confirmation that already explains the stop.
         stoppedSignOut: stoppedSignOut || replaced?.stoppedSignOut === true,

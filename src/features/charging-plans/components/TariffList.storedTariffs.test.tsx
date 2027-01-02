@@ -8,6 +8,7 @@ import { useAuth } from '../../auth';
 import { addUtcDays, formatLongDisplayDate, formatUtcDate, resolveEffectivePlanForDate } from '../model/logicalTariffs';
 import { snapshotTariffVersions } from '../model/tariffTimelineRules';
 import { getChargingPlanVersions } from '../services/planService';
+import * as timeline from '../services/tariffTimeline';
 import { changeTariff } from '../services/tariffTimeline';
 import { applyDeviceProfile } from '../../../test/deviceProfile';
 import { TariffList } from './TariffList';
@@ -393,6 +394,55 @@ describe('TariffList with stored tariffs', () => {
       // Assert: The refusal is about the retired tariff that ended last.
       expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
       expect(screen.queryByRole('dialog', { name: 'Switch tariff?' })).not.toBeInTheDocument();
+    });
+
+    it('uses the stored last day when the tariff retires while Save waits', async () => {
+      // Arrange: The form sees an ongoing tariff. Sync ends it before the add transaction starts.
+      await addPaidVersion('plus', addUtcDays(today, -50), null);
+      const save = changeTariff;
+      vi.spyOn(timeline, 'changeTariff').mockImplementationOnce(async (change) => {
+        await db.charging_plans.update('plus', { valid_to: addUtcDays(lastDay, 1) });
+        return save(change);
+      });
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      // Act
+      await addPaidTariff(user);
+
+      // Assert
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Lidl Pro');
+      expect(await db.sync_outbox.count()).toBe(0);
+    });
+
+    it('confirms offline with the full timeline even when it first arrives during Save', async () => {
+      // Arrange: Neither version was in the list when the driver submitted the form.
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const save = changeTariff;
+      vi.spyOn(timeline, 'changeTariff').mockImplementationOnce(async (change) => {
+        await addPaidVersion('plus', addUtcDays(today, -50), today);
+        await addPaidVersion('later', today, null);
+        await db.charging_plans.update('later', { monthly_base_fee: 0 });
+        return save(change);
+      });
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const later = await db.charging_plans.get('later');
+      expect(dialog).not.toHaveTextContent('Retired tariffs');
+      expect(await db.sync_outbox.count()).toBe(0);
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert: Confirmation can only succeed if it saw both versions.
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect((await db.charging_plans.get('plus'))?.valid_to).toEqual(start);
+      expect(await db.charging_plans.get('later')).toEqual(later);
+      expect(await db.sync_outbox.count()).toBe(2);
     });
 
     it('still offers a switch from a tariff whose last day is today', async () => {

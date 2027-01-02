@@ -151,7 +151,8 @@ const PRICE_PREVIEW_FIELDS = [
   ['session_fee', 'Session Fee'],
 ] as const
 
-const startOfUtcDay = (date: Date): Date =>
+/** The UTC calendar boundary used for tariff eligibility. */
+export const startOfUtcDay = (date: Date): Date =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
 
 const getDaysUntilChange = (effectiveDate: Date, today: Date): number => {
