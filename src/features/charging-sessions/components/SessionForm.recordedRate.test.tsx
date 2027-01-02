@@ -352,6 +352,89 @@ describe('SessionForm recorded rate', () => {
     expect(await editor.save()).toMatchObject({ applied_price_per_kwh: 88, total_cost: 915 });
   });
 
+  const basicTariff: ChargingPlan = {
+    ...tariff,
+    id: 'basic',
+    name: 'Basic',
+    ac_price_per_kwh: 52,
+    dc_price_per_kwh: undefined,
+    roaming_ac_price_per_kwh: 58,
+    roaming_dc_price_per_kwh: 99,
+  };
+
+  it.each([
+    { remaining: 'another tariff', plan: basicTariff },
+    { remaining: 'another version of the tariff', plan: { ...basicTariff, name: 'Power', valid_from: utc('2026-07-01') } },
+  ])('keeps the receipt when its version is deleted while the form is open and $remaining remains', async ({ plan }) => {
+    // Arrange
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.add(plan);
+    const editor = await openEditor(receipt);
+
+    // Act: another tab or a sync deletes the version, then the remaining one covers the date.
+    await db.charging_plans.update('tariff', { deleted_at: utc('2026-06-20') });
+    await db.charging_plans.update('basic', { valid_from: utc('2026-01-01') });
+
+    // Assert
+    await waitFor(() => expect(screen.getByLabelText(/^plan/i)).toHaveValue('historical::tariff'));
+    expect(screen.getAllByRole('radio')).toEqual([rate('Roaming DC 0,88 €/kWh recorded')]);
+    expect(await editor.save()).toMatchObject({ tariff_plan_id: 'tariff', applied_price_per_kwh: 88, total_cost: 915 });
+  });
+
+  it('returns to a deleted tariff instead of the only other tariff after trying another provider', async () => {
+    // Arrange
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.update('tariff', { deleted_at: utc('2026-06-20') });
+    await db.charging_plans.add(basicTariff);
+    await db.providers.add({ ...provider, id: 'second', name: 'Maingau' });
+    await db.charging_plans.add({ ...tariff, id: 'second-tariff', provider_id: 'second', name: 'Flex' });
+    const editor = await openEditor(receipt);
+    const providerField = screen.getByLabelText(/^provider/i);
+
+    // Act
+    fireEvent.change(providerField, { target: { value: 'second' } });
+    fireEvent.change(providerField, { target: { value: 'provider' } });
+
+    // Assert
+    expect(rate('Roaming DC 0,88 €/kWh recorded')).toBeChecked();
+    expect(await editor.save()).toMatchObject({ tariff_plan_id: 'tariff', total_cost: 915 });
+  });
+
+  it('returns to the recorded rate when the rate chosen on another tariff has no price', async () => {
+    // Arrange
+    await db.charging_plans.add(basicTariff);
+    const receipt = await recordReceipt('DC', 'roaming');
+    await openEditor(receipt);
+    const plan = screen.getByLabelText<HTMLSelectElement>(/^plan/i);
+    const original = plan.value;
+    fireEvent.change(plan, { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'Basic' }).value } });
+    fireEvent.click(rate('Roaming AC 0,58 €/kWh'));
+
+    // Act
+    fireEvent.change(plan, { target: { value: original } });
+
+    // Assert
+    expect(rate('Roaming DC 0,88 €/kWh')).toBeChecked();
+  });
+
+  it('reports a missing tariff version only when the recorded rate is not selected', async () => {
+    // Arrange: the tariff was moved away from the date of the receipt.
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.update('tariff', { valid_from: utc('2026-06-20') });
+    await openEditor(receipt);
+    const message = 'No tariff version applies on the selected date';
+
+    // Assert
+    expect(rate('Roaming DC 0,88 €/kWh recorded')).toBeChecked();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+
+    // Act
+    pickDate('16.06.2026');
+
+    // Assert
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
   it('keeps a recorded price of zero', async () => {
     // Arrange
     await db.charging_plans.update('tariff', { ac_price_per_kwh: 0, session_fee: 0 });

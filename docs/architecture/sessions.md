@@ -87,6 +87,9 @@ the price snapshot. Zero is a recorded price. Without either, saving is refused.
 
 All other rates show the prices of the tariff version on the selected date, and
 choosing one reprices the receipt. A deleted tariff offers only the recorded rate.
+This also holds when its version is deleted while the form is open, or when the
+user comes back from another provider: the form keeps the receipt's tariff instead
+of selecting the only remaining one.
 When a new date or tariff has no price for the selected rate, the form selects the
 first priced rate and announces it. Returning to the receipt's provider, tariff
 and date selects the recorded rate again, unless the user has picked another rate.

@@ -341,6 +341,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
   // The last rate the user picked. A fallback does not set it, so returning to the receipt
   // can tell a forced rate from a chosen one.
   const chosenRateRef = React.useRef<ChargingRate | null>(null);
+  // Key of the receipt's tariff as last seen. It changes when that version is deleted.
+  const receiptTariffKeyRef = React.useRef('');
   const currentOwnerRef = React.useRef(ownerId);
   const currentAuthLoadingRef = React.useRef(isAuthLoading);
   const authGenerationRef = React.useRef<AbortController | null>(null);
@@ -596,6 +598,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     : '';
   const pricingMessage = pricingFeedback && !isPlanEligibilityLoading
     ? describePricingFeedback(pricingFeedback, {
+      // Without the recorded rate, a provider that is only on the receipt has no tariff to offer.
       providerName: isRecordedRateOffered ? selectedProviderName : eligibleProviderName,
       planId: effectivePlan?.id,
       rate: selectedChargingRate,
@@ -609,6 +612,8 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     && Boolean(selectedLogicalTariff)
     && !isHistoricalLogicalSelection
     && !effectivePlan
+    // The recorded rate needs no tariff version.
+    && !appliedRate
   )
     ? NO_TARIFF_VERSION_MESSAGE
     : undefined;
@@ -761,6 +766,19 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
+    // A tariff deleted while the form is open must not move the receipt to another price.
+    const previousReceiptKey = receiptTariffKeyRef.current;
+    receiptTariffKeyRef.current = initialLogicalKey;
+    if (
+      isOriginalProvider
+      && currentLogicalKey
+      && currentLogicalKey === previousReceiptKey
+      && currentLogicalKey !== initialLogicalKey
+    ) {
+      setValue('logical_tariff_key', initialLogicalKey);
+      return;
+    }
+
     const currentLogicalTariffStillValid = logicalTariffsForProvider.some(
       (logicalTariff) => logicalTariff.key === currentLogicalKey
     );
@@ -770,16 +788,16 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
+    // Coming back to the provider on the receipt selects its deleted tariff, not another price.
+    if (hasHistoricalPlanFallback) {
+      setValue('logical_tariff_key', historicalLogicalTariffKey, { shouldDirty: true });
+      return;
+    }
+
     // A tariff that disappears around a save must not be replaced by another price unnoticed.
     const canSelectOnlyTariff = !isSubmitting && !refusedSave;
     if (canSelectOnlyTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
       setValue('logical_tariff_key', logicalTariffsForProvider[0].key, { shouldDirty: true });
-      return;
-    }
-
-    // The plan field is disabled when the deleted tariff on the receipt is its only choice.
-    if (canSelectOnlyTariff && logicalTariffsForProvider.length === 0 && hasHistoricalPlanFallback) {
-      setValue('logical_tariff_key', historicalLogicalTariffKey, { shouldDirty: true });
       return;
     }
 
@@ -792,6 +810,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     eligibleProviders,
     existingSession,
     getValues,
+    initialLogicalKey,
     isForeignSession,
     isOriginalSessionOwner,
     isSubmitting,
@@ -849,12 +868,15 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     }
 
     if (isReceiptSelection) {
-      // The recorded rate stays even if the tariff has no price for it.
-      const receiptRate = chosenRateRef.current ?? parseChargingRateValue(recordedRateValue);
-      if (receiptRate.value === recordedRateValue || (effectivePlan && receiptRate.getPrice(effectivePlan) != null)) {
-        applyRate(receiptRate);
-        return;
+      // The recorded rate stays even if the tariff has no price for it. A rate the user chose
+      // comes first, and is not replaced unnoticed when the whole tariff is gone.
+      const chosenRate = chosenRateRef.current;
+      if (chosenRate && effectivePlan && chosenRate.getPrice(effectivePlan) != null) {
+        applyRate(chosenRate);
+      } else if (!chosenRate || effectivePlan) {
+        applyRate(parseChargingRateValue(recordedRateValue));
       }
+      return;
     }
 
     if (!effectivePlan) {

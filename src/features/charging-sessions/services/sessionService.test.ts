@@ -898,20 +898,28 @@ describe('sessionService', () => {
       { source: 'applied price of zero', applied: 0, snapshot: 99, price: 0, total: 35 },
       { source: 'snapshot without an applied price', applied: undefined, snapshot: 88, price: 88, total: 1795 },
     ])('uses the $source', ({ applied, snapshot, price, total }) => {
-      // Act
-      const edited = editBilledEnergy({
+      // Arrange
+      const recorded = {
         applied_price_per_kwh: applied,
         price_snapshot: { label: 'Recorded', kWhPrice: snapshot },
-      });
+      };
+
+      // Act
+      const edited = editBilledEnergy(recorded);
 
       // Assert
       expect(edited).toMatchObject({ applied_price_per_kwh: price, total_cost: total });
     });
 
     it('refuses the edit when no price was recorded', () => {
-      // Act and Assert
-      expect(() => editBilledEnergy({ applied_price_per_kwh: undefined, price_snapshot: undefined }))
-        .toThrow('Historical plan price is unavailable for this session');
+      // Arrange
+      const recorded = { applied_price_per_kwh: undefined, price_snapshot: undefined };
+
+      // Act
+      const edit = () => editBilledEnergy(recorded);
+
+      // Assert
+      expect(edit).toThrow('Historical plan price is unavailable for this session');
     });
   });
 
