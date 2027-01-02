@@ -80,3 +80,9 @@ The cost of driving 100 km between two readings, including the cost of the chang
 
 **Consumption**:
 Billed energy used per 100 km between two readings, adjusted for the change in battery level. It includes charging losses.
+
+### Access
+
+**Offline access**:
+Using the app without reception after the sign-in has expired, based on an earlier sign-in on this phone. It lasts up to 30 days after the last successful server check and shows limited history.
+_Avoid_: Offline mode, offline login
