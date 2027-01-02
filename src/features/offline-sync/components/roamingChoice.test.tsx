@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { db, type ChargingPlan, type ChargingSession, type Provider } from '../../../infra/db';
 import { useAuth } from '../../auth';
 import { prepareSession, saveSession, SessionForm } from '../../charging-sessions';
-import { decodeChargingSessions, encodeChargingSession } from './remoteRowMapping';
+import { decodeChargingSessions, encodeChargingSession } from '../model/remoteRowMapping';
 
 vi.mock('../../auth', () => ({
   useAuth: vi.fn(),

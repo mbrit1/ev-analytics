@@ -408,7 +408,7 @@ function inferPricingContext(
   session: Pick<ChargingSession, 'charging_type' | 'applied_price_per_kwh'
     | 'applied_ac_price_per_kwh' | 'applied_dc_price_per_kwh'
     | 'applied_roaming_ac_price_per_kwh' | 'applied_roaming_dc_price_per_kwh'>,
-): 'standard' | 'roaming' | undefined {
+): Extract<ChargingSession, { session_mode: 'plan' }>['pricing_context'] {
   const price = session.applied_price_per_kwh;
   if (price === undefined) return undefined;
   const isAc = session.charging_type === 'AC';
