@@ -53,6 +53,12 @@ _Avoid_: Remove tariff
 The tariff version used with a provider from a given date until the next selection. It is derived from charging sessions and is not a record of a subscription.
 _Avoid_: Plan selection, active plan, subscription
 
+**Charging rate**:
+One of the four combinations of domestic or roaming with AC or DC that a tariff version can price. A rate without a price is unavailable; a rate priced at zero is free.
+
+**Receipt**:
+The prices, fees and total recorded with a charging session. Later tariff changes do not alter it.
+
 ### Analytics
 
 **Observed session rate**:
