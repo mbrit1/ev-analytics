@@ -12,6 +12,7 @@ import type {
   SessionPreparationInput,
 } from '../model/types';
 import { sortSessionsNewestFirst } from '../model/types';
+import { getRecordedPricePerKwh } from '../model/recordedPrice';
 import {
   applyPlanSelectionForSession,
   assertOwnedProviderReference,
@@ -432,7 +433,7 @@ function preserveHistoricalPlanFacts(
   existing: Extract<ChargingSession, { session_mode: 'plan' }>,
   candidate: Extract<ChargingSession, { session_mode: 'plan' }>
 ): Extract<ChargingSession, { session_mode: 'plan' }> {
-  const appliedPrice = existing.applied_price_per_kwh ?? existing.price_snapshot?.kWhPrice;
+  const appliedPrice = getRecordedPricePerKwh(existing);
   if (appliedPrice == null) {
     throw new Error('Historical plan price is unavailable for this session');
   }

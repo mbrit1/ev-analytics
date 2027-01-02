@@ -868,6 +868,53 @@ describe('sessionService', () => {
     }));
   });
 
+  describe('recorded price of an edit that keeps its pricing', () => {
+    /** Changes the billed energy to 20 kWh and keeps everything that identifies the price. */
+    function editBilledEnergy(recorded: Pick<Partial<ChargingSession>, 'applied_price_per_kwh' | 'price_snapshot'>): ChargingSession {
+      const original = buildSessionFixture({
+        session_mode: 'plan',
+        tariff_plan_id: 'plan-1',
+        provider_id: 'provider-1',
+        applied_session_fee: 35,
+        ...recorded,
+      });
+      if (original.session_mode !== 'plan') {
+        throw new Error('Expected a plan session fixture');
+      }
+      return prepareSessionEdit(original, {
+        user_id: original.user_id,
+        session_timestamp: original.session_timestamp,
+        provider_id: original.provider_id,
+        charging_type: original.charging_type,
+        kwh_billed: 20,
+        session_mode: 'plan',
+        tariff_plan_id: original.tariff_plan_id,
+        pricing_context: original.pricing_context,
+      });
+    }
+
+    it.each([
+      { source: 'applied price', applied: 45, snapshot: 99, price: 45, total: 935 },
+      { source: 'applied price of zero', applied: 0, snapshot: 99, price: 0, total: 35 },
+      { source: 'snapshot without an applied price', applied: undefined, snapshot: 88, price: 88, total: 1795 },
+    ])('uses the $source', ({ applied, snapshot, price, total }) => {
+      // Act
+      const edited = editBilledEnergy({
+        applied_price_per_kwh: applied,
+        price_snapshot: { label: 'Recorded', kWhPrice: snapshot },
+      });
+
+      // Assert
+      expect(edited).toMatchObject({ applied_price_per_kwh: price, total_cost: total });
+    });
+
+    it('refuses the edit when no price was recorded', () => {
+      // Act and Assert
+      expect(() => editBilledEnergy({ applied_price_per_kwh: undefined, price_snapshot: undefined }))
+        .toThrow('Historical plan price is unavailable for this session');
+    });
+  });
+
   it('detects deliberate plan pricing identity changes', () => {
     // Arrange: start from a persisted standard AC plan session.
     const original = buildSessionFixture({

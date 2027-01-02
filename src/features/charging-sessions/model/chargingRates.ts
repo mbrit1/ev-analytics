@@ -39,25 +39,33 @@ export function findFirstPricedRate(plan: ChargingPlan): ChargingRate | undefine
   return chargingRates.find((rate) => rate.getPrice(plan) != null);
 }
 
-/** Choices for the rates a plan has a price for. */
-export function buildChargingRateOptions(plan?: ChargingPlan): Array<{
+/** The rate and price in cents that a receipt was recorded with. */
+export interface RecordedRate {
+  value: ChargingRateValue;
+  price: number;
+}
+
+/**
+ * Choices for the rates a plan has a price for. The recorded rate is always
+ * offered at its recorded price, and marked when the plan prices it differently.
+ */
+export function buildChargingRateOptions(plan?: ChargingPlan, recorded?: RecordedRate): Array<{
   label: string;
   secondaryLabel: string;
   value: ChargingRateValue;
 }> {
-  if (!plan) {
-    return [];
-  }
-
   return chargingRates.flatMap((rate) => {
-    const price = rate.getPrice(plan);
+    const planPrice = plan && rate.getPrice(plan);
+    const recordedPrice = recorded?.value === rate.value ? recorded.price : undefined;
+    const price = recordedPrice ?? planPrice;
     if (price == null) {
       return [];
     }
 
+    const marker = recordedPrice != null && recordedPrice !== planPrice ? ' recorded' : '';
     return [{
       label: rate.label,
-      secondaryLabel: `${formatCurrency(price)}/kWh`,
+      secondaryLabel: `${formatCurrency(price)}/kWh${marker}`,
       value: rate.value,
     }];
   });
