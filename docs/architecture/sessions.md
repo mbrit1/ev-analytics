@@ -92,7 +92,8 @@ user comes back from another provider: the form keeps the receipt's tariff inste
 of selecting the only remaining one.
 When a new date or tariff has no price for the selected rate, the form selects the
 first priced rate and announces it. Returning to the receipt's provider, tariff
-and date selects the recorded rate again, unless the user has picked another rate.
+and date restores the recorded rate even if the user explicitly selected it before
+the detour. A different explicit choice still takes precedence when available.
 
 ### Ad-hoc charging type
 

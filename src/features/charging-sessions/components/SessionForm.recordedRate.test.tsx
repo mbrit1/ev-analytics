@@ -330,6 +330,28 @@ describe('SessionForm recorded rate', () => {
     expect(await editor.save()).toMatchObject({ tariff_plan_id: 'tariff', total_cost: 915 });
   });
 
+  it('restores an explicitly selected recorded rate after a provider forces another rate', async () => {
+    // Arrange
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.update('tariff', { deleted_at: utc('2026-06-20') });
+    await db.providers.add({ ...provider, id: 'second', name: 'Maingau' });
+    await db.charging_plans.add({
+      ...tariff, id: 'second-tariff', provider_id: 'second', name: 'Flex', roaming_dc_price_per_kwh: undefined,
+    });
+    const editor = await openEditor(receipt);
+    const providerField = screen.getByLabelText(/^provider/i);
+
+    // Act
+    fireEvent.click(rate('Roaming DC 0,88 €/kWh recorded'));
+    fireEvent.change(providerField, { target: { value: 'second' } });
+    await waitFor(() => expect(rate('Domestic AC 0,45 €/kWh')).toBeChecked());
+    fireEvent.change(providerField, { target: { value: 'provider' } });
+
+    // Assert
+    expect(rate('Roaming DC 0,88 €/kWh recorded')).toBeChecked();
+    expect(await editor.save()).toMatchObject({ tariff_plan_id: 'tariff', total_cost: 915 });
+  });
+
   it('keeps the recorded rate reachable when the tariff is deleted after another rate was chosen', async () => {
     // Arrange
     const receipt = await recordReceipt('DC', 'roaming');

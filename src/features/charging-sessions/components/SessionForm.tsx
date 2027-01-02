@@ -875,7 +875,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       const chosenRate = chosenRateRef.current;
       if (chosenRate && effectivePlan && chosenRate.getPrice(effectivePlan) != null) {
         applyRate(chosenRate);
-      } else if (!chosenRate || effectivePlan) {
+      } else if (!chosenRate || chosenRate.value === recordedRateValue || effectivePlan) {
         applyRate(parseChargingRateValue(recordedRateValue));
       }
       return;
