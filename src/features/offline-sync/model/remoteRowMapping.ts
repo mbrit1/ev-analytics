@@ -400,6 +400,25 @@ function isAdHocPricing(value: unknown): value is AdHocPricingSnapshot {
     && isOptionalNullableString(value.notes);
 }
 
+/**
+ * The domestic/roaming choice is not uploaded, so read it from the recorded prices.
+ * Only a price that matches exactly one of the two settles it. See ADR 015.
+ */
+function inferPricingContext(
+  session: Pick<ChargingSession, 'charging_type' | 'applied_price_per_kwh'
+    | 'applied_ac_price_per_kwh' | 'applied_dc_price_per_kwh'
+    | 'applied_roaming_ac_price_per_kwh' | 'applied_roaming_dc_price_per_kwh'>,
+): Extract<ChargingSession, { session_mode: 'plan' }>['pricing_context'] {
+  const price = session.applied_price_per_kwh;
+  if (price === undefined) return undefined;
+  const isAc = session.charging_type === 'AC';
+  const domestic = price === (isAc ? session.applied_ac_price_per_kwh : session.applied_dc_price_per_kwh);
+  const roaming = price
+    === (isAc ? session.applied_roaming_ac_price_per_kwh : session.applied_roaming_dc_price_per_kwh);
+  if (domestic === roaming) return undefined;
+  return roaming ? 'roaming' : 'standard';
+}
+
 /** Validate every session before callers apply owner and mode policy. */
 export function decodeChargingSessions(data: unknown) {
   return decodeBatch('sessions', data, decodeSessionFields, () => true);
@@ -470,7 +489,7 @@ function decodeSessionFields(row: Record<string, unknown>): Decoded<ChargingSess
         provider_id: row.provider_id,
         tariff_plan_id: row.tariff_plan_id,
         plan_selection_id: row.plan_selection_id,
-        pricing_context: undefined,
+        pricing_context: inferPricingContext(common),
       } satisfies DecodedFields<ChargingSession>,
     };
   }

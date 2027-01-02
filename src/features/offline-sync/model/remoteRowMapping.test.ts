@@ -237,6 +237,45 @@ const localReceipt = { ...receipt, session_timestamp: date, created_at: date, up
 
 /** Both pricing modes preserve the recorded prices, links and zero readings. */
 describe('charging session mapping', () => {
+  it('recovers a roaming choice from the recorded prices after a round trip', () => {
+    // Arrange
+    const local = { ...localReceipt, ...plan, charging_type: 'DC', applied_price_per_kwh: 88,
+      applied_dc_price_per_kwh: 37, applied_roaming_dc_price_per_kwh: 88, pricing_context: 'roaming' } as const;
+
+    // Act
+    const decoded = decodeChargingSessions([encodeChargingSession(local)]);
+
+    // Assert
+    expect(decoded).toMatchObject({ status: 'decoded', value: [{ row: { pricing_context: 'roaming' } }] });
+  });
+
+  it.each([
+    ['AC domestic', 'AC', 45, { applied_ac_price_per_kwh: 45, applied_roaming_ac_price_per_kwh: 66 }, 'standard'],
+    ['AC roaming', 'AC', 66, { applied_ac_price_per_kwh: 45, applied_roaming_ac_price_per_kwh: 66 }, 'roaming'],
+    ['DC domestic', 'DC', 37, { applied_dc_price_per_kwh: 37, applied_roaming_dc_price_per_kwh: 88 }, 'standard'],
+    ['only roaming stored', 'DC', 88, { applied_roaming_dc_price_per_kwh: 88 }, 'roaming'],
+    ['only domestic stored', 'DC', 37, { applied_dc_price_per_kwh: 37 }, 'standard'],
+    ['zero domestic', 'AC', 0, { applied_ac_price_per_kwh: 0, applied_roaming_ac_price_per_kwh: 66 }, 'standard'],
+    ['zero roaming', 'AC', 0, { applied_roaming_ac_price_per_kwh: 0 }, 'roaming'],
+    ['equal prices', 'DC', 50, { applied_dc_price_per_kwh: 50, applied_roaming_dc_price_per_kwh: 50 }, undefined],
+    ['no match', 'DC', 60, { applied_dc_price_per_kwh: 37, applied_roaming_dc_price_per_kwh: 88 }, undefined],
+    ['other charging type', 'DC', 66, { applied_ac_price_per_kwh: 45, applied_roaming_ac_price_per_kwh: 66 }, undefined],
+    ['no applied price', 'DC', undefined, { applied_dc_price_per_kwh: 37 }, undefined],
+    ['no prices', 'DC', undefined, {}, undefined],
+  ] as const)('reads the choice of a downloaded plan receipt: %s', (_label, chargingType, price, stored, expected) => {
+    // Arrange: a downloaded row carries no choice.
+    const row = { ...wireReceipt, ...plan, charging_type: chargingType,
+      applied_price_per_kwh: price ?? null, applied_dc_price_per_kwh: null, ...stored };
+
+    // Act
+    const decoded = decodeChargingSessions([row]);
+
+    // Assert
+    if (decoded.status !== 'decoded') throw new Error('Expected a valid receipt');
+    expect(decoded.value[0].row.pricing_context).toBe(expected);
+    expect(encodeChargingSession(decoded.value[0].row)).not.toHaveProperty('pricing_context');
+  });
+
   it('only allows deletion and snapshot keys to disappear from a serialized upload', () => {
     // Arrange
     const session = { ...localReceipt, ...plan, price_snapshot: undefined, kwh_added: undefined };

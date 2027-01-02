@@ -92,7 +92,11 @@ selected values for [stale review checks](offline-sync.md#provider-conflict-reco
 
 Session history retains the original links and pricing snapshots, including
 an empty `price_snapshot` object. The decoder derives `pricing_context` as
-`ad_hoc` for one-off receipts and leaves it undefined for plan sessions.
+`ad_hoc` for one-off receipts. For plan sessions it compares the applied price
+per kWh with the stored domestic and roaming prices of the charging type. If
+exactly one matches, that is the choice. Otherwise it stays undefined, which
+the app handles as domestic
+([ADR 015](../adr/015-remote-row-mapping.md#reading-rows)).
 A null tariff name or selection ID stays null. Missing or null measurements
 are unavailable locally, while recorded zeros remain zero. Nested pricing
 values are preserved.

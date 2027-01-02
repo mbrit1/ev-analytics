@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 2026-12-28 and amended on 2026-12-31. All four tables use shared
+Accepted on 2026-12-28 and amended on 2026-12-31 and 2027-01-02. All four tables use shared
 column lists, decoders, batch validation and upload mappings. Recovery detects
 stale reviews using the original selected fields.
 
@@ -11,6 +11,12 @@ The amendment is accepted. Its three changes are delivered separately, in order.
 1. Implemented in #489. Share field definitions with recovery comparisons, preserving behaviour.
 2. Implemented in #490. Omit null deletion markers on ordinary writes and block malformed deletes.
 3. Implemented in #491. Reject remote timestamps that include a time without a timezone.
+
+The 2027-01-02 amendment (#527) infers the domestic or roaming choice of a
+downloaded plan session instead of leaving it undefined. The choice is still
+not uploaded. A synced column would be exact for new sessions, but it needs a
+migration, and older sessions would still need the inference. When a tariff
+charges the same for both, a downloaded session cannot show which one applied.
 
 ## Context
 
@@ -49,8 +55,13 @@ categories.
 ### Reading rows
 
 - Project known domain fields. Discard unexpected and generated columns such
-  as `valid_period`. Derive `pricing_context` as `ad_hoc` for ad-hoc sessions
-  and leave it undefined for plan sessions. Decode only the exact affiliation
+  as `valid_period`. Derive `pricing_context` as `ad_hoc` for ad-hoc sessions.
+  For plan sessions, infer it from the recorded prices. Compare the applied
+  price per kWh with the stored domestic and roaming prices of the session's
+  charging type. If exactly one matches, that is the choice. If both or neither
+  match, or the applied price is missing, leave it undefined, which the app
+  handles as domestic. A missing price never matches, while zero is a real
+  price. Decode only the exact affiliation
   wrapper defined in [ADR 014](014-affiliation-wire-format.md). Preserve other
   affiliation objects and the contents of nested pricing data.
 - Decode valid strings and `Date` values to `Date` objects. Interpret a valid
