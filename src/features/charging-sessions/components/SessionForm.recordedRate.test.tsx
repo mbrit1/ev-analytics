@@ -400,6 +400,57 @@ describe('SessionForm recorded rate', () => {
     expect(await editor.save()).toMatchObject({ tariff_plan_id: 'tariff', total_cost: 915 });
   });
 
+  it('keeps a version that applies on a new date when the version on the receipt is deleted', async () => {
+    // Arrange: the receipt moves to a date that a later version of its tariff covers.
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.update('tariff', { valid_to: utc('2026-07-01') });
+    await db.charging_plans.add({ ...tariff, id: 'later', valid_from: utc('2026-07-01'), roaming_dc_price_per_kwh: 91 });
+    const editor = await openEditor(receipt);
+    pickDate('01.07.2026', 'next');
+    expect(rate('Roaming DC 0,91 €/kWh')).toBeChecked();
+
+    // Act
+    await db.charging_plans.update('tariff', { deleted_at: utc('2026-06-20') });
+    await screen.findByRole('option', { name: 'Power' });
+    await waitFor(() => expect(screen.getAllByRole('option', { name: 'Power' })).toHaveLength(2));
+
+    // Assert: the later version stays selected, and the receipt's date brings the receipt back.
+    expect(rate('Roaming DC 0,91 €/kWh')).toBeChecked();
+    pickDate('15.06.2026', 'previous');
+    expect(screen.getAllByRole('radio')).toEqual([rate('Roaming DC 0,88 €/kWh recorded')]);
+    pickDate('01.07.2026', 'next');
+    fireEvent.change(screen.getByLabelText(/^plan/i), { target: { value: 'provider::power' } });
+    expect(await editor.save()).toMatchObject({ tariff_plan_id: 'later', applied_price_per_kwh: 91, total_cost: 945 });
+  });
+
+  it('asks for a plan again when the tariff the driver chose is deleted during the save', async () => {
+    // Arrange: the tariff on the receipt is gone, and the driver chose the other one.
+    const receipt = await recordReceipt('DC', 'roaming');
+    await db.charging_plans.update('tariff', { deleted_at: utc('2026-06-20') });
+    await db.charging_plans.add(basicTariff);
+    const onSubmit = vi.fn(async (request: Parameters<typeof saveSession>[0]) => {
+      await db.charging_plans.update('basic', { deleted_at: utc('2026-06-20') });
+      await saveSession(request);
+    });
+    render(<SessionForm onSubmit={onSubmit} onCancel={vi.fn()} initialValues={receipt} />);
+    const save = screen.getByRole('button', { name: /save session/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    const plan = screen.getByLabelText(/^plan/i);
+    fireEvent.change(plan, { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'Basic' }).value } });
+
+    // Act
+    fireEvent.click(save);
+    await screen.findByText('No tariff version applies on the selected date');
+    await waitFor(() => expect(plan).toHaveValue(''));
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    // Assert
+    expect(await screen.findByText('Plan is required')).toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(await db.sessions.get(receipt.id)).toEqual(receipt);
+  });
+
   it('returns to the recorded rate when the rate chosen on another tariff has no price', async () => {
     // Arrange
     await db.charging_plans.add(basicTariff);

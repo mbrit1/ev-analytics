@@ -766,37 +766,38 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
       return;
     }
 
-    // A tariff deleted while the form is open must not move the receipt to another price.
-    const previousReceiptKey = receiptTariffKeyRef.current;
-    receiptTariffKeyRef.current = initialLogicalKey;
-    if (
-      isOriginalProvider
-      && currentLogicalKey
-      && currentLogicalKey === previousReceiptKey
-      && currentLogicalKey !== initialLogicalKey
-    ) {
-      setValue('logical_tariff_key', initialLogicalKey);
-      return;
-    }
-
     const currentLogicalTariffStillValid = logicalTariffsForProvider.some(
       (logicalTariff) => logicalTariff.key === currentLogicalKey
     );
+    // A tariff deleted while the form is open must not move the receipt to another price. On
+    // another date, a remaining version stays selected until the date on the receipt returns.
+    const isReceiptDate = Boolean(
+      existingSession && selectedSessionDate === formatUtcDateInputValue(existingSession.session_timestamp)
+    );
+    if (isOriginalProvider && (isReceiptDate || !currentLogicalTariffStillValid)) {
+      const previousReceiptKey = receiptTariffKeyRef.current;
+      receiptTariffKeyRef.current = initialLogicalKey;
+      if (currentLogicalKey && currentLogicalKey === previousReceiptKey && currentLogicalKey !== initialLogicalKey) {
+        setValue('logical_tariff_key', initialLogicalKey);
+        return;
+      }
+    }
+
     const isPersistedHistoricalSelection = hasHistoricalPlanFallback
       && historicalLogicalTariffKey === currentLogicalKey;
     if (currentLogicalTariffStillValid || isPersistedHistoricalSelection) {
       return;
     }
 
+    // A tariff that disappears around a save must not be replaced by another price unnoticed.
+    const canSelectTariff = !isSubmitting && !refusedSave;
     // Coming back to the provider on the receipt selects its deleted tariff, not another price.
-    if (hasHistoricalPlanFallback) {
+    if (canSelectTariff && hasHistoricalPlanFallback) {
       setValue('logical_tariff_key', historicalLogicalTariffKey, { shouldDirty: true });
       return;
     }
 
-    // A tariff that disappears around a save must not be replaced by another price unnoticed.
-    const canSelectOnlyTariff = !isSubmitting && !refusedSave;
-    if (canSelectOnlyTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
+    if (canSelectTariff && logicalTariffsForProvider.length === 1 && providerRemainsEligible) {
       setValue('logical_tariff_key', logicalTariffsForProvider[0].key, { shouldDirty: true });
       return;
     }
@@ -819,6 +820,7 @@ export const SessionForm: React.FC<SessionFormProps> = ({ onSubmit, onCancel, in
     selectedLogicalTariffKey,
     selectedPricingSource,
     selectedProviderId,
+    selectedSessionDate,
     historicalLogicalTariffKey,
     hasHistoricalPlanFallback,
     setValue,
