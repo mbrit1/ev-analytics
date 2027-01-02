@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted. [ADR 016](./016-offline-access-after-sign-in-expiry.md) revisits it for
+access to data already on the phone after the sign-in expires. That part is not
+implemented yet.
 
 ## Date
 
@@ -10,7 +12,7 @@ Accepted
 
 ## Last updated
 
-2026-07-03
+2027-01-02
 
 ## Context
 
