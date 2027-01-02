@@ -236,6 +236,20 @@ const UNAVAILABLE_COPY: Record<TariffEditTarget['kind'], { title: string; descri
   },
 };
 
+function describeSwitchFailure(error: unknown): string {
+  if (error instanceof TariffChangeRefusedError) {
+    switch (error.reason) {
+      case 'changed':
+        return 'The prices have changed. Cancel and review the switch before trying again.';
+      case 'retired':
+        return 'The old tariff has ended. Cancel and review the dates.';
+      case 'paid-overlap':
+        return 'The monthly base fees no longer allow this switch. Cancel and review the dates.';
+    }
+  }
+  return error instanceof Error ? error.message : 'Could not switch paid tariff.';
+}
+
 function buildRetiredTariffCloneDefaults(logicalTariff: LogicalTariff): Partial<ChargingPlan> | null {
   const finalVersion = logicalTariff.lifecycle.finalEffectiveVersion;
   if (!finalVersion) return null;
@@ -612,7 +626,7 @@ export function TariffList({
       }));
       setPendingPaidTariffSwitch(null);
     } catch (error) {
-      setPaidTariffSwitchError(error instanceof Error ? error.message : 'Could not switch paid tariff.');
+      setPaidTariffSwitchError(describeSwitchFailure(error));
     } finally {
       setPaidTariffSwitchPending(false);
     }

@@ -24,13 +24,7 @@ Charging-plan validity is `[valid_from, valid_to)`; a null `valid_to` is open
 ended. Non-deleted plans with `monthly_base_fee > 0` have a provider-level
 one-paid-tariff invariant, while zero-fee definitions may overlap. The local
 tariff timeline module validates the invariant within its mutation transaction,
-and the remote exclusion constraint validates it again on replay. If a new paid tariff
-overlaps exactly one earlier paid tariff, an explicit forward switch closes the
-incumbent at the candidate start, queues the incumbent `UPDATE`, then queues
-the candidate `INSERT` in the same local transaction. Ambiguous overlaps need
-manual date repair; the application does not infer a restoration of a prior
-paid tariff. No switch is offered from a retired tariff, which is read-only: the
-add form refuses the dates and names its last day.
+and the remote exclusion constraint validates it again on replay.
 
 A tariff groups non-deleted plan versions by provider ID and normalized
 tariff name. Its lifecycle is derived from the half-open UTC timeline rather
@@ -39,6 +33,54 @@ when only a future version exists, ending today when its final current version
 closes at the next UTC boundary, and retired when neither current nor future
 versions exist. The UI presents the stored exclusive `valid_to` as the
 inclusive last day.
+
+## Paid tariff switch
+
+Adding a paid tariff, including one created from retired history, can shorten
+one earlier paid version of a different tariff. The
+[switch rule](../../src/features/charging-plans/model/paidTariffSwitch.ts) checks
+the candidate against all non-deleted prices for that owner and provider on
+the UTC day of each transaction. The rendered list supplies no eligibility
+or history. Matching names ignore case and surrounding whitespace.
+
+```mermaid
+flowchart TD
+    A[Add in Dexie] --> B[Check candidate, unused ID and same-name timeline]
+    B --> C{Evaluate paid overlaps}
+    C -->|None| D[Save normally]
+    C -->|Retired or ineligible| E[Abort and explain in the form]
+    C -->|One eligible version| F[Abort and offer the switch]
+    F -->|Cancel| G[Return to the mounted form]
+    F -->|Switch tariff| H[New transaction checks owner, provider, opened history and retirement]
+    H --> I{Same rule on fresh prices and UTC day}
+    I -->|Same eligible version| J[Validate both resulting timelines and fees]
+    I -->|Otherwise| K[Abort and explain in the dialog]
+    H -->|Refused| K
+    J -->|Refused| K
+    J -->|Valid| L[Commit UPDATE then INSERT with both queue entries]
+```
+
+Count overlapping paid versions individually. An ended version can qualify
+if the tariff has current or upcoming prices, even free ones. If any paid
+overlap belongs to a retired tariff, the form names the latest final active
+day among those tariffs, including later free prices. Otherwise multiple
+overlaps or a version starting on or after the proposed start prevent a
+switch. A paid candidate must cover at least one day.
+
+The offer keeps the submitted prices, the exact version ID and the whole
+opened tariff snapshot. Even staged provider writes roll back. Confirmation
+checks [the snapshot](#transaction-checks) before fresh conflicts. An identical
+rewrite or provider rename is harmless. A positive fee changing to another
+positive fee without a timestamp or date change is invisible to this snapshot.
+A fee dropping to zero still changes eligibility. Midnight matters only if
+the tariff has retired. A refusal keeps the dialog open. Cancel returns to
+the mounted form, where Save obtains a fresh decision.
+
+Only the confirmed version ends at the new start. Later prices stay in place,
+and earlier prices never resume automatically after a finite replacement.
+Both rows and their queue entries commit together offline. An error on
+either write rolls back the transaction. Sessions, price snapshots and
+provider selections stay unchanged.
 
 ## Price changes on the tariff card
 
@@ -177,3 +219,5 @@ how historical versions are retained.
 - [Provider choice](../../src/features/charging-plans/components/TariffForm.tsx) · [duplicate recovery tests](../../src/features/charging-plans/components/TariffForm.test.tsx)
 - [Atomic changes](../../src/features/charging-plans/services/tariffTimeline.ts) · [tests](../../src/features/charging-plans/services/tariffTimeline.changes.test.ts)
 - [Timeline rules](../../src/features/charging-plans/model/tariffTimelineRules.ts) · [tests](../../src/features/charging-plans/model/tariffTimelineRules.test.ts)
+- [Paid switch eligibility](../../src/features/charging-plans/model/paidTariffSwitch.test.ts) · [confirmation and rollback](../../src/features/charging-plans/services/tariffTimeline.test.ts)
+- [Stored tariff workflows](../../src/features/charging-plans/components/TariffList.storedTariffs.test.tsx) · [switch dialog](../../src/features/charging-plans/components/PaidTariffSwitchDialog.test.tsx) · [sign-out handover](../../src/app/App.signOutTariffSave.test.tsx)

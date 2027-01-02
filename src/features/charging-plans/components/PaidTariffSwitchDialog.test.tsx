@@ -54,7 +54,10 @@ describe('PaidTariffSwitchDialog', () => {
 
     // Assert: The rest of the explanation stays.
     expect(screen.queryByText(/Retired tariffs/)).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/New Plan starts on 15 Aug 2026\. Recorded charging sessions/);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
+      'Ionity: only one tariff can have a monthly base fee at a time. These prices for Old Plan end on 14 Aug 2026, '
+      + 'and New Plan starts on 15 Aug 2026. Later prices for Old Plan stay unchanged. Recorded charging sessions keep their prices.',
+    );
   });
 
   it('describes tariffs without a name instead of leaving a blank', () => {

@@ -1962,7 +1962,8 @@ describe('TariffList', () => {
     });
     const changeTariff = vi.fn()
       .mockRejectedValueOnce(addConflict(candidate, [incumbent]))
-      .mockRejectedValue(new Error('switch failed'));
+      .mockRejectedValueOnce(new Error('switch failed'))
+      .mockResolvedValueOnce(undefined);
     mockedCreatePlanOverrides = candidate;
     vi.mocked(useChargingPlans).mockReturnValue(buildHookValue({
       changeTariff,
@@ -1977,6 +1978,11 @@ describe('TariffList', () => {
     // Assert: Failure is recoverable and confirmation remains open.
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/switch failed|could not switch/i);
+
+    // Act and Assert: Retrying uses the same proposal, without another add.
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(changeTariff.mock.calls[2]).toEqual(changeTariff.mock.calls[1]);
   });
 
   it('does not offer confirmation for ambiguous paid-tariff conflicts', async () => {

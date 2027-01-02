@@ -445,6 +445,75 @@ describe('TariffList with stored tariffs', () => {
       expect(await db.sync_outbox.count()).toBe(2);
     });
 
+    it('keeps the proposal stable after an edit and lets the driver cancel, review and save again', async () => {
+      // Arrange
+      await addPaidVersion('plus', addUtcDays(today, -50), today);
+      await addPaidVersion('later', today, null);
+      await db.charging_plans.update('later', { monthly_base_fee: 0 });
+      const user = userEvent.setup();
+      render(<Harness />);
+      await addPaidTariff(user);
+      const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+      const description = 'Later prices for Lidl Plus stay unchanged.';
+      await db.charging_plans.update('later', { updated_at: today, notes: 'New details' });
+      const before = await plansByStart();
+
+      // Act
+      await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+      // Assert: The offer is still the one the driver opened.
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(/cancel and review the switch/i);
+      expect(dialog).toHaveTextContent(description);
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      const save = screen.getByRole('button', { name: 'Save Tariff' });
+      expect(save).toHaveFocus();
+      expect(screen.getByLabelText(/tariff name/i)).toHaveValue('Lidl Pro');
+      expect(screen.getByLabelText('Monthly Base Fee')).toHaveValue('7,99');
+      expect(await plansByStart()).toEqual(before);
+      expect(await db.sync_outbox.count()).toBe(0);
+
+      // Act: A fresh Save captures the changed timeline.
+      await user.click(save);
+      await user.click(await screen.findByRole('button', { name: 'Switch tariff' }));
+
+      // Assert
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect((await db.charging_plans.get('plus'))?.valid_to).toEqual(start);
+      expect((await db.charging_plans.get('later'))?.notes).toBe('New details');
+      expect(await db.sync_outbox.count()).toBe(2);
+    });
+
+    it.each([
+      ['the last day passes', /tariff has ended.*cancel and review the dates/i],
+      ['another fee starts', /cancel and review the dates/i],
+    ] as const)('explains why the switch failed when %s', async (scenario, message) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date'], now: today });
+      try {
+        await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(today, 1));
+        const user = userEvent.setup();
+        render(<Harness />);
+        await addPaidTariff(user);
+        const dialog = await screen.findByRole('dialog', { name: 'Switch tariff?' });
+        if (scenario === 'the last day passes') vi.setSystemTime(addUtcDays(today, 1));
+        else await addPaidVersion('max', addUtcDays(today, 1), null, 'Max');
+        const before = await plansByStart();
+
+        // Act
+        await user.click(within(dialog).getByRole('button', { name: 'Switch tariff' }));
+
+        // Assert
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+        expect(await plansByStart()).toEqual(before);
+        expect(await db.sync_outbox.count()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('still offers a switch from a tariff whose last day is today', async () => {
       // Arrange: The paid tariff applies for the last time today.
       await addPaidVersion('plus', addUtcDays(today, -50), addUtcDays(today, 1));

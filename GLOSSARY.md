@@ -22,6 +22,9 @@ _Avoid_: Logical timeline, version history
 The amount a tariff charges per month, regardless of energy used.
 _Avoid_: Subscription fee, fixed cost
 
+**Paid tariff switch**:
+Adding a tariff with a base fee and ending the one overlapping paid version of another tariff from the same provider on the day before the new tariff starts. The driver confirms the change. Later prices stay unchanged, and earlier prices do not automatically resume.
+
 **Current prices**:
 The tariff version that applies today.
 _Avoid_: Current tariff, baseline
