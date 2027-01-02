@@ -105,6 +105,11 @@ applies a limit, the app tries the server, and a successful check opens the full
 app. Without a record there is nothing to compare, so a sign-in that has not
 expired opens the full app as today.
 
+If a limit has passed when the app returns to the foreground, it hides its
+content until that check finishes and says why it takes time. Otherwise the full
+history could stay visible for as long as the check runs. An open session form
+stays visible, because it can be finished either way.
+
 The clock is compared before the stored sign-in is trusted. With the clock set
 back, an expired sign-in looks valid to the library, and the full app would open
 offline with all history.
@@ -224,6 +229,6 @@ The authentication guide is updated when the behavior ships.
 ## Decision history
 
 The first rules were agreed in #426 and #510. On 2027-01-02 the owner settled
-what counts as a refusal, the note with **Try again**, the 5-minute tolerance and
-when the limits are checked. Applying them to an app that is open in full is an
+what counts as a refusal, the note with **Try again**, the 5-minute tolerance,
+when the limits are checked and that content is hidden during that check. Applying them to an app that is open in full is an
 exception to the earlier rule that such an app behaves as today.
