@@ -605,6 +605,27 @@ Wrangler workflow and any leftover `dist/client` files are obsolete.
 `npm run preview` builds and serves the package locally in the Workers runtime.
 `npm run deploy` rebuilds it and runs `cf deploy --prebuilt`.
 
+### Automatic deployment with Workers Builds
+
+Cloudflare Workers Builds deploys every push to `main` to production. Its
+settings live in the dashboard, not in the repository, under the
+`ev-analytics` Worker's **Settings > Build**:
+
+| Setting | Value |
+| --- | --- |
+| Production branch | `main` |
+| Root directory | `/` |
+| Build command | `npm run build` |
+| Deploy command | `npx cf deploy --prebuilt` |
+| Build variables | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+
+The default deploy command, `npx wrangler deploy`, fails against this build
+output. GitHub CI does not run the dashboard commands, so a change to the build
+or deploy tooling must update these settings too. After changing a setting or
+retrying a build, check in the build log that the expected command ran.
+
+### Manual deployment
+
 1. Authenticate the Cloudflare CLI for the target Cloudflare account:
 
    ```bash
