@@ -60,7 +60,7 @@ stateDiagram-v2
   state "Offline access" as Offline
   state "Finishing a form" as Finishing
   state "Signed out" as Out
-  [*] --> Verified: Opened, sign-in valid or renewed
+  [*] --> Verified: Opened, sign-in valid (see open point 2) or renewed
   [*] --> Offline: Opened, check failed, within limits
   [*] --> Out: Opened, otherwise
   Offline --> Verified: Server accepts the sign-in
