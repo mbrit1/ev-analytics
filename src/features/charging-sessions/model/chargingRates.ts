@@ -14,7 +14,7 @@ export interface ChargingRate {
   pricingMode: PricingMode;
 }
 
-/** All rates in picker order. The first priced one is a plan's default. */
+/** All rates in picker order. The first priced one is a version's default. */
 export const chargingRates: readonly ChargingRate[] = [
   { label: 'Domestic AC', value: 'AC_standard', chargingType: 'AC', pricingMode: 'standard' },
   { label: 'Roaming AC', value: 'AC_roaming', chargingType: 'AC', pricingMode: 'roaming' },
@@ -41,7 +41,7 @@ export function parseChargingRateValue(value: string): ChargingRate {
 }
 
 /**
- * Price per kWh in cents of one rate, or null when the plan does not offer it.
+ * Price per kWh in cents of one rate, or null when the version does not offer it.
  * Zero is a price.
  */
 export function getRatePrice(
@@ -52,7 +52,7 @@ export function getRatePrice(
   return version[priceFields[toChargingRateValue(chargingType, pricingMode)]] ?? null;
 }
 
-/** The rates a plan has a price for, in picker order. */
+/** The rates a version has a price for, in picker order. */
 export function listPricedRates(version: ChargingPlan): Array<ChargingRate & { price: number }> {
   return chargingRates.flatMap((rate) => {
     const price = getRatePrice(version, rate.chargingType, rate.pricingMode);

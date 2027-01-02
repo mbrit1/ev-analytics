@@ -69,9 +69,9 @@ const rates = [
 
 // Each total is ten times the price plus the version's session fee.
 const dates = [
-  { day: '2026-06-30', version: predecessor, index: 0, totals: [425, 525, 625, 725] },
-  { day: '2026-07-01', version: successor, index: 1, totals: [485, 405, 695, 915] },
-  { day: '2026-07-02', version: successor, index: 1, totals: [485, 405, 695, 915] },
+  { day: '2026-06-30', version: predecessor, versionIndex: 0, totals: [425, 525, 625, 725] },
+  { day: '2026-07-01', version: successor, versionIndex: 1, totals: [485, 405, 695, 915] },
+  { day: '2026-07-02', version: successor, versionIndex: 1, totals: [485, 405, 695, 915] },
 ] as const;
 
 /**
@@ -122,7 +122,10 @@ describe('SessionForm tariff version boundary', () => {
     await db.charging_plans.bulkAdd([predecessor, successor]);
   });
 
-  /** Submits the form once its live tariff data has loaded and returns the request. */
+  /**
+   * Submits the form once its live tariff data has loaded and returns the request.
+   * `beforeSave` can operate the loaded form first.
+   */
   async function submit(
     initialValues: Partial<ChargingSession>,
     beforeSave?: () => void,
@@ -159,22 +162,22 @@ describe('SessionForm tariff version boundary', () => {
 
   it.each(dates.flatMap((date) => rates.map((rate, rateIndex) => ({ ...date, ...rate, rateIndex }))))(
     'saves the clicked $label rate of the version effective on $day',
-    async ({ day, version, index, totals, label, chargingType, context, shown, cents, rateIndex }) => {
+    async ({ day, version, versionIndex, totals, label, chargingType, context, shown, cents, rateIndex }) => {
       // Arrange: Open the form on another rate, so that the click has to change it.
       const other = rates[(rateIndex + 1) % rates.length];
       const values = newSessionValues(day, other.chargingType, other.context);
 
-      // Act: Click the rate, then persist the prepared request locally.
+      // Act and Assert: Click the rate, check what it shows, then persist the request locally.
       const request = await submit(values, () => {
         const radio = screen.getByRole('radio', { name: new RegExp(label, 'i') });
         fireEvent.click(radio);
         expect(radio).toHaveAttribute('aria-checked', 'true');
-        expect(radio).toHaveTextContent(`${shown[index]}`);
+        expect(radio).toHaveTextContent(`${shown[versionIndex]}`);
       });
       await saveSession(request);
 
       // Assert: The stored and queued rows agree on rate, snapshot, total and fees.
-      const price = cents[index];
+      const price = cents[versionIndex];
       const receipt = {
         tariff_plan_id: version.id,
         charging_type: chargingType,
